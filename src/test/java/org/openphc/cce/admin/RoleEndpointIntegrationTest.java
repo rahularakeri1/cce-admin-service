@@ -3,6 +3,12 @@ package org.openphc.cce.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -17,7 +23,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.client.GatewaySyncClient;
+import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.entity.Menu;
 import org.openphc.cce.admin.entity.RoleMenu;
 import org.openphc.cce.admin.entity.Role;
@@ -54,7 +60,7 @@ class RoleEndpointIntegrationTest {
   @Autowired private UserRepository userRepository;
   @Autowired private UserRoleRepository userRoleRepository;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @MockBean private GatewaySyncClient gateway; // never talk to a real gateway from these tests
+  @MockBean private KeycloakGateway keycloak; // never talk to a real Keycloak from these tests
 
   private User actor;
   private final List<UUID> createdRoleIds = new ArrayList<>();
@@ -62,6 +68,7 @@ class RoleEndpointIntegrationTest {
 
   @BeforeEach
   void createActor() {
+    reset(keycloak);
     actor = accounts().superAdmin("role-test-actor");
   }
 
@@ -517,5 +524,37 @@ class RoleEndpointIntegrationTest {
   void roleEndpointsRequireAToken() throws Exception {
     mockMvc.perform(get("/admin/v1/roles")).andExpect(status().isUnauthorized());
     mockMvc.perform(get("/admin/v1/menus")).andExpect(status().isUnauthorized());
+  }
+
+  // ---- role definitions in Keycloak (improve/keycloak-users phase 4): this service creates/removes them, no gateway sync -------
+
+  @Test
+  void creatingARoleAlsoCreatesItInKeycloakWithItsDisplayNameAsDescription() throws Exception {
+    String name = uniqueName();
+    createRole(name);
+    verify(keycloak).ensureRole(name, "Test " + name);
+  }
+
+  @Test
+  void aKeycloakFailureOnCreateDoesNotFailTheCreate_savingItsPermissionsOrReSyncCreatesItLater() throws Exception {
+    doThrow(new org.openphc.cce.admin.exception.SyncFailedException("keycloak down")).when(keycloak).ensureRole(anyString(), any());
+    String name = uniqueName();
+    UUID id = createRole(name); // still 201
+    assertThat(roleRepository.existsById(id)).isTrue();
+  }
+
+  @Test
+  void deletingARoleRemovesExactlyThatRoleFromKeycloak() throws Exception {
+    String name = uniqueName();
+    UUID id = createRole(name);
+    mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isNoContent());
+    verify(keycloak).deleteRole(name);
+    verify(keycloak, never()).deleteRole(org.mockito.ArgumentMatchers.argThat(n -> !n.equals(name)));
+  }
+
+  @Test
+  void aRoleThatCannotBeDeletedHereIsNotRemovedFromKeycloak() throws Exception {
+    mockMvc.perform(delete("/admin/v1/roles/" + superAdminId()).with(token())).andExpect(status().isConflict());
+    verify(keycloak, never()).deleteRole(anyString());
   }
 }

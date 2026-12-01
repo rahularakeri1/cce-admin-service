@@ -18,7 +18,7 @@ for the gateway → admin-service sequence diagram. Every flow below happens *af
 
 ## Flow 2 — User creation
 
-> **Planned change (improve/keycloak-users, not in demo-client):** Keycloak only — create user, set attributes, assign roles, send the invite; a half-created Keycloak user is deleted on failure. No `users` transaction. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Planned change (improve/keycloak-users, not in demo-client):** Keycloak only — create user, set attributes, assign roles, send the invite; a half-created Keycloak user is deleted on failure. No `users` transaction. **Done in phase 4 so far:** role assignment and the "role exists" check use the pocket `JWT_ROLES_CLAIM_PATH` names (realm or client roles). See [design-keycloak-users.md](design-keycloak-users.md).
 
 `POST /admin/v1/users` (B-31, B-32). **Local-first, with rollback** — the local insert happens inside
 an open transaction before either Keycloak call; a Keycloak failure, or a commit failure after both
@@ -115,7 +115,7 @@ user's Keycloak sessions.
 
 ## Flow 4 — Permission replacement + sync
 
-> **Planned change (improve/keycloak-users, not in demo-client):** rows are saved and audited; there is no sync call — gateway-service (unchanged) applies them after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Done in phase 4 (improve/keycloak-users, not in demo-client):** rows are saved and audited, then the role is created in Keycloak by this service (`KeycloakRoleProvisioner`, in the configured pocket; a failure is `502 KEYCLOAK_SYNC_FAILED` and rows stay saved). There is no gateway sync call — gateway-service (unchanged) applies the rows after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `PUT /admin/v1/roles/:id/permissions` (B-42, B-43, milestone B4). The DB write and the gateway sync
 are **not** one atomic operation — the DB change is durable even if the sync step fails.
@@ -157,7 +157,7 @@ this request.
 
 ## Flow 5 — Manual re-sync (scenario S6)
 
-> **Planned change (improve/keycloak-users, not in demo-client):** re-sync retries creating the role in Keycloak; it no longer calls gateway-service. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Done in phase 4 (improve/keycloak-users, not in demo-client):** re-sync retries creating the role in Keycloak; it no longer calls gateway-service. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ```mermaid
 sequenceDiagram

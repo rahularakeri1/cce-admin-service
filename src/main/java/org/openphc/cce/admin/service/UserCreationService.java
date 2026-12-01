@@ -101,7 +101,7 @@ public class UserCreationService {
     }
     // Read-only Keycloak check, still before any transaction: assigning a role Keycloak doesn't know
     // yet would fail mid-way. (A new role only reaches Keycloak once its permissions are synced.)
-    List<String> missing = keycloak.missingRealmRoles(roleNames);
+    List<String> missing = keycloak.missingRoles(roleNames);
     if (!missing.isEmpty()) {
       throw ConflictException.roleNotSynced(missing);
     }
@@ -156,7 +156,7 @@ public class UserCreationService {
 
     // From here the Keycloak account is CONFIRMED to exist, so any failure is traceable.
     try {
-      keycloak.assignRealmRoles(keycloakId, roleNames);
+      keycloak.assignRoles(keycloakId, roleNames);
     } catch (RuntimeException e) {
       recordProvisioningFailure(actorId, keycloakId, username, email, e, ip);
       transactionManager.rollback(tx);

@@ -1,6 +1,6 @@
 # Design change — Keycloak is the source of truth for people (improve/keycloak-users)
 
-**Status: in progress — phase 3 done (sign-in, enabled and roles read from Keycloak).** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
+**Status: in progress — phases 3 and 4 done (identity and roles read from Keycloak; role definitions written by this service; gateway sync no longer called).** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
 Nothing here is in `demo-client` or `main` until it is fixed and tested end to end and explicitly brought in.
 Each phase updates this page from "planned" to "done".
 
@@ -104,7 +104,7 @@ Each status has a matching action in the console (resend invite / reset / verifi
 |---|---|---|---|
 | 1 | `improve/keycloak-users-01-docs` | this page + doc updates + PRD deviation | review |
 | 3 ✅ done | `…-03-keycloak-reads` | Keycloak access layer; sign-in check, `/me`, `/me/menus`, SUPER_ADMIN check, Users list **read** from Keycloak; writes still go to both | whole console + Insights as before |
-| 4 | `…-04-keycloak-writes` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; calls to the gateway sync removed (gateway untouched) | create/edit/deactivate users and roles as before; permission saves apply after a gateway restart |
+| 4 ✅ done | `…-04-keycloak-roles` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; calls to the gateway sync removed (gateway untouched) | create/edit/deactivate users and roles as before; permission saves apply after a gateway restart |
 | 5 | `…-05-attributes-attention-audit` | `facility_scope` attribute + JWT claim, needs-attention statuses, audit actor snapshot | badges; `facility_scope` on the pass |
 | 6 | `…-06-migrate-drop` | copy `facility_scope` / `is_system` into Keycloak attributes, drop `users`/`user_roles`, update `bootstrap-admin.sh` and the e2e runner | full e2e runner — same results as `demo-client` |
 | 7 | deploy-scripts `…-07-realm-seed` (optional, later) | realm seed (section 6) so new environments get the attributes and mapper | — |
@@ -117,3 +117,14 @@ the pocket `JWT_ROLES_CLAIM_PATH` names; the gateway sync is no longer called (g
 `deploy-scripts/k8s/base/services/gateway-service.yaml`) uses client roles on `gateway-service` with the sync switched off, and a second copy of
 people causes drift. The PRD's intent — one identifier across systems, the console manages access, config parity, least-privilege service
 account, everything audited — is kept. Needs the PRD owner's sign-off.
+
+## 9. Keycloak rights the service account needs (found in phase 4 testing)
+
+Creating a role is a realm-level or client-level right depending on the pocket:
+
+| `JWT_ROLES_CLAIM_PATH` | Roles are | The `cce-admin-service` client needs (in `realm-management`) |
+|---|---|---|
+| `realm_access.roles` (local default) | realm roles | `manage-users`, `view-users`, `view-realm`, **`manage-realm`** |
+| `resource_access.gateway-service.roles` (UAT / production) | client roles on `gateway-service` | `manage-users`, `view-users`, `view-realm`, **`manage-clients`** |
+
+Local testing used the Keycloak admin login in realm mode (it can do everything) and the least-privilege client in client mode.

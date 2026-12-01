@@ -84,7 +84,7 @@ class UserManagementIntegrationTest {
   void setUp() {
     reset(keycloak);
     when(keycloak.findUserId(anyString())).thenReturn(KC_ID);
-    when(keycloak.missingRealmRoles(anyCollection())).thenReturn(List.of());
+    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of());
     when(keycloak.updateUser(anyString(), any())).thenReturn(new KeycloakUserProfile("Old", "Person", "old@example.org", true));
 
     actor = new TestAccounts(userRepository, roleRepository, userRoleRepository).superAdmin("mgmt-actor");
@@ -345,8 +345,8 @@ class UserManagementIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.roles.length()").value(6));
 
-    verify(keycloak, times(1)).assignRealmRoles(KC_ID, List.of(roles.get(5).getName())); // only the delta
-    verify(keycloak, never()).removeRealmRoles(any(), any());
+    verify(keycloak, times(1)).assignRoles(KC_ID, List.of(roles.get(5).getName())); // only the delta
+    verify(keycloak, never()).removeRoles(any(), any());
     assertThat(roleNamesOf(target)).hasSize(6);
     assertThat(auditActions()).containsExactly("USER_ROLES_UPDATED");
     assertThat(audit().get(0).getBefore()).doesNotContain(roles.get(5).getName());
@@ -359,8 +359,8 @@ class UserManagementIntegrationTest {
 
     callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1), roles.get(2))).andExpect(status().isOk());
 
-    verify(keycloak).assignRealmRoles(KC_ID, List.of(roles.get(2).getName()));
-    verify(keycloak).removeRealmRoles(KC_ID, List.of(roles.get(0).getName()));
+    verify(keycloak).assignRoles(KC_ID, List.of(roles.get(2).getName()));
+    verify(keycloak).removeRoles(KC_ID, List.of(roles.get(0).getName()));
     assertThat(roleNamesOf(target)).containsExactlyInAnyOrder(roles.get(1).getName(), roles.get(2).getName());
   }
 
@@ -370,8 +370,8 @@ class UserManagementIntegrationTest {
 
     callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds()).andExpect(status().isOk()).andExpect(jsonPath("$.data.roles.length()").value(0));
 
-    verify(keycloak, never()).assignRealmRoles(any(), any());
-    verify(keycloak).removeRealmRoles(eq(KC_ID), anyList());
+    verify(keycloak, never()).assignRoles(any(), any());
+    verify(keycloak).removeRoles(eq(KC_ID), anyList());
     assertThat(userRoleRepository.findAllByUserId(target.getId())).isEmpty();
   }
 
@@ -388,14 +388,14 @@ class UserManagementIntegrationTest {
   @Test
   void addingARoleKeycloakDoesNotKnowYetIs409AndChangesNothing() throws Exception {
     give(target, roles.get(0));
-    when(keycloak.missingRealmRoles(anyCollection())).thenReturn(List.of(roles.get(1).getName()));
+    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of(roles.get(1).getName()));
 
     callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(0), roles.get(1)))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("ROLE_NOT_SYNCED"));
 
     assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName());
-    verify(keycloak, never()).assignRealmRoles(any(), any());
+    verify(keycloak, never()).assignRoles(any(), any());
     assertThat(audit()).isEmpty();
   }
 
@@ -409,12 +409,12 @@ class UserManagementIntegrationTest {
   void ifRemovingFailsAfterAssigningTheAssignIsReversedAndTheDatabaseIsUntouched() throws Exception {
     give(target, roles.get(0));
     // only the REMOVAL of the old role fails; reversing the assign (a remove of the NEW role) works
-    doThrow(new SyncFailedException("remove failed")).when(keycloak).removeRealmRoles(any(), eq(List.of(roles.get(0).getName())));
+    doThrow(new SyncFailedException("remove failed")).when(keycloak).removeRoles(any(), eq(List.of(roles.get(0).getName())));
 
     callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
 
-    verify(keycloak).assignRealmRoles(KC_ID, List.of(roles.get(1).getName()));
-    verify(keycloak).removeRealmRoles(KC_ID, List.of(roles.get(1).getName())); // the reversal
+    verify(keycloak).assignRoles(KC_ID, List.of(roles.get(1).getName()));
+    verify(keycloak).removeRoles(KC_ID, List.of(roles.get(1).getName())); // the reversal
     assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName()); // local rolled back
     assertThat(audit()).isEmpty(); // clean reversal: nothing to reconcile
   }
@@ -422,7 +422,7 @@ class UserManagementIntegrationTest {
   @Test
   void ifKeycloakCannotBeReversedEitherAReconciliationRowIsWritten() throws Exception {
     give(target, roles.get(0));
-    doThrow(new SyncFailedException("remove failed")).when(keycloak).removeRealmRoles(any(), anyList()); // breaks the removal AND the reversal
+    doThrow(new SyncFailedException("remove failed")).when(keycloak).removeRoles(any(), anyList()); // breaks the removal AND the reversal
 
     callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
 
@@ -445,8 +445,8 @@ class UserManagementIntegrationTest {
 
     callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(0), roles.get(1))).andExpect(status().isBadGateway());
 
-    verify(keycloak).assignRealmRoles(KC_ID, List.of(roles.get(1).getName()));
-    verify(keycloak).removeRealmRoles(KC_ID, List.of(roles.get(1).getName())); // reversed
+    verify(keycloak).assignRoles(KC_ID, List.of(roles.get(1).getName()));
+    verify(keycloak).removeRoles(KC_ID, List.of(roles.get(1).getName())); // reversed
     assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName());
     assertThat(audit()).isEmpty();
   }

@@ -80,7 +80,7 @@ class UserCreationIntegrationTest {
   @BeforeEach
   void setUp() {
     reset(keycloak);
-    when(keycloak.missingRealmRoles(anyCollection())).thenReturn(List.of());
+    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of());
     when(keycloak.createUser(any(KeycloakUserSpec.class))).thenReturn("kc-" + UUID.randomUUID());
 
     actor = new TestAccounts(userRepository, roleRepository, userRoleRepository).superAdmin("create-actor");
@@ -146,9 +146,9 @@ class UserCreationIntegrationTest {
     assertThat(auditRows()).filteredOn(r -> "USER_CREATED".equals(r.getAction()) && saved.getId().toString().equals(r.getEntityId())).hasSize(1);
 
     InOrder order = inOrder(keycloak);
-    order.verify(keycloak).missingRealmRoles(anyCollection());
+    order.verify(keycloak).missingRoles(anyCollection());
     order.verify(keycloak).createUser(new KeycloakUserSpec("fay.admin", email, "Fay", "Admin"));
-    order.verify(keycloak).assignRealmRoles(anyString(), eq(List.of(role.getName())));
+    order.verify(keycloak).assignRoles(anyString(), eq(List.of(role.getName())));
     order.verify(keycloak).sendActionsEmail(anyString(), eq(ACTIONS), eq(259200L)); // both actions, 72h, exactly once
     verify(keycloak, org.mockito.Mockito.times(1)).sendActionsEmail(anyString(), anyList(), anyLong());
   }
@@ -223,7 +223,7 @@ class UserCreationIntegrationTest {
 
   @Test
   void aRoleNotYetInKeycloakIs409AndNothingIsCreated() throws Exception {
-    when(keycloak.missingRealmRoles(anyCollection())).thenReturn(List.of(role.getName()));
+    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of(role.getName()));
     String email = freshEmail();
 
     postUser(body("unsynced", email, role.getId()))
@@ -250,7 +250,7 @@ class UserCreationIntegrationTest {
     assertThat(userRepository.findByEmail(email)).isEmpty();
     assertThat(userRepository.existsByUsernameIgnoreCase("fails.create")).isFalse();
     assertThat(auditRows()).isEmpty(); // nothing to reconcile for this failure point
-    verify(keycloak, never()).assignRealmRoles(any(), any());
+    verify(keycloak, never()).assignRoles(any(), any());
     verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong());
   }
 
@@ -275,7 +275,7 @@ class UserCreationIntegrationTest {
   @Test
   void roleAssignmentFailingAfterTheAccountExistsRecordsAProvisioningFailureAndRollsBack() throws Exception {
     when(keycloak.createUser(any())).thenReturn("kc-account-123");
-    doThrow(new SyncFailedException("assign failed")).when(keycloak).assignRealmRoles(any(), any());
+    doThrow(new SyncFailedException("assign failed")).when(keycloak).assignRoles(any(), any());
     String email = freshEmail();
 
     postUser(body("fails.assign", email, role.getId()))
@@ -314,7 +314,7 @@ class UserCreationIntegrationTest {
     assertThat(rows).hasSize(1);
     assertThat(rows.get(0).getAction()).isEqualTo("USER_PROVISIONING_FAILED");
     assertThat(rows.get(0).getEntityId()).isEqualTo("kc-account-456");
-    verify(keycloak).assignRealmRoles(any(), any()); // both Keycloak calls DID succeed first
+    verify(keycloak).assignRoles(any(), any()); // both Keycloak calls DID succeed first
     verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong()); // nobody gets a link to a rolled-back account
   }
 
