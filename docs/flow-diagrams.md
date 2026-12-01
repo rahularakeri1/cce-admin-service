@@ -9,7 +9,7 @@ a first draft to check against that source, not a replacement for it (PRD §1 go
 
 ## Flow 1 — Authenticated request lifecycle
 
-> **Planned change (improve/keycloak-users, not in demo-client):** the user is resolved by the token's Keycloak id and `enabled` + roles are read from Keycloak on each request (no `users` lookup). See [design-keycloak-users.md](design-keycloak-users.md).
+> **Done in phase 3 (improve/keycloak-users, not in demo-client):** `CurrentUserAuthenticationFilter` resolves the caller by the token's `sub` through `IdentityDirectory` (Keycloak Admin API, read on every request, no cache), refuses a disabled user, and takes the roles from the pocket `JWT_ROLES_CLAIM_PATH` names — only roles that exist in `roles` count (Keycloak's `default-roles-*` are ignored). Until phase 6 the local `users` row is still looked up by email for the id (audit) and facility scope. A Keycloak failure answers `502 KEYCLOAK_SYNC_FAILED`. See [design-keycloak-users.md](design-keycloak-users.md).
 
 See [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)
 for the gateway → admin-service sequence diagram. Every flow below happens *after* that check passes.

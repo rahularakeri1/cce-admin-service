@@ -1,6 +1,6 @@
 # Design change — Keycloak is the source of truth for people (improve/keycloak-users)
 
-**Status: planned.** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
+**Status: in progress — phase 3 done (sign-in, enabled and roles read from Keycloak).** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
 Nothing here is in `demo-client` or `main` until it is fixed and tested end to end and explicitly brought in.
 Each phase updates this page from "planned" to "done".
 
@@ -103,7 +103,7 @@ Each status has a matching action in the console (resend invite / reset / verifi
 | # | Branch | What | How to test it |
 |---|---|---|---|
 | 1 | `improve/keycloak-users-01-docs` | this page + doc updates + PRD deviation | review |
-| 3 | `…-03-keycloak-reads` | Keycloak access layer; sign-in check, `/me`, `/me/menus`, SUPER_ADMIN check, Users list **read** from Keycloak; writes still go to both | whole console + Insights as before |
+| 3 ✅ done | `…-03-keycloak-reads` | Keycloak access layer; sign-in check, `/me`, `/me/menus`, SUPER_ADMIN check, Users list **read** from Keycloak; writes still go to both | whole console + Insights as before |
 | 4 | `…-04-keycloak-writes` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; calls to the gateway sync removed (gateway untouched) | create/edit/deactivate users and roles as before; permission saves apply after a gateway restart |
 | 5 | `…-05-attributes-attention-audit` | `facility_scope` attribute + JWT claim, needs-attention statuses, audit actor snapshot | badges; `facility_scope` on the pass |
 | 6 | `…-06-migrate-drop` | copy `facility_scope` / `is_system` into Keycloak attributes, drop `users`/`user_roles`, update `bootstrap-admin.sh` and the e2e runner | full e2e runner — same results as `demo-client` |

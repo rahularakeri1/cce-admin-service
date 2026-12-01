@@ -36,7 +36,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     if (k == null) {
       synchronized (this) {
         if (client == null) {
-          client = build();
+          client = buildClient(props);
         }
         k = client;
       }
@@ -44,7 +44,8 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     return k.realm(props.realm());
   }
 
-  private Keycloak build() {
+  /** Builds the Admin API client (also used by {@link KeycloakIdentityDirectory}). */
+  static Keycloak buildClient(KeycloakProperties props) {
     // Explicit timeouts: a hung Keycloak must become a 502, not a hung request holding a DB
     // transaction open (user creation keeps one open across the Keycloak calls).
     var http =

@@ -145,7 +145,7 @@ class AuthorizationIntegrationTest {
   void theTokensOwnRoleClaimIsNotWhatDecidesAccess() throws Exception {
     User roleless = track(accounts.activeUser("authz-claim"));
     JwtRequestPostProcessor claimsSuperAdmin =
-        jwt().jwt(b -> b.claim("email", roleless.getEmail()).claim("realm_access", Map.of("roles", List.of("SUPER_ADMIN"))).claim("auth_time", Instant.now().getEpochSecond()));
+        jwt().jwt(b -> b.subject(roleless.getId().toString()).claim("email", roleless.getEmail()).claim("realm_access", Map.of("roles", List.of("SUPER_ADMIN"))).claim("auth_time", Instant.now().getEpochSecond()));
 
     mockMvc.perform(get("/admin/v1/users").with(claimsSuperAdmin)).andExpect(status().isForbidden());
   }

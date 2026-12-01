@@ -60,8 +60,8 @@ public class TestAccounts {
     userRoleRepository.save(new UserRole(user.getId(), role.getId()));
   }
 
-  /** A token as Keycloak would issue it for this user: the email is what the service resolves it by. */
+  /** A token as Keycloak would issue it for this user: the subject is who the identity directory resolves (TestIdentityDirectory), the email finds the local row. */
   public static JwtRequestPostProcessor tokenFor(User user) {
-    return jwt().jwt(b -> b.claim("email", user.getEmail()).claim("auth_time", Instant.now().getEpochSecond()));
+    return jwt().jwt(b -> b.subject(user.getId().toString()).claim("email", user.getEmail()).claim("auth_time", Instant.now().getEpochSecond()));
   }
 }

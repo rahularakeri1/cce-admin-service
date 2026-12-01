@@ -79,6 +79,8 @@ class MeEndpointIntegrationTest {
     return jwt()
         .jwt(
             builder -> {
+              // The identity directory resolves the subject (TestIdentityDirectory): the local account with this email, if any.
+              builder.subject(userRepository.findByEmail(email).map(u -> u.getId().toString()).orElse("no-such-user"));
               builder.claim("email", email);
               if (authTime != null) {
                 builder.claim("auth_time", authTime.getEpochSecond());

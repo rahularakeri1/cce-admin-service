@@ -52,13 +52,14 @@ public class MeService {
     User user =
         userRepository.findById(current.id()).orElseThrow(() -> NotFoundException.user(current.id()));
     recordLogin(user, authTime, Instant.now());
-    return new MeResponse(user.getId(), user.getUsername(), roleNames(user.getId()), user.getFacilityScope());
+    return new MeResponse(user.getId(), user.getUsername(), current.roles(), user.getFacilityScope());
   }
 
   /** The caller's menus for one console ({@link Menu#CONSOLE_INSIGHTS} or {@link Menu#CONSOLE_ADMIN}). */
   @Transactional(readOnly = true)
   public List<MenuItemResponse> menus(CurrentUser current, String console) {
-    List<UUID> roleIds = roleIds(current.id());
+    // The caller's roles were read from Keycloak for this request (CurrentUserAuthenticationFilter).
+    List<UUID> roleIds = roleRepository.findAllByNameIn(current.roles()).stream().map(Role::getId).toList();
     return menuUnionService.menusForRoles(roleIds).stream()
         .filter(menu -> console.equals(menu.getConsole()))
         .map(MenuItemResponse::from)
@@ -83,11 +84,4 @@ public class MeService {
     }
   }
 
-  private List<UUID> roleIds(UUID userId) {
-    return userRoleRepository.findAllByUserId(userId).stream().map(UserRole::getRoleId).toList();
-  }
-
-  private List<String> roleNames(UUID userId) {
-    return roleRepository.findAllById(roleIds(userId)).stream().map(Role::getName).sorted().toList();
-  }
 }
