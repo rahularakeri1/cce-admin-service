@@ -70,7 +70,7 @@ realm in production and UAT.)*
 
 ## Gateway sync
 
-> **Planned change (improve/keycloak-users, not in demo-client):** removed — nothing to configure; gateway-service only needs its permission reload interval. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Planned change (improve/keycloak-users, not in demo-client):** no longer called by this service (gateway-service unchanged); restart the gateway after permission changes. See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Variable | Default | Notes |
 |---|---|---|

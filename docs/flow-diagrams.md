@@ -115,7 +115,7 @@ user's Keycloak sessions.
 
 ## Flow 4 — Permission replacement + sync
 
-> **Planned change (improve/keycloak-users, not in demo-client):** rows are saved and audited; there is no sync call — gateway-service re-reads `api_permissions` every ~60 s on every replica. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Planned change (improve/keycloak-users, not in demo-client):** rows are saved and audited; there is no sync call — gateway-service (unchanged) applies them after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `PUT /admin/v1/roles/:id/permissions` (B-42, B-43, milestone B4). The DB write and the gateway sync
 are **not** one atomic operation — the DB change is durable even if the sync step fails.

@@ -30,15 +30,19 @@ The admin module serves tens of users. One source of truth for people beats a se
 | Role → API rules | `api_permissions` (owned by gateway-service, written by this service) |
 | What happened | `admin_audit_log` (this service), actor stored as a snapshot |
 
-**This service is the only writer** to both Keycloak (people, roles, attributes) and its own tables. **gateway-service never calls Keycloak's
-Admin API**: it only enforces `api_permissions` and re-reads them every ~60 s.
+**This service is the only writer** to both Keycloak (people, roles, attributes) and its own tables.
+
+**gateway-service is not changed** (decided 2026-12-01). Its sync endpoint stays in place but this service **stops calling it** — otherwise the
+sync would delete, on the next permission save, any realm role this service created that has no permission rows yet. gateway-service still
+loads `api_permissions` only at startup, so **after saving permissions the gateway must be restarted** to apply them (UAT already does this);
+the Permissions tab says so. A timed reload in gateway-service remains a possible later improvement.
 
 **Role pocket.** `JWT_ROLES_CLAIM_PATH` is set to the same value on gateway-service and this service in every environment:
 `realm_access.roles` (default, local) → realm roles; `resource_access.<client>.roles` (UAT/production: `gateway-service`) → client roles on that
 client. Any other shape refuses to start.
 
-**Removed:** tables `users`, `user_roles`; column `last_login_at` (and the "last login" display); the gateway-sync client in this service;
-gateway-service's sync endpoint and its Keycloak role code; `PERMISSION_SYNC_ENABLED`; `JWT_AUDIENCE` (unused); email-based user lookup.
+**Removed (in this service only):** tables `users`, `user_roles`; column `last_login_at` (and the "last login" display); the calls to the
+gateway sync (the gateway-sync client); `JWT_AUDIENCE` (unused); email-based user lookup. Nothing is removed from gateway-service.
 
 ## 3. Behaviour stays the same as `demo-client`
 
@@ -99,18 +103,17 @@ Each status has a matching action in the console (resend invite / reset / verifi
 | # | Branch | What | How to test it |
 |---|---|---|---|
 | 1 | `improve/keycloak-users-01-docs` | this page + doc updates + PRD deviation | review |
-| 2 | gateway `improve/keycloak-users-02-gateway-reload` | gateway re-reads `api_permissions` every ~60 s | change a permission → applies within a minute, no restart |
 | 3 | `…-03-keycloak-reads` | Keycloak access layer; sign-in check, `/me`, `/me/menus`, SUPER_ADMIN check, Users list **read** from Keycloak; writes still go to both | whole console + Insights as before |
-| 4 | `…-04-keycloak-writes` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; gateway-sync client removed | create/edit/deactivate users, roles, permissions as before |
+| 4 | `…-04-keycloak-writes` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; calls to the gateway sync removed (gateway untouched) | create/edit/deactivate users and roles as before; permission saves apply after a gateway restart |
 | 5 | `…-05-attributes-attention-audit` | `facility_scope` attribute + JWT claim, needs-attention statuses, audit actor snapshot | badges; `facility_scope` on the pass |
 | 6 | `…-06-migrate-drop` | copy `facility_scope` / `is_system` into Keycloak attributes, drop `users`/`user_roles`, update `bootstrap-admin.sh` and the e2e runner | full e2e runner — same results as `demo-client` |
-| 7 | gateway `…-07-remove-sync`, deploy-scripts `…-07-realm-seed` | remove the sync endpoint + its Keycloak code + scripts; realm seed (section 6); remove `PERMISSION_SYNC_ENABLED` | full run again |
+| 7 | deploy-scripts `…-07-realm-seed` (optional, later) | realm seed (section 6) so new environments get the attributes and mapper | — |
 
 ## 8. Deviation from the PRD (`CCE_Admin_Module_PRD.pdf`)
 
 The PRD keeps local `users`/`user_roles` tables, models every role as a **realm** role, and makes gateway-service's sync the owner of role
 definitions. This design deliberately differs: Keycloak holds people and their role assignments; role definitions are written by this service in
-the pocket `JWT_ROLES_CLAIM_PATH` names; the gateway sync is removed. Reason: the real UAT/production deployment (CCE Rwanda handover,
+the pocket `JWT_ROLES_CLAIM_PATH` names; the gateway sync is no longer called (gateway-service itself is unchanged). Reason: the real UAT/production deployment (CCE Rwanda handover,
 `deploy-scripts/k8s/base/services/gateway-service.yaml`) uses client roles on `gateway-service` with the sync switched off, and a second copy of
 people causes drift. The PRD's intent — one identifier across systems, the console manages access, config parity, least-privilege service
 account, everything audited — is kept. Needs the PRD owner's sign-off.

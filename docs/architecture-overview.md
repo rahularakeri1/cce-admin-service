@@ -338,7 +338,7 @@ more. *Which role may call which endpoint* is enforced by `gateway-service` agai
 
 ### 9.7 gateway-service's sync endpoint is unauthenticated — verified, not assumed
 
-> **Planned change (improve/keycloak-users, not in demo-client):** this service stops calling the sync; role definitions are written by this service, gateway-service only re-reads `api_permissions` every ~60 s, and the sync endpoint is removed from gateway-service. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Planned change (improve/keycloak-users, not in demo-client):** this service stops calling the sync; role definitions are written by this service. gateway-service is not changed: the endpoint stays but is unused, and permission changes apply after a gateway restart. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `JwtValidationFilter` is attached only to the proxied `/admin/**` route in gateway's configuration;
 `/api/permissions/**` is a controller on the gateway application itself and is **not** behind it.
@@ -503,7 +503,7 @@ Today only `cce-admin-ui` builds its sidebar from the menu catalog. `cce-insight
 **Not in demo-client.** Keycloak holds people, their enabled flag, their role assignments and a few admin-only attributes
 (`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only role details, menus,
 role → menus, `api_permissions` and the audit log (actor stored as a snapshot), and is the only writer to both. Every check reads
-Keycloak directly on each request, so behaviour is unchanged. The `users` and `user_roles` tables, `last_login_at`, the gateway-sync
-client and gateway-service's sync endpoint are removed. Full design, field mapping, phases and the PRD deviation:
+Keycloak directly on each request, so behaviour is unchanged. The `users` and `user_roles` tables, `last_login_at` and the calls to the
+gateway sync are removed; gateway-service itself is unchanged (permission changes apply after a gateway restart). Full design, field mapping, phases and the PRD deviation:
 [design-keycloak-users.md](design-keycloak-users.md).
 
