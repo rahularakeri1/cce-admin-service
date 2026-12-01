@@ -139,6 +139,14 @@ public class UserManagementService {
                       () -> keycloak.updateUser(kcId, previous.get()));
             });
 
+    try {
+      java.util.Map<String, String> attributes = new java.util.HashMap<>();
+      attributes.put("facility_scope", facilityScope);
+      keycloak.setAttributes(keycloakId.get(), attributes);
+    } catch (RuntimeException e) {
+      log.warn("Could not store facility scope for {} in Keycloak: {}", email, e.getMessage());
+    }
+
     List<String> warnings = new ArrayList<>();
     if (emailChanged) {
       try {
@@ -280,6 +288,11 @@ public class UserManagementService {
     String kcId = keycloak.findUserId(user.getUsername());
     // The email IS the whole operation here, so a failure is a 502 (unlike creation, where it's a warning).
     keycloak.sendActionsEmail(kcId, UserCreationService.INVITE_ACTIONS, keycloakProperties.inviteLifespanSeconds());
+    try {
+      keycloak.setAttributes(kcId, java.util.Map.of(Attention.RESET_SENT, java.time.Instant.now().toString()));
+    } catch (RuntimeException e) {
+      log.warn("Could not record when the reset email was sent for {}: {}", user.getUsername(), e.getMessage());
+    }
     auditLogWriter.write(actorId, AuditAction.USER_PASSWORD_RESET, "USER", id.toString(), null, Map.of("email", user.getEmail()), ip);
   }
 

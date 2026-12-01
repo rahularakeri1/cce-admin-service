@@ -269,6 +269,71 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
 
 
   @Override
+  public void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes) {
+    try {
+      var resource = realm().users().get(keycloakUserId);
+      UserRepresentation user = resource.toRepresentation();
+      java.util.Map<String, List<String>> merged =
+          user.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(user.getAttributes());
+      attributes.forEach(
+          (name, value) -> {
+            if (value == null) {
+              merged.remove(name);
+            } else {
+              merged.put(name, List.of(value));
+            }
+          });
+      user.setAttributes(merged);
+      resource.update(user);
+    } catch (RuntimeException e) {
+      throw failure("setting user attributes", e);
+    }
+  }
+
+  @Override
+  public java.util.Map<String, KeycloakUserState> userStates() {
+    try {
+      java.util.Map<String, KeycloakUserState> states = new java.util.HashMap<>();
+      for (UserRepresentation u : realm().users().search("*", 0, 1000, false)) {
+        states.put(u.getUsername(), toState(u));
+      }
+      return states;
+    } catch (RuntimeException e) {
+      throw failure("reading users", e);
+    }
+  }
+
+  @Override
+  public java.util.Optional<java.time.Instant> passwordCreatedAt(String keycloakUserId) {
+    try {
+      return realm().users().get(keycloakUserId).credentials().stream()
+          .filter(c -> "password".equals(c.getType()) && c.getCreatedDate() != null)
+          .map(c -> java.time.Instant.ofEpochMilli(c.getCreatedDate()))
+          .max(java.util.Comparator.naturalOrder());
+    } catch (RuntimeException e) {
+      throw failure("reading the user's credentials", e);
+    }
+  }
+
+  private static KeycloakUserState toState(UserRepresentation u) {
+    java.util.Map<String, String> attributes = new java.util.HashMap<>();
+    if (u.getAttributes() != null) {
+      u.getAttributes().forEach((k, v) -> {
+        if (v != null && !v.isEmpty()) {
+          attributes.put(k, v.get(0));
+        }
+      });
+    }
+    return new KeycloakUserState(
+        u.getId(),
+        u.getUsername(),
+        Boolean.TRUE.equals(u.isEnabled()),
+        Boolean.TRUE.equals(u.isEmailVerified()),
+        u.getCreatedTimestamp() == null ? null : java.time.Instant.ofEpochMilli(u.getCreatedTimestamp()),
+        attributes);
+  }
+
+  @Override
   public void logoutUser(String keycloakUserId) {
     try {
       realm().users().get(keycloakUserId).logout();

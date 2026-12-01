@@ -37,7 +37,14 @@ public class UserQueryService {
   private final UserRoleRepository userRoleRepository;
   private final RoleRepository roleRepository;
 
-  public UserQueryService(UserRepository userRepository, UserRoleRepository userRoleRepository, RoleRepository roleRepository) {
+  private final UserAttentionService attentionService;
+
+  public UserQueryService(
+      UserRepository userRepository,
+      UserRoleRepository userRoleRepository,
+      RoleRepository roleRepository,
+      UserAttentionService attentionService) {
+    this.attentionService = attentionService;
     this.userRepository = userRepository;
     this.userRoleRepository = userRoleRepository;
     this.roleRepository = roleRepository;
@@ -71,15 +78,18 @@ public class UserQueryService {
 
     List<UUID> ids = result.getContent().stream().map(User::getId).toList();
     Map<UUID, List<String>> rolesByUser = rolesFor(ids);
+    Map<String, String> attention = attentionService.forUsernames(result.getContent().stream().map(User::getUsername).toList());
     List<UserResponse> users =
-        result.getContent().stream().map(u -> UserResponse.from(u, rolesByUser.getOrDefault(u.getId(), List.of()))).toList();
+        result.getContent().stream()
+            .map(u -> UserResponse.from(u, rolesByUser.getOrDefault(u.getId(), List.of())).withAttention(attention.get(u.getUsername())))
+            .toList();
     return new Result(users, new PageMeta(pageNo, size, result.getTotalElements()));
   }
 
   @Transactional(readOnly = true)
   public UserResponse get(UUID id) {
     User user = userRepository.findById(id).orElseThrow(() -> org.openphc.cce.admin.exception.NotFoundException.user(id));
-    return UserResponse.from(user, rolesFor(List.of(id)).getOrDefault(id, List.of()));
+    return UserResponse.from(user, rolesFor(List.of(id)).getOrDefault(id, List.of())).withAttention(attentionService.forUsername(user.getUsername()));
   }
 
   private Map<UUID, List<String>> rolesFor(List<UUID> userIds) {

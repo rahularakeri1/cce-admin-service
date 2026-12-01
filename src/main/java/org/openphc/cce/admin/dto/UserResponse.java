@@ -16,7 +16,9 @@ public record UserResponse(
     String facilityScope,
     boolean isSystem,
     OffsetDateTime lastLoginAt,
-    OffsetDateTime createdAt) {
+    OffsetDateTime createdAt,
+    /** What needs attention (INVITE_PENDING, INVITE_EXPIRED, RESET_PENDING, EMAIL_UNVERIFIED) or null. From Keycloak. */
+    String attention) {
 
   public static UserResponse from(User u, List<String> roleNames) {
     return new UserResponse(
@@ -30,6 +32,11 @@ public record UserResponse(
         u.getFacilityScope(),
         u.isSystem(),
         u.getLastLoginAt(),
-        u.getCreatedAt());
+        u.getCreatedAt(),
+        null);
+  }
+
+  public UserResponse withAttention(String attention) {
+    return new UserResponse(id, username, email, firstName, lastName, status, roles, facilityScope, isSystem, lastLoginAt, createdAt, attention);
   }
 }

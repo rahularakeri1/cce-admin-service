@@ -347,6 +347,64 @@ def s2_s3_s4_s5():
     c.s2 = dict(uname=uname, uid=uid, kuid=kuid, ridB=ridB, name_b=name_b)
 
 
+def phase5():
+    print("\n== P5 attributes, token claim, needs attention, audit snapshot (improve/keycloak-users)")
+    import base64
+    s0, prof = kc.call("GET", "/users/profile")
+    declared = {a["name"] for a in prof.get("attributes", [])} if s0 == 200 else set()
+    if not {"facility_scope", "cce_invite_sent_at", "cce_reset_sent_at"} <= declared:
+        note("P5", "skipped", "realm user profile lacks the attributes: run scripts/setup-realm-attributes.py")
+        return
+    rid = role_id(f"E2E_A_{RUN.upper()}") if psql(f"select count(*) from roles where name='E2E_A_{RUN.upper()}'")[0] != "0" else None
+    uname = f"e2e-p5-{RUN}"
+    email = f"{uname}@example.org"
+    s, b = api("POST", "/admin/v1/users", sup(), {"username": uname, "email": email, "firstName": "P", "lastName": "Five",
+                                                  "facilityScope": "Kigali-E2E", "roleIds": [rid] if rid else []})
+    check("P5", "user created with a facility scope", s == 201, f"{s} {str(b)[:120]}")
+    if s != 201:
+        return
+    uid, kuid = b["data"]["id"], kc.user_id(uname)
+    kc.created_users.append(kuid)
+    s, u = kc.call("GET", f"/users/{kuid}")
+    attrs = u.get("attributes") or {}
+    check("P5", "Keycloak holds facility_scope as an attribute", attrs.get("facility_scope") == ["Kigali-E2E"], attrs)
+    check("P5", "Keycloak holds when the invite was sent", bool(attrs.get("cce_invite_sent_at")), attrs)
+    check("P5", "create answers attention INVITE_PENDING", b["data"].get("attention") == "INVITE_PENDING", b["data"].get("attention"))
+    s, d = api("GET", f"/admin/v1/users/{uid}", sup())
+    check("P5", "detail shows INVITE_PENDING while no password is set", d["data"].get("attention") == "INVITE_PENDING", d["data"].get("attention"))
+    s, lst = api("GET", f"/admin/v1/users?q={uname}", sup())
+    row = next((x for x in lst["data"] if x["username"] == uname), {})
+    check("P5", "the Users list shows the same", row.get("attention") == "INVITE_PENDING", row.get("attention"))
+
+    kc.set_password(kuid)  # the person finishes the invitation
+    s, d = api("GET", f"/admin/v1/users/{uid}", sup())
+    check("P5", "once the password is set and the email verified, nothing needs attention", d["data"].get("attention") is None, d["data"].get("attention"))
+
+    tok, _, _ = kc.token(uname)
+    claims = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "==="))
+    check("P5", "the access token carries facility_scope (realm mapper)", claims.get("facility_scope") == ["Kigali-E2E"], claims.get("facility_scope"))
+
+    time.sleep(1.2)
+    s, _ = api("POST", f"/admin/v1/users/{uid}/reset-password", sup())
+    check("P5", "reset password accepted", s == 200, s)
+    s, u = kc.call("GET", f"/users/{kuid}")
+    check("P5", "Keycloak holds when the reset was sent", bool((u.get("attributes") or {}).get("cce_reset_sent_at")), u.get("attributes"))
+    s, d = api("GET", f"/admin/v1/users/{uid}", sup())
+    check("P5", "after a reset email the user shows RESET_PENDING", d["data"].get("attention") == "RESET_PENDING", d["data"].get("attention"))
+    time.sleep(1.2)
+    kc.set_password(kuid)  # the person chooses a new password
+    s, d = api("GET", f"/admin/v1/users/{uid}", sup())
+    check("P5", "after they choose a new password it clears", d["data"].get("attention") is None, d["data"].get("attention"))
+
+    s, _ = api("PUT", f"/admin/v1/users/{uid}", sup(), {"firstName": "P", "lastName": "Five", "email": email, "facilityScope": "Huye-E2E"})
+    s, u = kc.call("GET", f"/users/{kuid}")
+    check("P5", "changing the facility scope updates the Keycloak attribute", (u.get("attributes") or {}).get("facility_scope") == ["Huye-E2E"], u.get("attributes"))
+
+    rows = psql(f"select actor_keycloak_id, actor_username from admin_audit_log where actor_id='{c.super_id}' order by created_at desc limit 3")
+    ksuper = kc.user_id(c.super_name)
+    check("P5", "audit rows keep an actor snapshot (Keycloak id + username)", bool(rows) and all(r.split("|")[0] == ksuper and r.split("|")[1] == c.super_name for r in rows), rows)
+
+
 def s7_s8():
     print("\n== S7 protocol access, S8 limited user is limited")
     rows = ME_ROWS + [("GET", "/v1/protocol/protocol-definitions/**"), ("POST", "/v1/protocol/protocol-definitions/**")]
@@ -532,7 +590,7 @@ def main():
     try:
         kc.enable_direct_grant()
         bootstrap()
-        s_setup(); s1(); s2_s3_s4_s5(); s7_s8(); s9(); failures(); q3(); s6(a.skip_s6)
+        s_setup(); s1(); s2_s3_s4_s5(); phase5(); s7_s8(); s9(); failures(); q3(); s6(a.skip_s6)
     finally:
         cleanup()
     ok = sum(1 for r in RESULTS if r["ok"] is True); bad = [r for r in RESULTS if r["ok"] is False]

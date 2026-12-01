@@ -236,7 +236,7 @@ change in place and returns `502 KEYCLOAK_SYNC_FAILED` — see
 
 ### 1.7 `admin_audit_log` — Append-Only Mutation Record
 
-> **Planned change (improve/keycloak-users, not in demo-client):** `actor_id` (foreign key to `users`) is replaced by a snapshot: `actor_keycloak_id` and `actor_username`, backfilled from `users` before it is dropped. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Done in phase 5 (improve/keycloak-users, not in demo-client):** migration `V6__audit_actor_snapshot.sql` adds `actor_keycloak_id` and `actor_username` (a snapshot of who acted, written with every row; existing rows' username backfilled from `users`). `actor_id` and its foreign key stay until phase 6 drops `users`. See [design-keycloak-users.md](design-keycloak-users.md).
 
 Every mutating endpoint writes exactly one row here (B-50). Append-only — no `UPDATE`, no delete, no
 `updated_at` column.

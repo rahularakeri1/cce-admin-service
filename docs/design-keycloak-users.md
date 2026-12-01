@@ -1,6 +1,6 @@
 # Design change — Keycloak is the source of truth for people (improve/keycloak-users)
 
-**Status: in progress — phases 3 and 4 done (identity and roles read from Keycloak; role definitions written by this service; gateway sync no longer called).** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
+**Status: in progress — phases 3, 4 and 5 done (identity and roles read from Keycloak; role definitions written by this service; gateway sync no longer called).** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
 Nothing here is in `demo-client` or `main` until it is fixed and tested end to end and explicitly brought in.
 Each phase updates this page from "planned" to "done".
 
@@ -77,6 +77,11 @@ Cost: one Keycloak call per request (about +5 ms measured locally); the console 
 
 ## 5. "Needs attention" (replaces `last_login_at`)
 
+> **Done in phase 5, with one correction found by testing:** Keycloak records nothing on the user when it sends an invite or reset email (no pending
+> actions, no date), and the user list's `disableableCredentialTypes` does not list passwords. So this service stamps the send time in the attributes
+> `cce_invite_sent_at` / `cce_reset_sent_at`, and reads "has a password / when it was set" from the credentials endpoint — only for users who could
+> need attention (unverified email, or an invite/reset still inside its window), so a page of users doesn't cost a call per row.
+
 | Status | Source |
 |---|---|
 | `INVITE_PENDING` | `requiredActions` contains `UPDATE_PASSWORD` / `VERIFY_EMAIL`, and `cce_invite_sent_at` is within the invite lifespan |
@@ -105,7 +110,7 @@ Each status has a matching action in the console (resend invite / reset / verifi
 | 1 | `improve/keycloak-users-01-docs` | this page + doc updates + PRD deviation | review |
 | 3 ✅ done | `…-03-keycloak-reads` | Keycloak access layer; sign-in check, `/me`, `/me/menus`, SUPER_ADMIN check, Users list **read** from Keycloak; writes still go to both | whole console + Insights as before |
 | 4 ✅ done | `…-04-keycloak-roles` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; calls to the gateway sync removed (gateway untouched) | create/edit/deactivate users and roles as before; permission saves apply after a gateway restart |
-| 5 | `…-05-attributes-attention-audit` | `facility_scope` attribute + JWT claim, needs-attention statuses, audit actor snapshot | badges; `facility_scope` on the pass |
+| 5 ✅ done | `…-05-attributes-attention-audit` | `facility_scope` attribute + JWT claim, needs-attention statuses, audit actor snapshot | badges; `facility_scope` on the pass |
 | 6 | `…-06-migrate-drop` | copy `facility_scope` / `is_system` into Keycloak attributes, drop `users`/`user_roles`, update `bootstrap-admin.sh` and the e2e runner | full e2e runner — same results as `demo-client` |
 | 7 | deploy-scripts `…-07-realm-seed` (optional, later) | realm seed (section 6) so new environments get the attributes and mapper | — |
 
