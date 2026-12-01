@@ -7,19 +7,19 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.client.KeycloakUserState;
+import org.openphc.cce.admin.client.KeycloakUser;
 
 class AttentionTest {
 
   private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
   private static final Duration LIFESPAN = Duration.ofHours(72);
 
-  private static KeycloakUserState user(boolean enabled, boolean verified, boolean hasPassword, Instant created, Map<String, String> attrs) {
-    return new KeycloakUserState("id", "u", enabled, verified, created, attrs);
+  private static KeycloakUser user(boolean enabled, boolean verified, boolean hasPassword, Instant created, Map<String, String> attrs) {
+    return new KeycloakUser("id", "u", "u@example.org", "F", "L", enabled, verified, created, attrs);
   }
 
   /** The password's creation time comes from the credentials call; a null here means no password yet. */
-  private static Attention of(KeycloakUserState u, Instant passwordCreated) {
+  private static Attention of(KeycloakUser u, Instant passwordCreated) {
     return Attention.of(u, NOW, LIFESPAN, () -> Optional.ofNullable(passwordCreated));
   }
 

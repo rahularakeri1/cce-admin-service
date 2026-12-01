@@ -9,6 +9,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,15 +28,11 @@ import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.entity.Menu;
 import org.openphc.cce.admin.entity.RoleMenu;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
-import org.openphc.cce.admin.entity.UserStatus;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.MenuRepository;
 import org.openphc.cce.admin.repository.RoleMenuRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -57,42 +54,29 @@ class RoleEndpointIntegrationTest {
   @Autowired private RoleRepository roleRepository;
   @Autowired private MenuRepository menuRepository;
   @Autowired private RoleMenuRepository roleMenuRepository;
-  @Autowired private UserRepository userRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
+  @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @MockBean private KeycloakGateway keycloak; // never talk to a real Keycloak from these tests
 
-  private User actor;
+  private FakeRealm.Person actor;
   private final List<UUID> createdRoleIds = new ArrayList<>();
-  private final List<UUID> extraUserIds = new ArrayList<>();
 
   @BeforeEach
   void createActor() {
     reset(keycloak);
+    realm.clear();
     actor = accounts().superAdmin("role-test-actor");
   }
 
   @AfterEach
   void cleanUp() {
-    extraUserIds.forEach(userRepository::deleteById); // user_roles rows cascade
     createdRoleIds.forEach(id -> roleRepository.findById(id).ifPresent(roleRepository::delete));
     auditLogRepository.deleteAllByActorId(actor.getId());
-    userRepository.deleteById(actor.getId());
-  }
-
-  private User newUser() {
-    User u = new User();
-    u.setId(UUID.randomUUID());
-    u.setUsername("role-test-" + u.getId());
-    u.setEmail("role-test-" + u.getId() + "@example.org");
-    u.setFirstName("Role");
-    u.setLastName("Test");
-    u.setStatus(UserStatus.ACTIVE);
-    return userRepository.save(u);
+    realm.clear();
   }
 
   private TestAccounts accounts() {
-    return new TestAccounts(userRepository, roleRepository, userRoleRepository);
+    return new TestAccounts(realm);
   }
 
   private JwtRequestPostProcessor token() {
@@ -271,9 +255,8 @@ class RoleEndpointIntegrationTest {
   @Test
   void deletingARoleThatUsersStillHoldIs409RoleInUse() throws Exception {
     UUID id = createRole(uniqueName());
-    User holder = newUser();
-    extraUserIds.add(holder.getId());
-    userRoleRepository.save(new UserRole(holder.getId(), id));
+    String roleName = roleRepository.findById(id).orElseThrow().getName();
+    when(keycloak.usersInRole(roleName)).thenReturn(List.of(UUID.randomUUID().toString())); // someone holds it in Keycloak
 
     mockMvc
         .perform(delete("/admin/v1/roles/" + id).with(token()))

@@ -7,18 +7,20 @@ cce-insights-service). No mocks.
 What it touches (and removes again in `finally`):
   * Keycloak (realm cce): temporary users/roles named e2e-* / E2E_*; cce-admin-ui's "direct access grants"
     switch is turned ON for the run and put back to its original value afterwards.
-  * ccedb: rows for those users/roles, their api_permissions rows and the audit rows they caused.
+  * the admin service's database (DB_NAME, default ccedb): the roles, their api_permissions rows and the audit rows they caused.
+    People are only in Keycloak now (improve/keycloak-users), so there are no user rows to create or remove.
   * two throw-away gateway instances (ports 8190 default claim path, 8191 client-role claim path). The
     developer's own gateway on 8090 is only touched by scenario S6 (stopped, then restarted with the same
     environment) unless --skip-s6 is given.
 
-Usage:  python3 -I scripts/e2e/run_e2e.py [--skip-s6] [--json out.json]
+Usage:  ADMIN=http://localhost:8095 DB_NAME=ccedb_kc GATEWAY_JAR=... python3 -I scripts/e2e/run_e2e.py [--json out.json]
 Needs: docker (container cce-local-postgres), the stack already running, gateway jar built.
 """
 import argparse, json, os, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
 KC = os.environ.get("KC", "http://localhost:8081")
 ADMIN = os.environ.get("ADMIN", "http://localhost:8085")
+DB_NAME = os.environ.get("DB_NAME", "ccedb")  # the database the admin service under test uses
 GW_MAIN = os.environ.get("GW_MAIN", "http://localhost:8090")
 GW_A = "http://localhost:8190"  # default claim path realm_access.roles (what local uses)
 GW_B = "http://localhost:8191"  # deployed claim path resource_access.gateway-service.roles
@@ -53,7 +55,7 @@ def http(method, url, body=None, headers=None, form=None, timeout=30):
 
 
 def psql(sql):
-    out = subprocess.run(["docker", "exec", "-e", "PGPASSWORD=cce_pass", "cce-local-postgres", "psql", "-U", "cce_user", "-d", "ccedb", "-At", "-F", "|", "-c", sql],
+    out = subprocess.run(["docker", "exec", "-e", "PGPASSWORD=cce_pass", "cce-local-postgres", "psql", "-U", "cce_user", "-d", DB_NAME, "-At", "-F", "|", "-c", sql],
                          capture_output=True, text=True)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip())
@@ -160,7 +162,7 @@ class Gateway:
         env = dict(os.environ)
         env.update({
             "SERVER_PORT": str(self.port),
-            "DATABASE_URL": "r2dbc:postgresql://localhost:5432/ccedb", "DATABASE_USERNAME": "cce_user", "DATABASE_PASSWORD": "cce_pass",
+            "DATABASE_URL": f"r2dbc:postgresql://localhost:5432/{DB_NAME}", "DATABASE_USERNAME": "cce_user", "DATABASE_PASSWORD": "cce_pass",
             "JWT_ISSUER": "http://localhost:8081/realms/cce", "JWT_AUDIENCE": "account",
             "KEYCLOAK_SERVER_URL": KC, "KEYCLOAK_REALM": "master", "KEYCLOAK_TARGET_REALM": "cce",
             "KEYCLOAK_ADMIN_USERNAME": "admin", "KEYCLOAK_ADMIN_PASSWORD": "admin",
@@ -207,17 +209,14 @@ def audit_count(actor_id, action=None):
 
 
 def bootstrap():
-    """One SUPER_ADMIN to drive the console API with (provisioned by hand, like in a real environment)."""
+    """One SUPER_ADMIN to drive the console API with: a Keycloak user holding the SUPER_ADMIN role, nothing else (like the real bootstrap script)."""
     uname = f"e2e-super-{RUN}"
     email = f"{uname}@example.org"
-    kc.make_user(uname, email)
-    uid = str(uuid.uuid4())
-    psql(f"insert into users (id,username,email,first_name,last_name,status) values ('{uid}','{uname}','{email}','E2E','Super','ACTIVE')")
-    psql(f"insert into user_roles (user_id,role_id) select '{uid}', id from roles where name='SUPER_ADMIN'")
+    kuid = kc.make_user(uname, email)
     s, b = http("GET", f"{KC}/admin/realms/cce/roles/SUPER_ADMIN", headers=kc.master())
-    assert s == 200, "realm role SUPER_ADMIN missing in Keycloak"
-    http("POST", f"{KC}/admin/realms/cce/users/{kc.user_id(uname)}/role-mappings/realm", body=[b], headers=kc.master())
-    c.super_name, c.super_email, c.super_id = uname, email, uid
+    assert s == 200, "realm role SUPER_ADMIN missing in Keycloak (run scripts/bootstrap-admin.sh)"
+    http("POST", f"{KC}/admin/realms/cce/users/{kuid}/role-mappings/realm", body=[b], headers=kc.master())
+    c.super_name, c.super_email, c.super_id = uname, email, kuid  # the console's own id for a person IS their Keycloak id
     tok, s, b = kc.token(uname)
     assert tok, f"super token {s} {b}"
     c.sup = tok
@@ -257,6 +256,8 @@ def create_user(prefix, role_ids):
     uname = f"e2e-{prefix}-{RUN}"
     email = f"{uname}@example.org"
     s, b = api("POST", "/admin/v1/users", sup(), {"username": uname, "email": email, "firstName": "E2E", "lastName": prefix, "roleIds": role_ids})
+    if s == 201 and b["data"]["id"] not in kc.created_users:
+        kc.created_users.append(b["data"]["id"])  # so cleanup removes it from Keycloak, the only place people live
     return uname, email, s, b
 
 
@@ -313,7 +314,8 @@ def s2_s3_s4_s5():
     kuid = kc.user_id(uname)
     check("S2", "Keycloak account created", kuid is not None)
     check("S2", "Keycloak realm role mapped", kuid and name_a in (kc.realm_roles_of(kuid) or []), kc.realm_roles_of(kuid) if kuid else None)
-    check("S2", "local users row + user_roles row exist", psql(f"select count(*) from users u join user_roles ur on ur.user_id=u.id where u.email='{email}'")[0] == "1")
+    uid = b["data"]["id"]
+    check("S2", "the console's id for the person is their Keycloak id", uid == kuid, f"{uid} vs {kuid}")
     check("S2", "exactly one USER_CREATED audit row", audit_count(c.super_id) - before == 1 and audit_count(c.super_id, "USER_CREATED") >= 1)
     if kuid:
         kc.created_users.append(kuid)
@@ -321,8 +323,6 @@ def s2_s3_s4_s5():
     # duplicate email: zero side effects
     s, b = api("POST", "/admin/v1/users", sup(), {"username": uname + "x", "email": email, "firstName": "x", "lastName": "x", "roleIds": [ridA]})
     check("S2", "duplicate email refused with 409", s == 409, f"{s} {b}")
-    uid = b = None
-    uid = psql(f"select id from users where email='{email}'")[0]
     # S4
     before = audit_count(c.super_id)
     s, b = api("PUT", f"/admin/v1/users/{uid}/roles", sup(), {"roleIds": [ridB]})
@@ -338,7 +338,7 @@ def s2_s3_s4_s5():
     check("S5", "deactivate (200)", s == 200, f"{s} {b}")
     s, u = kc.call("GET", f"/users/{kuid}")
     check("S5", "Keycloak account disabled", s == 200 and u.get("enabled") is False)
-    check("S5", "role assignments kept", psql(f"select count(*) from user_roles where user_id='{uid}'")[0] == "1")
+    check("S5", "role assignments kept in Keycloak", name_b in (kc.realm_roles_of(kuid) or []), kc.realm_roles_of(kuid))
     tok, st, _ = kc.token(uname)
     check("S5", "disabled user can no longer get a token", tok is None, st)
     check("S5", "one USER_DEACTIVATED audit row", audit_count(c.super_id) - before == 1)
@@ -456,12 +456,16 @@ def s9():
 
 def failures():
     print("\n== failure paths")
-    # user in Keycloak but not in the admin users table
+    # a person created directly in Keycloak (no console involvement)
     uname = f"e2e-kconly-{RUN}"
     kuid = kc.make_user(uname, f"{uname}@example.org")
     tok, _, _ = kc.token(uname)
     s, b = api("GET", "/admin/v1/me", tok)
-    check("F1", "a Keycloak-only user (not in admin users table) is refused by /me (Q4)", s == 403, f"{s} {str(b)[:100]}")
+    check("F1", "a Keycloak-only person with no roles may call /me (Q4: Keycloak is the source of people) and has no roles", s == 200 and b["data"]["roles"] == [], f"{s} {str(b)[:100]}")
+    s, b = api("GET", "/admin/v1/users", tok)
+    check("F1", "...but is refused the management endpoints", s == 403, f"{s}")
+    s, b = api("GET", f"/admin/v1/users?q={uname}", sup())
+    check("F1", "the console lists them, no import step needed", s == 200 and any(u["username"] == uname for u in b["data"]), f"{s} {str(b)[:100]}")
     # role without the /me rows
     name = f"E2E_NOROWS_{RUN.upper()}"
     rid, res = create_role(name, menus=["dashboard"], perms=[("GET", "/v1/insights/**")])
@@ -516,35 +520,8 @@ def q3():
 
 
 def s6(skip):
-    print("\n== S6 sync failure and re-sync")
-    if skip:
-        note("S6", "skipped", "--skip-s6")
-        return
-    out = subprocess.run(["ss", "-ltnp", "sport = :8090"], capture_output=True, text=True).stdout
-    import re
-    m = re.search(r"pid=(\d+)", out)
-    if not m:
-        note("S6", "skipped", "no gateway on 8090")
-        return
-    pid = int(m.group(1))
-    env = dict(l.split("=", 1) for l in open(f"/proc/{pid}/environ").read().split("\0") if "=" in l)
-    cwd = os.readlink(f"/proc/{pid}/cwd")
-    cmd = open(f"/proc/{pid}/cmdline").read().split("\0")[:-1]
-    rid = c.s1["rid"]
-    os.kill(pid, signal.SIGTERM)
-    time.sleep(4)
-    perms = [dict(httpMethod=m_, uriPattern=u, description="e2e", category="E2E") for m_, u in ME_ROWS + [("GET", "/v1/insights/**"), ("GET", "/v1/insights/events/**")]]
-    s, b = api("PUT", f"/admin/v1/roles/{rid}/permissions", sup(), {"permissions": perms})
-    check("S6", "gateway down: permission save answers 502 KEYCLOAK_SYNC_FAILED", s == 502 and b.get("error", {}).get("code") == "KEYCLOAK_SYNC_FAILED", f"{s} {str(b)[:120]}")
-    check("S6", "rows stayed saved in the database despite the failed sync", psql(f"select count(*) from api_permissions p join roles r on r.name=p.permission_name where r.id='{rid}'")[0] == "4")
-    # restart the developer's gateway exactly as it was
-    subprocess.Popen(cmd, cwd=cwd, env=env, stdout=open("/tmp/e2e-gw-8090.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
-    for _ in range(60):
-        if http("GET", f"{GW_MAIN}/nothing")[0] != 0:
-            break
-        time.sleep(2)
-    s, b = api("POST", f"/admin/v1/roles/{rid}/sync", sup())
-    check("S6", "gateway back: POST /roles/:id/sync re-syncs successfully", s == 200, f"{s} {str(b)[:120]}")
+    print("\n== S6 (retired) gateway sync failure")
+    note("S6", "retired", "the admin service no longer calls gateway-service's sync; role definitions are created in Keycloak by the service itself (phase 4). A permission change reaches the gateway after its restart")
 
 
 def cleanup():
@@ -553,13 +530,8 @@ def cleanup():
         if g:
             g.stop()
     try:
-        emails = "'" + "','".join([f"e2e-%-{RUN}@example.org"]) + "'"
-        ids = psql(f"select id from users where email like 'e2e-%-{RUN}@example.org'")
-        idl = ",".join(f"'{i}'" for i in ids)
-        if idl:
-            psql(f"delete from admin_audit_log where actor_id in ({idl})")
-            psql(f"delete from user_roles where user_id in ({idl})")
-            psql(f"delete from users where id in ({idl})")
+        if getattr(c, "super_id", None):
+            psql(f"delete from admin_audit_log where actor_id='{c.super_id}'")
         names = ",".join(f"'{n}'" for n in kc.created_roles)
         if names:
             psql(f"delete from api_permissions where permission_name in ({names})")
@@ -577,8 +549,10 @@ def cleanup():
     s, cl = kc.call("GET", "/clients?clientId=cce-admin-ui")
     print("  direct access grants on cce-admin-ui restored to:", cl[0].get("directAccessGrantsEnabled"))
     http("POST", f"{GW_MAIN}/api/permissions/sync-to-keycloak", timeout=60)  # reload the main gateway without the e2e rows
-    left = psql(f"select (select count(*) from users where email like 'e2e-%'), (select count(*) from roles where name like 'E2E_%'), (select count(*) from api_permissions where permission_name like 'E2E_%')")
-    print("  leftovers (users|roles|permission rows):", left)
+    left = psql("select (select count(*) from roles where name like 'E2E_%'), (select count(*) from api_permissions where permission_name like 'E2E_%')")
+    print("  leftovers (roles|permission rows):", left)
+    s, u = kc.call("GET", "/users?search=e2e-&max=100")
+    print("  leftover Keycloak users named e2e-*:", sum(1 for x in u if x["username"].startswith("e2e-")) if s == 200 else "?")
 
 
 def main():

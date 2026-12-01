@@ -3,19 +3,7 @@ package org.openphc.cce.admin.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.reset;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -29,98 +17,79 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.client.KeycloakGateway;
-import org.openphc.cce.admin.client.KeycloakUserProfile;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
-import org.openphc.cce.admin.entity.UserStatus;
+import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeKeycloak;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.TransactionSystemException;
 
 /**
- * Fetch / edit / status / roles / reset-password against the real ccedb with Keycloak faked. In this
- * package so the commit seam of UserManagementService can be made to fail.
+ * Fetch / edit / status / roles / reset-password against the real database (roles, audit) with Keycloak as the in-memory fake: what
+ * ends up in Keycloak after each action, what is undone when a step fails, and what is audited.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class UserManagementIntegrationTest {
 
-  private static final String KC_ID = "kc-target";
-
   @Autowired private MockMvc mockMvc;
-  @Autowired private UserRepository userRepository;
   @Autowired private RoleRepository roleRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @Autowired private PlatformTransactionManager transactionManager;
-  @MockBean private KeycloakGateway keycloak;
-  @SpyBean private UserManagementService managementService;
+  @Autowired private FakeRealm realm;
+  @Autowired private FakeKeycloak keycloak;
   @SpyBean private AdminLockoutGuard lockoutGuard;
 
-  private User actor;
-  private User target;
+  private TestAccounts accounts;
+  private FakeRealm.Person actor;
+  private FakeRealm.Person target;
   private final List<Role> roles = new ArrayList<>();
-  private final List<UUID> extraUsers = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
-    reset(keycloak);
-    when(keycloak.findUserId(anyString())).thenReturn(KC_ID);
-    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of());
-    when(keycloak.updateUser(anyString(), any())).thenReturn(new KeycloakUserProfile("Old", "Person", "old@example.org", true));
-
-    actor = new TestAccounts(userRepository, roleRepository, userRoleRepository).superAdmin("mgmt-actor");
-    target = newUser("target", UserStatus.ACTIVE);
+    realm.clear();
+    accounts = new TestAccounts(realm);
+    actor = accounts.superAdmin("mgmt-actor");
+    target = newPerson("target", true);
     for (int i = 0; i < 6; i++) {
       Role r = new Role();
       r.setId(UUID.randomUUID());
       r.setName("TEST_MGMT_" + i + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase());
       r.setDisplayName("Mgmt test");
       roles.add(roleRepository.save(r));
+      realm.addRole(r.getName()); // each role definition already exists in Keycloak
     }
+    keycloak.reset(); // forget the calls made while staging
   }
 
   @AfterEach
   void cleanUp() {
-    extraUsers.forEach(userRepository::deleteById);
     auditLogRepository.deleteAllByActorId(actor.getId());
-    userRepository.deleteById(target.getId());
-    userRepository.deleteById(actor.getId());
     roles.forEach(r -> roleRepository.deleteById(r.getId()));
+    realm.clear();
+    keycloak.reset();
   }
 
-  private User newUser(String tag, UserStatus status) {
-    User u = new User();
-    u.setId(UUID.randomUUID());
-    u.setUsername("mgmt-" + tag + "-" + u.getId().toString().substring(0, 8));
-    u.setEmail(u.getUsername() + "@example.org");
-    u.setFirstName("First");
-    u.setLastName("Last");
-    u.setStatus(status);
-    u.setFacilityScope("Kigali");
-    return userRepository.save(u);
+  private FakeRealm.Person newPerson(String tag, boolean enabled) {
+    FakeRealm.Person p = accounts.user("mgmt-" + tag, enabled);
+    p.firstName = "First";
+    p.lastName = "Last";
+    p.attributes.put("facility_scope", "Kigali");
+    return p;
   }
 
-  private void give(User user, Role... rs) {
-    for (Role r : rs) userRoleRepository.save(new UserRole(user.getId(), r.getId()));
+  private void give(FakeRealm.Person person, Role... rs) {
+    for (Role r : rs) person.roles.add(r.getName());
   }
 
   private JwtRequestPostProcessor token() {
@@ -139,6 +108,10 @@ class UserManagementIntegrationTest {
     return mockMvc.perform(post(path).with(token()));
   }
 
+  private String path(FakeRealm.Person p) {
+    return "/admin/v1/users/" + p.keycloakId;
+  }
+
   private List<AdminAuditLog> audit() {
     return auditLogRepository.findAll().stream().filter(r -> actor.getId().equals(r.getActorId())).toList();
   }
@@ -155,24 +128,23 @@ class UserManagementIntegrationTest {
     return "{\"roleIds\":[" + String.join(",", java.util.Arrays.stream(rs).map(r -> "\"" + r.getId() + "\"").toList()) + "]}";
   }
 
-  private User reload(User u) {
-    return userRepository.findById(u.getId()).orElseThrow();
-  }
-
-  private List<String> roleNamesOf(User u) {
-    return userRoleRepository.findAllByUserId(u.getId()).stream().map(l -> roleRepository.findById(l.getRoleId()).orElseThrow().getName()).sorted().toList();
+  private long changeCalls() {
+    return keycloak.count("updateUser") + keycloak.count("setAttributes") + keycloak.count("setEnabled") + keycloak.count("logoutUser")
+        + keycloak.count("assignRoles") + keycloak.count("removeRoles") + keycloak.count("sendActionsEmail");
   }
 
   // ---- GET ------------------------------------------------------------------------------------
 
   @Test
-  void fetchReturnsTheUserWithRolesAndTheRightErrorsForBadIds() throws Exception {
+  void fetchReturnsThePersonWithRolesAndTheRightErrorsForBadIds() throws Exception {
     give(target, roles.get(0), roles.get(1));
 
     mockMvc
-        .perform(get("/admin/v1/users/" + target.getId()).with(token()))
+        .perform(get(path(target)).with(token()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.username").value(target.getUsername()))
+        .andExpect(jsonPath("$.data.id").value(target.keycloakId))
+        .andExpect(jsonPath("$.data.username").value(target.username))
+        .andExpect(jsonPath("$.data.facilityScope").value("Kigali"))
         .andExpect(jsonPath("$.data.roles.length()").value(2));
     mockMvc.perform(get("/admin/v1/users/" + UUID.randomUUID()).with(token())).andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("USER_NOT_FOUND"));
     mockMvc.perform(get("/admin/v1/users/not-a-uuid").with(token())).andExpect(status().isBadRequest());
@@ -181,158 +153,174 @@ class UserManagementIntegrationTest {
   // ---- PUT profile ----------------------------------------------------------------------------
 
   @Test
-  void editingProfileFieldsUpdatesLocalAndKeycloakAndAuditsWithoutReverifyingAnUnchangedEmail() throws Exception {
-    callPut("/admin/v1/users/" + target.getId(), profile("Mira", "Live", target.getEmail(), "Huye"))
+  void editingProfileFieldsUpdatesKeycloakAndAuditsWithoutReverifyingAnUnchangedEmail() throws Exception {
+    callPut(path(target), profile("Mira", "Live", target.email, "Huye"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.firstName").value("Mira"))
         .andExpect(jsonPath("$.data.facilityScope").value("Huye"))
         .andExpect(jsonPath("$.warnings").doesNotExist());
 
-    User saved = reload(target);
-    assertThat(saved.getFirstName()).isEqualTo("Mira");
-    assertThat(saved.getFacilityScope()).isEqualTo("Huye");
-    verify(keycloak).findUserId(target.getUsername()); // looked up by the immutable username
-    verify(keycloak).updateUser(KC_ID, new KeycloakUserProfile("Mira", "Live", target.getEmail(), null)); // null = leave the verified flag alone
-    verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong());
+    assertThat(target.firstName).isEqualTo("Mira");
+    assertThat(target.lastName).isEqualTo("Live");
+    assertThat(target.attributes).containsEntry("facility_scope", "Huye");
+    assertThat(target.emailVerified).isTrue(); // an unchanged email is not re-verified
+    assertThat(keycloak.count("sendActionsEmail")).isZero();
     assertThat(auditActions()).containsExactly("USER_UPDATED");
+    assertThat(audit().get(0).getEntityId()).isEqualTo(target.keycloakId);
     assertThat(audit().get(0).getBefore()).contains("Kigali");
     assertThat(audit().get(0).getAfter()).contains("Huye");
   }
 
   @Test
-  void changingTheEmailLowerCasesItMarksItUnverifiedAndSendsAVerificationAfterTheCommit() throws Exception {
-    callPut("/admin/v1/users/" + target.getId(), profile("First", "Last", "New.Address@Example.ORG", "Kigali"))
+  void clearingTheFacilityScopeRemovesTheAttribute() throws Exception {
+    callPut(path(target), profile("First", "Last", target.email, null)).andExpect(status().isOk()).andExpect(jsonPath("$.data.facilityScope").doesNotExist());
+    assertThat(target.attributes).doesNotContainKey("facility_scope");
+  }
+
+  @Test
+  void changingTheEmailLowerCasesItMarksItUnverifiedAndSendsAVerification() throws Exception {
+    callPut(path(target), profile("First", "Last", "New.Address@Example.ORG", "Kigali"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.email").value("new.address@example.org"));
 
-    assertThat(reload(target).getEmail()).isEqualTo("new.address@example.org");
-    verify(keycloak).updateUser(KC_ID, new KeycloakUserProfile("First", "Last", "new.address@example.org", Boolean.FALSE));
-    verify(keycloak, times(1)).sendActionsEmail(eq(KC_ID), eq(List.of("VERIFY_EMAIL")), eq(259200L));
+    assertThat(target.email).isEqualTo("new.address@example.org");
+    assertThat(target.emailVerified).isFalse();
+    assertThat(keycloak.calls()).contains("sendActionsEmail:VERIFY_EMAIL");
+    assertThat(keycloak.count("sendActionsEmail")).isEqualTo(1);
   }
 
   @Test
   void aFailedVerificationEmailAfterAnEmailChangeIsAWarningNotAnError() throws Exception {
-    doThrow(new SyncFailedException("smtp down")).when(keycloak).sendActionsEmail(any(), any(), anyLong());
+    keycloak.failOn("sendActionsEmail", new SyncFailedException("smtp down"));
 
-    callPut("/admin/v1/users/" + target.getId(), profile("First", "Last", "changed@example.org", null))
+    callPut(path(target), profile("First", "Last", "changed@example.org", null))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.warnings[0]").value(containsString("verification email could not be sent")));
-    assertThat(reload(target).getEmail()).isEqualTo("changed@example.org");
+    assertThat(target.email).isEqualTo("changed@example.org");
   }
 
   @Test
-  void anEmailAlreadyUsedByAnotherUserIs409WithZeroKeycloakCalls() throws Exception {
-    User other = newUser("other", UserStatus.ACTIVE);
-    extraUsers.add(other.getId());
+  void anEmailAlreadyUsedByAnotherPersonIs409AndNothingChanges() throws Exception {
+    FakeRealm.Person other = newPerson("other", true);
 
-    callPut("/admin/v1/users/" + target.getId(), profile("First", "Last", other.getEmail().toUpperCase(), null))
+    callPut(path(target), profile("First", "Last", other.email.toUpperCase(), null))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("EMAIL_IN_USE"));
 
-    verifyNoInteractions(keycloak);
-    assertThat(reload(target).getEmail()).isEqualTo(target.getEmail());
+    assertThat(changeCalls()).isZero();
+    assertThat(target.email).isNotEqualTo(other.email);
+    assertThat(audit()).isEmpty();
   }
 
   @Test
-  void keycloakFailingDuringAProfileEditRollsBackTheLocalChange() throws Exception {
-    doThrow(new SyncFailedException("keycloak down")).when(keycloak).updateUser(any(), any());
+  void keycloakFailingDuringAProfileEditChangesNothingAndWritesNoAudit() throws Exception {
+    keycloak.failOn("updateUser", new SyncFailedException("keycloak down"));
 
-    callPut("/admin/v1/users/" + target.getId(), profile("Changed", "Name", target.getEmail(), "Elsewhere"))
+    callPut(path(target), profile("Changed", "Name", target.email, "Elsewhere"))
         .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
 
-    User saved = reload(target);
-    assertThat(saved.getFirstName()).isEqualTo("First");
-    assertThat(saved.getFacilityScope()).isEqualTo("Kigali");
-    assertThat(audit()).isEmpty(); // the USER_UPDATED row rolled back with it
+    assertThat(target.firstName).isEqualTo("First");
+    assertThat(target.attributes).containsEntry("facility_scope", "Kigali");
+    assertThat(audit()).isEmpty();
   }
 
   @Test
-  void invalidProfilesAre400AndUnknownUsersAre404() throws Exception {
-    callPut("/admin/v1/users/" + target.getId(), profile("", "Last", target.getEmail(), null)).andExpect(status().isBadRequest());
-    callPut("/admin/v1/users/" + target.getId(), profile("First", "Last", "not-an-email", null)).andExpect(status().isBadRequest());
+  void ifTheFacilityScopeStepFailsTheProfileChangeIsReversed() throws Exception {
+    keycloak.failOnNthCall("setAttributes", 1, new SyncFailedException("attribute rejected")); // the second call (the restore) works
+
+    callPut(path(target), profile("Changed", "Name", "changed@example.org", "Elsewhere")).andExpect(status().isBadGateway());
+
+    assertThat(target.firstName).isEqualTo("First");
+    assertThat(target.email).isNotEqualTo("changed@example.org");
+    assertThat(target.attributes).containsEntry("facility_scope", "Kigali");
+    assertThat(audit()).isEmpty(); // a clean reversal leaves nothing to reconcile
+  }
+
+  @Test
+  void invalidProfilesAre400AndUnknownPeopleAre404() throws Exception {
+    callPut(path(target), profile("", "Last", target.email, null)).andExpect(status().isBadRequest());
+    callPut(path(target), profile("First", "Last", "not-an-email", null)).andExpect(status().isBadRequest());
     callPut("/admin/v1/users/" + UUID.randomUUID(), profile("A", "B", "a@example.org", null)).andExpect(status().isNotFound());
-    verifyNoInteractions(keycloak);
+    assertThat(changeCalls()).isZero();
   }
 
   // ---- PATCH status ---------------------------------------------------------------------------
 
   @Test
-  void deactivatingDisablesKeycloakEndsSessionsKeepsTheRolesAndAudits() throws Exception {
+  void deactivatingDisablesTheAccountEndsSessionsKeepsTheRolesAndAudits() throws Exception {
     give(target, roles.get(0), roles.get(1));
 
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}")
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.status").value("INACTIVE"))
         .andExpect(jsonPath("$.data.roles.length()").value(2));
 
-    assertThat(reload(target).getStatus()).isEqualTo(UserStatus.INACTIVE);
-    assertThat(userRoleRepository.findAllByUserId(target.getId())).hasSize(2); // kept
-    verify(keycloak).setEnabled(KC_ID, false);
-    verify(keycloak).logoutUser(KC_ID);
+    assertThat(target.enabled).isFalse();
+    assertThat(target.roles).hasSize(2); // kept
+    assertThat(keycloak.calls()).containsSubsequence("setEnabled:false", "logoutUser");
     assertThat(auditActions()).containsExactly("USER_DEACTIVATED");
   }
 
   @Test
   void reactivatingRestoresAccessWithoutRepickingRoles() throws Exception {
     give(target, roles.get(0), roles.get(1), roles.get(2));
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isOk());
-    int rolesBefore = userRoleRepository.findAllByUserId(target.getId()).size();
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isOk());
 
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"ACTIVE\"}")
+    callPatch(path(target) + "/status", "{\"status\":\"ACTIVE\"}")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.status").value("ACTIVE"))
         .andExpect(jsonPath("$.data.roles.length()").value(3));
 
-    verify(keycloak).setEnabled(KC_ID, true);
-    assertThat(userRoleRepository.findAllByUserId(target.getId())).hasSize(rolesBefore);
+    assertThat(target.enabled).isTrue();
+    assertThat(target.roles).hasSize(3);
+    assertThat(keycloak.calls()).contains("setEnabled:true");
     assertThat(auditActions()).containsExactly("USER_DEACTIVATED", "USER_REACTIVATED");
   }
 
   @Test
-  void asNoOpStatusChangeCallsNothingAndWritesNoAuditRow() throws Exception {
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"ACTIVE\"}").andExpect(status().isOk());
+  void aNoOpStatusChangeChangesNothingAndWritesNoAuditRow() throws Exception {
+    callPatch(path(target) + "/status", "{\"status\":\"ACTIVE\"}").andExpect(status().isOk());
 
-    verifyNoInteractions(keycloak);
+    assertThat(changeCalls()).isZero();
     assertThat(audit()).isEmpty();
   }
 
   @Test
   void youCannotDeactivateYourself() throws Exception {
-    callPatch("/admin/v1/users/" + actor.getId() + "/status", "{\"status\":\"INACTIVE\"}")
+    callPatch(path(actor) + "/status", "{\"status\":\"INACTIVE\"}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("CANNOT_DEACTIVATE_SELF"));
 
-    assertThat(reload(actor).getStatus()).isEqualTo(UserStatus.ACTIVE);
-    verifyNoInteractions(keycloak);
+    assertThat(actor.enabled).isTrue();
+    assertThat(changeCalls()).isZero();
   }
 
   @Test
-  void keycloakFailingToDisableLeavesTheUserActiveAndWritesNoAudit() throws Exception {
-    doThrow(new SyncFailedException("down")).when(keycloak).setEnabled(any(), org.mockito.ArgumentMatchers.anyBoolean());
+  void keycloakFailingToDisableLeavesThePersonActiveAndWritesNoAudit() throws Exception {
+    keycloak.failOn("setEnabled", new SyncFailedException("down"));
 
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isBadGateway());
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isBadGateway());
 
-    assertThat(reload(target).getStatus()).isEqualTo(UserStatus.ACTIVE);
+    assertThat(target.enabled).isTrue();
     assertThat(audit()).isEmpty();
   }
 
   @Test
-  void ifEndingSessionsFailsTheDisableIsReversedAndEverythingRollsBack() throws Exception {
-    doThrow(new SyncFailedException("logout failed")).when(keycloak).logoutUser(any());
+  void ifEndingSessionsFailsTheDisableIsReversed() throws Exception {
+    keycloak.failOn("logoutUser", new SyncFailedException("logout failed"));
 
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isBadGateway());
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isBadGateway());
 
-    verify(keycloak).setEnabled(KC_ID, false); // applied...
-    verify(keycloak).setEnabled(KC_ID, true); // ...then reversed
-    assertThat(reload(target).getStatus()).isEqualTo(UserStatus.ACTIVE);
+    assertThat(keycloak.calls()).containsSubsequence("setEnabled:false", "setEnabled:true"); // applied, then reversed
+    assertThat(target.enabled).isTrue();
     assertThat(audit()).isEmpty(); // clean reversal: nothing to reconcile
   }
 
   @Test
   void anInvalidStatusIs400() throws Exception {
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"LOCKED\"}").andExpect(status().isBadRequest());
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{}").andExpect(status().isBadRequest());
+    callPatch(path(target) + "/status", "{\"status\":\"LOCKED\"}").andExpect(status().isBadRequest());
+    callPatch(path(target) + "/status", "{}").andExpect(status().isBadRequest());
   }
 
   // ---- PUT roles ------------------------------------------------------------------------------
@@ -341,13 +329,14 @@ class UserManagementIntegrationTest {
   void aSixthRoleIsExactlyOneAssignCallAndNoRemoves() throws Exception {
     give(target, roles.get(0), roles.get(1), roles.get(2), roles.get(3), roles.get(4));
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(0), roles.get(1), roles.get(2), roles.get(3), roles.get(4), roles.get(5)))
+    callPut(path(target) + "/roles", roleIds(roles.get(0), roles.get(1), roles.get(2), roles.get(3), roles.get(4), roles.get(5)))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.roles.length()").value(6));
 
-    verify(keycloak, times(1)).assignRoles(KC_ID, List.of(roles.get(5).getName())); // only the delta
-    verify(keycloak, never()).removeRoles(any(), any());
-    assertThat(roleNamesOf(target)).hasSize(6);
+    assertThat(keycloak.calls()).contains("assignRoles:" + roles.get(5).getName()); // only the delta
+    assertThat(keycloak.count("assignRoles")).isEqualTo(1);
+    assertThat(keycloak.count("removeRoles")).isZero();
+    assertThat(target.roles).hasSize(6);
     assertThat(auditActions()).containsExactly("USER_ROLES_UPDATED");
     assertThat(audit().get(0).getBefore()).doesNotContain(roles.get(5).getName());
     assertThat(audit().get(0).getAfter()).contains(roles.get(5).getName());
@@ -357,126 +346,126 @@ class UserManagementIntegrationTest {
   void aSwapAddsTheNewRoleAndRemovesTheOldOneAndNothingElse() throws Exception {
     give(target, roles.get(0), roles.get(1));
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1), roles.get(2))).andExpect(status().isOk());
+    callPut(path(target) + "/roles", roleIds(roles.get(1), roles.get(2))).andExpect(status().isOk());
 
-    verify(keycloak).assignRoles(KC_ID, List.of(roles.get(2).getName()));
-    verify(keycloak).removeRoles(KC_ID, List.of(roles.get(0).getName()));
-    assertThat(roleNamesOf(target)).containsExactlyInAnyOrder(roles.get(1).getName(), roles.get(2).getName());
+    assertThat(keycloak.calls()).contains("assignRoles:" + roles.get(2).getName(), "removeRoles:" + roles.get(0).getName());
+    assertThat(target.roles).containsExactlyInAnyOrder(roles.get(1).getName(), roles.get(2).getName());
   }
 
   @Test
-  void anEmptySetClearsAllRolesAndRemovesThemInKeycloak() throws Exception {
+  void anEmptySetClearsAllRoles() throws Exception {
     give(target, roles.get(0), roles.get(1));
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds()).andExpect(status().isOk()).andExpect(jsonPath("$.data.roles.length()").value(0));
+    callPut(path(target) + "/roles", roleIds()).andExpect(status().isOk()).andExpect(jsonPath("$.data.roles.length()").value(0));
 
-    verify(keycloak, never()).assignRoles(any(), any());
-    verify(keycloak).removeRoles(eq(KC_ID), anyList());
-    assertThat(userRoleRepository.findAllByUserId(target.getId())).isEmpty();
+    assertThat(keycloak.count("assignRoles")).isZero();
+    assertThat(keycloak.count("removeRoles")).isEqualTo(1);
+    assertThat(target.roles).isEmpty();
   }
 
   @Test
   void theSameSetAgainTouchesNothingAndWritesNoAuditRow() throws Exception {
     give(target, roles.get(0), roles.get(1));
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1), roles.get(0))).andExpect(status().isOk());
+    callPut(path(target) + "/roles", roleIds(roles.get(1), roles.get(0))).andExpect(status().isOk());
 
-    verifyNoInteractions(keycloak);
+    assertThat(changeCalls()).isZero();
     assertThat(audit()).isEmpty();
+  }
+
+  @Test
+  void rolesTheConsoleDoesNotManageAreLeftAloneByAReplace() throws Exception {
+    give(target, roles.get(0));
+    target.roles.add("default-roles-cce"); // Keycloak's own, not a console role
+
+    callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isOk());
+
+    assertThat(target.roles).containsExactlyInAnyOrder(roles.get(1).getName(), "default-roles-cce");
   }
 
   @Test
   void addingARoleKeycloakDoesNotKnowYetIs409AndChangesNothing() throws Exception {
     give(target, roles.get(0));
-    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of(roles.get(1).getName()));
+    realm.removeRole(roles.get(1).getName()); // defined in the console, not (yet) in Keycloak
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(0), roles.get(1)))
+    callPut(path(target) + "/roles", roleIds(roles.get(0), roles.get(1)))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("ROLE_NOT_SYNCED"));
 
-    assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName());
-    verify(keycloak, never()).assignRoles(any(), any());
+    assertThat(target.roles).containsExactly(roles.get(0).getName());
+    assertThat(keycloak.count("assignRoles")).isZero();
     assertThat(audit()).isEmpty();
   }
 
   @Test
   void anUnknownRoleIdIs400() throws Exception {
-    callPut("/admin/v1/users/" + target.getId() + "/roles", "{\"roleIds\":[\"" + UUID.randomUUID() + "\"]}").andExpect(status().isBadRequest());
-    verifyNoInteractions(keycloak);
+    callPut(path(target) + "/roles", "{\"roleIds\":[\"" + UUID.randomUUID() + "\"]}").andExpect(status().isBadRequest());
+    assertThat(changeCalls()).isZero();
   }
 
   @Test
-  void ifRemovingFailsAfterAssigningTheAssignIsReversedAndTheDatabaseIsUntouched() throws Exception {
+  void ifRemovingFailsAfterAssigningTheAssignIsReversed() throws Exception {
     give(target, roles.get(0));
-    // only the REMOVAL of the old role fails; reversing the assign (a remove of the NEW role) works
-    doThrow(new SyncFailedException("remove failed")).when(keycloak).removeRoles(any(), eq(List.of(roles.get(0).getName())));
+    // only the REMOVAL of the old role fails (the first removeRoles call); reversing the assign (the second) works
+    keycloak.failOnNthCall("removeRoles", 1, new SyncFailedException("remove failed"));
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
+    callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
 
-    verify(keycloak).assignRoles(KC_ID, List.of(roles.get(1).getName()));
-    verify(keycloak).removeRoles(KC_ID, List.of(roles.get(1).getName())); // the reversal
-    assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName()); // local rolled back
+    assertThat(keycloak.calls()).contains("assignRoles:" + roles.get(1).getName(), "removeRoles:" + roles.get(1).getName()); // the reversal
+    assertThat(target.roles).containsExactly(roles.get(0).getName());
     assertThat(audit()).isEmpty(); // clean reversal: nothing to reconcile
   }
 
   @Test
   void ifKeycloakCannotBeReversedEitherAReconciliationRowIsWritten() throws Exception {
     give(target, roles.get(0));
-    doThrow(new SyncFailedException("remove failed")).when(keycloak).removeRoles(any(), anyList()); // breaks the removal AND the reversal
+    keycloak.failOn("removeRoles", new SyncFailedException("remove failed")); // breaks the removal AND the reversal
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
+    callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
 
-    assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName());
-    assertThat(auditActions()).containsExactly("USER_SYNC_FAILED"); // survives the rollback
-    assertThat(audit().get(0).getEntityId()).isEqualTo(target.getId().toString());
-    assertThat(audit().get(0).getAfter()).contains("role change").contains(target.getUsername());
-  }
-
-  @Test
-  void aCommitFailingAfterKeycloakChangedReversesKeycloakAndRollsBackLocally() throws Exception {
-    give(target, roles.get(0));
-    doAnswer(
-            inv -> {
-              transactionManager.rollback((TransactionStatus) inv.getArgument(0));
-              throw new TransactionSystemException("simulated commit failure");
-            })
-        .when(managementService)
-        .commitTransaction(any());
-
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(0), roles.get(1))).andExpect(status().isBadGateway());
-
-    verify(keycloak).assignRoles(KC_ID, List.of(roles.get(1).getName()));
-    verify(keycloak).removeRoles(KC_ID, List.of(roles.get(1).getName())); // reversed
-    assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName());
-    assertThat(audit()).isEmpty();
+    assertThat(target.roles).contains(roles.get(1).getName()); // the assign could not be taken back: Keycloak differs from what was asked
+    assertThat(auditActions()).containsExactly("USER_SYNC_FAILED");
+    assertThat(audit().get(0).getEntityId()).isEqualTo(target.keycloakId);
+    assertThat(audit().get(0).getAfter()).contains("role change").contains(target.username);
   }
 
   @Test
   void bothDeactivatingAndRemovingTheRoleConsultTheLastSuperAdminGuard() throws Exception {
-    // The guard's own logic is unit-tested (AdminLockoutGuardTest). Here we only prove it is wired into
-    // both endpoints — without touching the real SUPER_ADMIN accounts in the shared database.
-    Role superAdmin = roleRepository.findByName("SUPER_ADMIN").orElseThrow();
-    give(target, superAdmin);
-    doThrow(org.openphc.cce.admin.exception.ConflictException.lastSuperAdmin()).when(lockoutGuard).assertNotLastSuperAdmin(target.getId());
+    // The guard's own logic is unit-tested (AdminLockoutGuardTest). Here we only prove it is wired into both endpoints.
+    accounts.grant(target, "SUPER_ADMIN");
+    doThrow(ConflictException.lastSuperAdmin()).when(lockoutGuard).assertNotLastSuperAdmin(target.keycloakId);
 
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds())
+    callPut(path(target) + "/roles", roleIds())
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("LAST_SUPER_ADMIN"));
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}")
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("LAST_SUPER_ADMIN"));
 
-    assertThat(roleNamesOf(target)).contains("SUPER_ADMIN"); // untouched
-    assertThat(reload(target).getStatus()).isEqualTo(UserStatus.ACTIVE);
-    verifyNoInteractions(keycloak);
+    assertThat(target.roles).contains("SUPER_ADMIN"); // untouched
+    assertThat(target.enabled).isTrue();
+    assertThat(changeCalls()).isZero();
     assertThat(audit()).isEmpty();
+  }
+
+  @Test
+  void theLastSuperAdminGuardWorksEndToEndOnThePeopleInKeycloak() throws Exception {
+    // two active SUPER_ADMINs (actor + target): deactivating the target is fine; then the actor is the only one left
+    accounts.grant(target, "SUPER_ADMIN");
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isOk());
+    assertThat(target.enabled).isFalse();
+
+    // the actor cannot remove their own SUPER_ADMIN role now that they are the only active holder
+    callPut(path(actor) + "/roles", roleIds())
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error.code").value("LAST_SUPER_ADMIN"));
+    assertThat(actor.roles).contains("SUPER_ADMIN");
   }
 
   // ---- system accounts ------------------------------------------------------------------------
 
-  private User makeTargetSystem() {
-    target.setSystem(true);
-    return userRepository.save(target);
+  private void makeTargetSystem() {
+    target.attributes.put("cce_system", "true");
   }
 
   @Test
@@ -484,96 +473,104 @@ class UserManagementIntegrationTest {
     makeTargetSystem();
     give(target, roles.get(0));
 
-    callPut("/admin/v1/users/" + target.getId(), profile("Hacked", "Name", target.getEmail(), "Elsewhere"))
+    callPut(path(target), profile("Hacked", "Name", target.email, "Elsewhere"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SYSTEM_USER_IMMUTABLE"));
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}")
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SYSTEM_USER_IMMUTABLE"));
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"ACTIVE\"}") // even a no-op change is refused
+    callPatch(path(target) + "/status", "{\"status\":\"ACTIVE\"}") // even a no-op change is refused
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SYSTEM_USER_IMMUTABLE"));
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds(roles.get(0), roles.get(1)))
+    callPut(path(target) + "/roles", roleIds(roles.get(0), roles.get(1)))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SYSTEM_USER_IMMUTABLE"));
-    callPut("/admin/v1/users/" + target.getId() + "/roles", roleIds())
+    callPut(path(target) + "/roles", roleIds())
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SYSTEM_USER_IMMUTABLE"));
 
-    verifyNoInteractions(keycloak); // refused before any Keycloak call
-    User saved = reload(target);
-    assertThat(saved.getFirstName()).isEqualTo("First");
-    assertThat(saved.getStatus()).isEqualTo(UserStatus.ACTIVE);
-    assertThat(saved.getFacilityScope()).isEqualTo("Kigali");
-    assertThat(roleNamesOf(target)).containsExactly(roles.get(0).getName());
+    assertThat(changeCalls()).isZero(); // refused before any Keycloak change
+    assertThat(target.firstName).isEqualTo("First");
+    assertThat(target.enabled).isTrue();
+    assertThat(target.attributes).containsEntry("facility_scope", "Kigali");
+    assertThat(target.roles).containsExactly(roles.get(0).getName());
     assertThat(audit()).isEmpty();
   }
 
   @Test
-  void theSystemRuleAppliesToWhoeverIsActing() throws Exception {
-    // the actor here is an ordinary active user; the guard is about the TARGET, not the actor's own role
-    makeTargetSystem();
-    callPatch("/admin/v1/users/" + target.getId() + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isConflict());
-    assertThat(reload(target).getStatus()).isEqualTo(UserStatus.ACTIVE);
+  void onlyTheExactValueTrueMakesAnAccountASystemAccount() throws Exception {
+    target.attributes.put("cce_system", "false");
+    callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isOk());
+    assertThat(target.enabled).isFalse();
   }
 
   @Test
   void aSystemAccountCanStillBeSentAPasswordResetBecauseThatChangesNothingAboutIt() throws Exception {
     makeTargetSystem();
 
-    callPost("/admin/v1/users/" + target.getId() + "/reset-password").andExpect(status().isOk());
+    callPost(path(target) + "/reset-password").andExpect(status().isOk());
 
-    verify(keycloak).sendActionsEmail(KC_ID, List.of("VERIFY_EMAIL", "UPDATE_PASSWORD"), 259200L);
+    assertThat(keycloak.calls()).contains("sendActionsEmail:VERIFY_EMAIL,UPDATE_PASSWORD");
   }
 
   @Test
   void fetchingShowsWhetherAnAccountIsASystemAccount() throws Exception {
-    mockMvc.perform(get("/admin/v1/users/" + target.getId()).with(token())).andExpect(jsonPath("$.data.isSystem").value(false));
+    mockMvc.perform(get(path(target)).with(token())).andExpect(jsonPath("$.data.isSystem").value(false));
     makeTargetSystem();
-    mockMvc.perform(get("/admin/v1/users/" + target.getId()).with(token())).andExpect(jsonPath("$.data.isSystem").value(true));
+    mockMvc.perform(get(path(target)).with(token())).andExpect(jsonPath("$.data.isSystem").value(true));
   }
 
   // ---- POST reset-password --------------------------------------------------------------------
 
   @Test
-  void resetSendsTheSameTwoActionEmailAs72hAndAudits() throws Exception {
-    callPost("/admin/v1/users/" + target.getId() + "/reset-password").andExpect(status().isOk()).andExpect(jsonPath("$.data.sent").value(true));
+  void resetSendsTheSameTwoActionEmailAndStampsWhenAndAudits() throws Exception {
+    callPost(path(target) + "/reset-password").andExpect(status().isOk()).andExpect(jsonPath("$.data.sent").value(true));
 
-    verify(keycloak, times(1)).sendActionsEmail(KC_ID, List.of("VERIFY_EMAIL", "UPDATE_PASSWORD"), 259200L);
+    assertThat(keycloak.count("sendActionsEmail")).isEqualTo(1);
+    assertThat(keycloak.calls()).contains("sendActionsEmail:VERIFY_EMAIL,UPDATE_PASSWORD");
+    assertThat(target.attributes).containsKey("cce_reset_sent_at");
     assertThat(auditActions()).containsExactly("USER_PASSWORD_RESET");
     assertThat(audit().get(0).getAfter()).doesNotContain("password"); // no secret anywhere, just the email
   }
 
   @Test
-  void resetIsRefusedForAnInactiveUser() throws Exception {
-    User inactive = newUser("inactive", UserStatus.INACTIVE);
-    extraUsers.add(inactive.getId());
+  void resetIsRefusedForAnInactivePerson() throws Exception {
+    FakeRealm.Person inactive = newPerson("inactive", false);
 
-    callPost("/admin/v1/users/" + inactive.getId() + "/reset-password")
+    callPost(path(inactive) + "/reset-password")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("USER_NOT_ACTIVE"));
-    verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong());
+    assertThat(keycloak.count("sendActionsEmail")).isZero();
     assertThat(audit()).isEmpty();
   }
 
   @Test
   void anEmailFailureOnResetIsA502BecauseTheEmailIsTheWholeOperation() throws Exception {
-    doThrow(new SyncFailedException("smtp down")).when(keycloak).sendActionsEmail(any(), any(), anyLong());
+    keycloak.failOn("sendActionsEmail", new SyncFailedException("smtp down"));
 
-    callPost("/admin/v1/users/" + target.getId() + "/reset-password")
+    callPost(path(target) + "/reset-password")
         .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
     assertThat(audit()).isEmpty(); // nothing happened, so nothing audited
+    assertThat(target.attributes).doesNotContainKey("cce_reset_sent_at");
   }
 
   @Test
-  void resetOfAnUnknownUserIs404() throws Exception {
+  void ifOnlyStampingTheResetTimeFailsTheResetStillSucceeds() throws Exception {
+    keycloak.failOn("setAttributes", new SyncFailedException("stamp failed"));
+
+    callPost(path(target) + "/reset-password").andExpect(status().isOk());
+    assertThat(auditActions()).containsExactly("USER_PASSWORD_RESET");
+  }
+
+  @Test
+  void resetOfAnUnknownPersonIs404() throws Exception {
     callPost("/admin/v1/users/" + UUID.randomUUID() + "/reset-password").andExpect(status().isNotFound());
-    verifyNoInteractions(keycloak);
+    assertThat(changeCalls()).isZero();
   }
 
   @Test
-  void everyNewEndpointRequiresAToken() throws Exception {
+  void everyEndpointRequiresAToken() throws Exception {
     UUID id = UUID.randomUUID();
     mockMvc.perform(get("/admin/v1/users/" + id)).andExpect(status().isUnauthorized());
     mockMvc.perform(put("/admin/v1/users/" + id).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());

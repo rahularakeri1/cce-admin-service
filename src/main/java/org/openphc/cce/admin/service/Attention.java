@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Optional;
 import java.util.function.Supplier;
-import org.openphc.cce.admin.client.KeycloakUserState;
+import org.openphc.cce.admin.client.KeycloakUser;
 
 /**
  * "Needs attention" for the Users screen, worked out from Keycloak alone (docs/design-keycloak-users.md §5) — it replaces
@@ -28,7 +28,7 @@ public enum Attention {
    *     credentials call per row
    * @return what needs attention, or null when nothing does (a disabled user is never flagged)
    */
-  public static Attention of(KeycloakUserState user, Instant now, Duration lifespan, Supplier<Optional<Instant>> passwordCreatedAt) {
+  public static Attention of(KeycloakUser user, Instant now, Duration lifespan, Supplier<Optional<Instant>> passwordCreatedAt) {
     if (!user.enabled()) {
       return null;
     }

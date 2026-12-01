@@ -5,64 +5,58 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.List;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
-import org.openphc.cce.admin.entity.UserStatus;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeKeycloak;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * GET /users: filters, search, pagination, ordering. Every test row carries a unique facility tag so
- * assertions are isolated from whatever else is in the real database.
+ * GET /users: filters, search, pagination, ordering, over the people in Keycloak (the in-memory fake). Every test person carries
+ * a unique facility tag so assertions are isolated from anything else in the realm.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class UserListIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private UserRepository userRepository;
   @Autowired private RoleRepository roleRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
-  @MockBean private KeycloakGateway keycloak;
+  @Autowired private FakeRealm realm;
+  @Autowired private FakeKeycloak keycloak;
 
-  private User actor;
+  private TestAccounts accounts;
+  private FakeRealm.Person actor;
   private Role roleA;
   private Role roleB;
   private String tag;
-  private final List<UUID> userIds = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
+    realm.clear();
+    keycloak.reset();
+    accounts = new TestAccounts(realm);
     tag = "TAG" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-    actor = new TestAccounts(userRepository, roleRepository, userRoleRepository).superAdmin("list-actor");
-    userIds.add(actor.getId());
+    actor = accounts.superAdmin("list-actor");
     roleA = newRole("TEST_LIST_A_");
     roleB = newRole("TEST_LIST_B_");
   }
 
   @AfterEach
   void cleanUp() {
-    userIds.forEach(userRepository::deleteById);
     roleRepository.deleteById(roleA.getId());
     roleRepository.deleteById(roleB.getId());
+    realm.clear();
   }
 
   private Role newRole(String prefix) {
@@ -73,25 +67,19 @@ class UserListIntegrationTest {
     return roleRepository.save(r);
   }
 
-  private User save(String username, UserStatus status, String first, String last, String facility) {
-    User u = new User();
-    u.setId(UUID.randomUUID());
-    u.setUsername(username);
-    u.setEmail(username + "@example.org");
-    u.setFirstName(first);
-    u.setLastName(last);
-    u.setStatus(status);
-    u.setFacilityScope(facility);
-    userIds.add(u.getId());
-    return userRepository.save(u);
-  }
-
-  private User tagged(String name, UserStatus status, String first, String last, Role... roles) {
-    User u = save(name + "-" + tag.toLowerCase(), status, first, last, tag);
+  private FakeRealm.Person tagged(String name, boolean enabled, String first, String last, Role... roles) {
+    FakeRealm.Person p = new FakeRealm.Person();
+    p.username = name + "-" + tag.toLowerCase();
+    p.email = p.username + "@example.org";
+    p.firstName = first;
+    p.lastName = last;
+    p.enabled = enabled;
+    p.attributes.put("facility_scope", tag);
+    realm.add(p);
     for (Role r : roles) {
-      userRoleRepository.save(new UserRole(u.getId(), r.getId()));
+      accounts.grant(p, r.getName());
     }
-    return u;
+    return p;
   }
 
   private JwtRequestPostProcessor token() {
@@ -104,8 +92,8 @@ class UserListIntegrationTest {
 
   @Test
   void listsUsersWithTheirRolesAndAPaginationBlock() throws Exception {
-    tagged("alice", UserStatus.ACTIVE, "Alice", "Ng", roleA, roleB);
-    tagged("bob", UserStatus.ACTIVE, "Bob", "Roe");
+    tagged("alice", true, "Alice", "Ng", roleA, roleB);
+    tagged("bob", true, "Bob", "Roe");
 
     list("")
         .andExpect(status().isOk())
@@ -120,8 +108,8 @@ class UserListIntegrationTest {
 
   @Test
   void filtersByStatus() throws Exception {
-    tagged("act", UserStatus.ACTIVE, "A", "One");
-    tagged("ina", UserStatus.INACTIVE, "I", "Two");
+    tagged("act", true, "A", "One");
+    tagged("ina", false, "I", "Two");
 
     list("status=INACTIVE").andExpect(jsonPath("$.pagination.total").value(1)).andExpect(jsonPath("$.data[0].status").value("INACTIVE"));
     list("status=active").andExpect(jsonPath("$.pagination.total").value(1)); // case-insensitive
@@ -129,9 +117,9 @@ class UserListIntegrationTest {
 
   @Test
   void filtersByRole() throws Exception {
-    tagged("holds-a", UserStatus.ACTIVE, "Has", "RoleA", roleA);
-    tagged("holds-b", UserStatus.ACTIVE, "Has", "RoleB", roleB);
-    tagged("holds-both", UserStatus.ACTIVE, "Has", "Both", roleA, roleB);
+    tagged("holds-a", true, "Has", "RoleA", roleA);
+    tagged("holds-b", true, "Has", "RoleB", roleB);
+    tagged("holds-both", true, "Has", "Both", roleA, roleB);
 
     list("roleId=" + roleA.getId()).andExpect(jsonPath("$.pagination.total").value(2));
     list("roleId=" + roleB.getId()).andExpect(jsonPath("$.pagination.total").value(2));
@@ -140,8 +128,8 @@ class UserListIntegrationTest {
 
   @Test
   void searchMatchesUsernameEmailFirstAndLastNameCaseInsensitively() throws Exception {
-    tagged("zed", UserStatus.ACTIVE, "Zoltan", "Kovacs");
-    tagged("other", UserStatus.ACTIVE, "Mary", "Smith");
+    tagged("zed", true, "Zoltan", "Kovacs");
+    tagged("other", true, "Mary", "Smith");
 
     list("q=zoltan").andExpect(jsonPath("$.pagination.total").value(1));
     list("q=KOVACS").andExpect(jsonPath("$.pagination.total").value(1));
@@ -152,10 +140,20 @@ class UserListIntegrationTest {
   }
 
   @Test
+  void filtersByFacilityScopeExactlyAndCaseInsensitively() throws Exception {
+    tagged("here", true, "Here", "One");
+    FakeRealm.Person elsewhere = tagged("there", true, "There", "Two");
+    elsewhere.attributes.put("facility_scope", tag + "-other");
+
+    list("").andExpect(jsonPath("$.pagination.total").value(1));
+    mockMvc.perform(get("/admin/v1/users?facilityScope=" + tag.toLowerCase()).with(token())).andExpect(jsonPath("$.pagination.total").value(1));
+  }
+
+  @Test
   void paginatesOnTheServerNewestFirstWithoutOverlap() throws Exception {
+    Instant base = Instant.now().minusSeconds(3600);
     for (int i = 1; i <= 5; i++) {
-      tagged("page" + i, UserStatus.ACTIVE, "P" + i, "User");
-      Thread.sleep(5); // distinct created_at
+      tagged("page" + i, true, "P" + i, "User").createdAt = base.plusSeconds(i * 60L); // distinct creation times
     }
 
     String page0 = list("page=0&pageSize=2").andExpect(jsonPath("$.pagination.total").value(5)).andExpect(jsonPath("$.data.length()").value(2)).andReturn().getResponse().getContentAsString();
@@ -177,16 +175,23 @@ class UserListIntegrationTest {
   }
 
   @Test
-  void aNeverLoggedInActiveUserIsIdentifiableByANullLastLogin() throws Exception {
-    User fresh = tagged("never", UserStatus.ACTIVE, "Never", "Seen");
-    User seen = tagged("seen", UserStatus.ACTIVE, "Has", "LoggedIn");
-    seen.setLastLoginAt(OffsetDateTime.now());
-    userRepository.save(seen);
+  void rolesTheConsoleDoesNotManageAreNotListed() throws Exception {
+    FakeRealm.Person p = tagged("foreign", true, "For", "Eign", roleA);
+    accounts.grant(p, "default-roles-cce"); // Keycloak's own built-in, not a console role
 
-    list("q=never")
-        .andExpect(jsonPath("$.data[0].id").value(fresh.getId().toString()))
-        .andExpect(jsonPath("$.data[0].lastLoginAt").doesNotExist());
-    list("q=loggedin").andExpect(jsonPath("$.data[0].lastLoginAt").exists());
+    list("q=foreign").andExpect(jsonPath("$.data[0].roles.length()").value(1)).andExpect(jsonPath("$.data[0].roles[0]").value(roleA.getName()));
+  }
+
+  @Test
+  void aPersonInvitedButNotYetSetUpShowsNeedsAttention() throws Exception {
+    FakeRealm.Person invited = tagged("invited", true, "Inv", "Ited");
+    invited.emailVerified = false;
+    invited.passwordCreatedAt = null; // has not chosen a password yet
+    invited.attributes.put("cce_invite_sent_at", Instant.now().toString());
+    tagged("fine", true, "Fine", "Person");
+
+    list("q=invited").andExpect(jsonPath("$.data[0].attention").value("INVITE_PENDING"));
+    list("q=fine").andExpect(jsonPath("$.data[0].attention").doesNotExist());
   }
 
   @Test

@@ -23,7 +23,7 @@ import org.openphc.cce.admin.repository.ApiPermissionRepository;
 import org.openphc.cce.admin.repository.MenuRepository;
 import org.openphc.cce.admin.repository.RoleMenuRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.client.KeycloakGateway;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -46,7 +46,7 @@ public class RoleService {
   static final Set<String> SUPER_ADMIN_ONLY_TABS = Set.of("admin-users", "admin-roles", "admin-menus");
 
   private final RoleRepository roleRepository;
-  private final UserRoleRepository userRoleRepository;
+  private final KeycloakGateway keycloak;
   private final RoleMenuRepository roleMenuRepository;
   private final MenuRepository menuRepository;
   private final ApiPermissionRepository permissionRepository;
@@ -54,13 +54,13 @@ public class RoleService {
 
   public RoleService(
       RoleRepository roleRepository,
-      UserRoleRepository userRoleRepository,
+      KeycloakGateway keycloak,
       RoleMenuRepository roleMenuRepository,
       MenuRepository menuRepository,
       ApiPermissionRepository permissionRepository,
       AuditLogWriter auditLogWriter) {
     this.roleRepository = roleRepository;
-    this.userRoleRepository = userRoleRepository;
+    this.keycloak = keycloak;
     this.roleMenuRepository = roleMenuRepository;
     this.menuRepository = menuRepository;
     this.permissionRepository = permissionRepository;
@@ -134,7 +134,7 @@ public class RoleService {
     if (role.isSystem()) {
       throw ConflictException.systemRoleImmutable(role.getName());
     }
-    if (userRoleRepository.existsByRoleId(id)) {
+    if (!keycloak.usersInRole(role.getName()).isEmpty()) { // still held by someone (read from Keycloak)
       throw ConflictException.roleInUse(role.getName());
     }
     RoleResponse before = RoleResponse.from(role);

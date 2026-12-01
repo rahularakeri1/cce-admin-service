@@ -291,15 +291,56 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   }
 
   @Override
-  public java.util.Map<String, KeycloakUserState> userStates() {
+  public java.util.Optional<KeycloakUser> getUser(String keycloakUserId) {
     try {
-      java.util.Map<String, KeycloakUserState> states = new java.util.HashMap<>();
-      for (UserRepresentation u : realm().users().search("*", 0, 1000, false)) {
-        states.put(u.getUsername(), toState(u));
-      }
-      return states;
+      return java.util.Optional.of(toUser(realm().users().get(keycloakUserId).toRepresentation()));
+    } catch (NotFoundException e) {
+      return java.util.Optional.empty();
+    } catch (RuntimeException e) {
+      throw failure("reading the user", e);
+    }
+  }
+
+  @Override
+  public List<KeycloakUser> listUsers() {
+    try {
+      return realm().users().search("*", 0, 1000, false).stream().map(AdminClientKeycloakGateway::toUser).toList();
     } catch (RuntimeException e) {
       throw failure("reading users", e);
+    }
+  }
+
+  @Override
+  public List<String> rolesOf(String keycloakUserId) {
+    try {
+      RealmResource realm = realm();
+      return userScope(realm, keycloakUserId).listAll().stream().map(RoleRepresentation::getName).sorted().toList();
+    } catch (RuntimeException e) {
+      throw failure("reading the user's roles (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public List<String> usersInRole(String roleName) {
+    try {
+      return rolesResource(realm()).get(roleName).getUserMembers(0, 1000).stream().map(UserRepresentation::getId).toList();
+    } catch (NotFoundException e) {
+      return List.of();
+    } catch (RuntimeException e) {
+      throw failure("listing the holders of role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void deleteUser(String keycloakUserId) {
+    try (Response response = realm().users().delete(keycloakUserId)) {
+      if (response.getStatus() >= 300 && response.getStatus() != 404) {
+        throw new SyncFailedException("Keycloak refused to delete the user (HTTP " + response.getStatus() + ")");
+      }
+    } catch (SyncFailedException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw failure("deleting the user", e);
     }
   }
 
@@ -315,7 +356,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
-  private static KeycloakUserState toState(UserRepresentation u) {
+  private static KeycloakUser toUser(UserRepresentation u) {
     java.util.Map<String, String> attributes = new java.util.HashMap<>();
     if (u.getAttributes() != null) {
       u.getAttributes().forEach((k, v) -> {
@@ -324,9 +365,12 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
         }
       });
     }
-    return new KeycloakUserState(
+    return new KeycloakUser(
         u.getId(),
         u.getUsername(),
+        u.getEmail(),
+        u.getFirstName(),
+        u.getLastName(),
         Boolean.TRUE.equals(u.isEnabled()),
         Boolean.TRUE.equals(u.isEmailVerified()),
         u.getCreatedTimestamp() == null ? null : java.time.Instant.ofEpochMilli(u.getCreatedTimestamp()),

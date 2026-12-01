@@ -6,12 +6,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 import org.openphc.cce.admin.client.IdentityDirectory;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.SyncFailedException;
-import org.openphc.cce.admin.entity.User;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -28,13 +27,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
 
-  private final UserRepository userRepository;
   private final RoleRepository roleRepository;
   private final IdentityDirectory identityDirectory;
 
-  public CurrentUserAuthenticationFilter(
-      UserRepository userRepository, RoleRepository roleRepository, IdentityDirectory identityDirectory) {
-    this.userRepository = userRepository;
+  public CurrentUserAuthenticationFilter(RoleRepository roleRepository, IdentityDirectory identityDirectory) {
     this.roleRepository = roleRepository;
     this.identityDirectory = identityDirectory;
   }
@@ -70,22 +66,16 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
       throw new AccessDeniedException("User is disabled in Keycloak");
     }
 
-    // Still needed until the users table is retired (phase 6): this service's own row, for its id (audit) and facility scope.
-    String email = jwt.getClaimAsString("email");
-    if (email == null) {
-      throw new AccessDeniedException("Token has no email claim");
-    }
-
-    User user =
-        userRepository
-            .findByEmail(email)
-            .orElseThrow(() -> new AccessDeniedException("No local user for email " + email));
-
     // Only the roles this service manages count (Keycloak also maps e.g. default-roles-cce to everyone).
     List<String> roles =
         roleRepository.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
 
-    CurrentUser currentUser = new CurrentUser(user.getId(), identity.id(), user.getUsername(), roles, user.getFacilityScope());
+    // Facility scope comes from the token (the 'facility_scope' claim a realm mapper puts there from the Keycloak attribute).
+    List<String> scopeClaim = jwt.getClaimAsStringList("facility_scope");
+    String facilityScope = scopeClaim == null || scopeClaim.isEmpty() ? null : scopeClaim.get(0);
+
+    UUID id = UUID.fromString(identity.id());
+    CurrentUser currentUser = new CurrentUser(id, identity.id(), identity.username(), roles, facilityScope);
     request.setAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, currentUser);
 
     filterChain.doFilter(request, response);

@@ -16,7 +16,7 @@ import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.exception.ValidationException;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.client.KeycloakGateway;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,17 +32,17 @@ public class RolePermissionService {
 
   private final RoleRepository roleRepository;
   private final ApiPermissionRepository permissionRepository;
-  private final UserRoleRepository userRoleRepository;
+  private final KeycloakGateway keycloak;
   private final AuditLogWriter auditLogWriter;
 
   public RolePermissionService(
       RoleRepository roleRepository,
       ApiPermissionRepository permissionRepository,
-      UserRoleRepository userRoleRepository,
+      KeycloakGateway keycloak,
       AuditLogWriter auditLogWriter) {
     this.roleRepository = roleRepository;
     this.permissionRepository = permissionRepository;
-    this.userRoleRepository = userRoleRepository;
+    this.keycloak = keycloak;
     this.auditLogWriter = auditLogWriter;
   }
 
@@ -77,8 +77,8 @@ public class RolePermissionService {
         throw new ValidationException("Duplicate permission: " + input.httpMethod() + " " + input.uriPattern());
       }
     }
-    // Gateway's sync deletes any Keycloak role with no rows; don't pull it from under its holders.
-    if (wanted.isEmpty() && userRoleRepository.existsByRoleId(roleId)) {
+    // A role that people still hold must keep at least one permission row (they would lose all gateway access). Holders come from Keycloak.
+    if (wanted.isEmpty() && !keycloak.usersInRole(role.getName()).isEmpty()) {
       throw ConflictException.roleNeedsPermissions(role.getName());
     }
 

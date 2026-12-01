@@ -1,66 +1,52 @@
 package org.openphc.cce.admin.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import java.util.Optional;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
-import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeKeycloak;
+import org.openphc.cce.admin.testsupport.FakeRealm;
+import org.openphc.cce.admin.testsupport.TestAccounts;
 
-/** Unit-tested with mocks: the live database already holds several SUPER_ADMINs, so "the last one" can't be staged there. */
+/** Unit-tested on a private in-memory realm, so "the last one" can be staged exactly. */
 class AdminLockoutGuardTest {
 
-  private final RoleRepository roles = mock(RoleRepository.class);
-  private final UserRoleRepository userRoles = mock(UserRoleRepository.class);
-  private final AdminLockoutGuard guard = new AdminLockoutGuard(roles, userRoles);
-  private final UUID userId = UUID.randomUUID();
-  private final UUID superAdminId = UUID.randomUUID();
-
-  private void superAdminExists() {
-    Role r = new Role();
-    r.setId(superAdminId);
-    r.setName("SUPER_ADMIN");
-    when(roles.findByName("SUPER_ADMIN")).thenReturn(Optional.of(r));
-  }
+  private final FakeRealm realm = new FakeRealm();
+  private final AdminLockoutGuard guard = new AdminLockoutGuard(new FakeKeycloak(realm));
+  private final TestAccounts accounts = new TestAccounts(realm);
 
   @Test
-  void refusesWhenTheUserIsTheOnlyActiveSuperAdmin() {
-    superAdminExists();
-    when(userRoles.existsByUserIdAndRoleId(userId, superAdminId)).thenReturn(true);
-    when(userRoles.countActiveHolders(superAdminId)).thenReturn(1L);
+  void refusesWhenThePersonIsTheOnlyActiveSuperAdmin() {
+    FakeRealm.Person only = accounts.superAdmin("only");
+    accounts.superAdmin("off").enabled = false; // a deactivated SUPER_ADMIN does not count as a way back in
 
-    assertThatThrownBy(() -> guard.assertNotLastSuperAdmin(userId))
-        .isInstanceOfSatisfying(ConflictException.class, e -> org.assertj.core.api.Assertions.assertThat(e.getCode()).isEqualTo("LAST_SUPER_ADMIN"));
+    assertThatThrownBy(() -> guard.assertNotLastSuperAdmin(only.keycloakId))
+        .isInstanceOfSatisfying(ConflictException.class, e -> assertThat(e.getCode()).isEqualTo("LAST_SUPER_ADMIN"));
   }
 
   @Test
   void allowsWhenAnotherActiveSuperAdminRemains() {
-    superAdminExists();
-    when(userRoles.existsByUserIdAndRoleId(userId, superAdminId)).thenReturn(true);
-    when(userRoles.countActiveHolders(superAdminId)).thenReturn(2L);
+    FakeRealm.Person first = accounts.superAdmin("first");
+    accounts.superAdmin("second");
 
-    assertThatCode(() -> guard.assertNotLastSuperAdmin(userId)).doesNotThrowAnyException();
+    assertThatCode(() -> guard.assertNotLastSuperAdmin(first.keycloakId)).doesNotThrowAnyException();
   }
 
   @Test
-  void allowsWhenTheUserIsNotASuperAdminAtAll() {
-    superAdminExists();
-    when(userRoles.existsByUserIdAndRoleId(userId, superAdminId)).thenReturn(false);
-    when(userRoles.countActiveHolders(superAdminId)).thenReturn(1L); // someone else is the only one — irrelevant
+  void allowsWhenThePersonIsNotASuperAdminAtAll() {
+    accounts.superAdmin("someone-else"); // the only one, but irrelevant to this person
+    FakeRealm.Person plain = accounts.activeUser("plain");
 
-    assertThatCode(() -> guard.assertNotLastSuperAdmin(userId)).doesNotThrowAnyException();
+    assertThatCode(() -> guard.assertNotLastSuperAdmin(plain.keycloakId)).doesNotThrowAnyException();
   }
 
   @Test
-  void allowsWhenThereIsNoSuperAdminRoleInTheDatabase() {
-    when(roles.findByName("SUPER_ADMIN")).thenReturn(Optional.empty());
+  void allowsWhenKeycloakHasNoSuperAdminRoleHolders() {
+    FakeRealm.Person plain = accounts.activeUser("plain");
+    realm.removeRole("SUPER_ADMIN");
 
-    assertThatCode(() -> guard.assertNotLastSuperAdmin(userId)).doesNotThrowAnyException();
+    assertThatCode(() -> guard.assertNotLastSuperAdmin(plain.keycloakId)).doesNotThrowAnyException();
   }
 }
