@@ -110,6 +110,8 @@ console — see the bootstrap note in
 
 ## Users
 
+> **Planned change (improve/keycloak-users, not in demo-client):** same endpoints and URLs; users are read and written in Keycloak only, `:id` is the Keycloak user id, `lastLoginAt` is replaced by `attention` (`INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING`, `EMAIL_UNVERIFIED` or null). See [design-keycloak-users.md](design-keycloak-users.md).
+
 `/admin/v1/users`
 
 | Method | Path | Purpose |
@@ -475,6 +477,8 @@ then method:
 | `206` naming this role, `500`, any other status, connection error, timeout (20s default), unreadable body | `502 KEYCLOAK_SYNC_FAILED` |
 
 ### `POST /admin/v1/roles/:id/sync`
+
+> **Planned change (improve/keycloak-users, not in demo-client):** no longer calls gateway-service; it retries creating this role in Keycloak (configured pocket). Saving permissions no longer returns `KEYCLOAK_SYNC_FAILED`; gateway-service picks the rows up within ~60 s. See [design-keycloak-users.md](design-keycloak-users.md).
 
 No body. Re-runs the (global) gateway sync, judged for this role as above, without changing any row — the manual "Re-sync"
 action `cce-admin-ui` shows after a `KEYCLOAK_SYNC_FAILED` (F-14, scenario S6). `200` on success with the same `{ permissions, syncStatus: "SYNCED" }` shape as `PUT`,

@@ -37,6 +37,8 @@ keep it unreachable except through the gateway (open question Q2).
 
 ## Config parity with gateway-service
 
+> **Planned change (improve/keycloak-users, not in demo-client):** `JWT_ROLES_CLAIM_PATH` must be set to the same value here and on gateway-service — it decides where this service writes roles. See [design-keycloak-users.md](design-keycloak-users.md).
+
 `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ROLES_CLAIM_PATH` must match `gateway-service`'s configuration for
 the same realm (PRD §9). A mismatch here means this service and the gateway disagree about who a
 caller is even though both validated the same token successfully — confirm these three values first
@@ -45,6 +47,8 @@ whenever standing up a new environment, and see
 for why `JWT_ROLES_CLAIM_PATH` specifically needs a live check, not just copying the default.
 
 ## Keycloak Admin API and invitation email
+
+> **Planned change (improve/keycloak-users, not in demo-client):** use the service-account client `cce-admin-service` (`manage-users`, `view-users`, `view-realm`, `manage-clients`); the realm also needs the User-profile attributes and the `cce-profile` client scope with the `facility_scope` mapper (design page, section 6). See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -65,6 +69,8 @@ warning; this service cannot do that for you. *(Production already has it: the h
 realm in production and UAT.)*
 
 ## Gateway sync
+
+> **Planned change (improve/keycloak-users, not in demo-client):** removed — nothing to configure; gateway-service only needs its permission reload interval. See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Variable | Default | Notes |
 |---|---|---|

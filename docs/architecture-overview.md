@@ -259,6 +259,8 @@ the existing table, the same way `gateway-service`'s own seed script treats it
 
 ### 9.2 Role claim path — confirm before Keycloak provisioning
 
+> **Planned change (improve/keycloak-users, not in demo-client):** decided — this service will read the same `JWT_ROLES_CLAIM_PATH` as gateway-service and create/assign roles in that pocket (realm roles locally, client roles on `gateway-service` in UAT/production). See [design-keycloak-users.md](design-keycloak-users.md).
+
 `gateway-service`'s own default (`application.yml`) reads roles from `realm_access.roles` (a realm
 role), matching the PRD's `JWT_ROLES_CLAIM_PATH` default and its whole "Role = realm role" model. The
 CCE Rwanda production handover, however, documents gateway authorization as reading
@@ -335,6 +337,8 @@ more. *Which role may call which endpoint* is enforced by `gateway-service` agai
   and would make this service a second source of truth for permissions. Superseded by Milestone 7.
 
 ### 9.7 gateway-service's sync endpoint is unauthenticated — verified, not assumed
+
+> **Planned change (improve/keycloak-users, not in demo-client):** this service stops calling the sync; role definitions are written by this service, gateway-service only re-reads `api_permissions` every ~60 s, and the sync endpoint is removed from gateway-service. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `JwtValidationFilter` is attached only to the proxied `/admin/**` route in gateway's configuration;
 `/api/permissions/**` is a controller on the gateway application itself and is **not** behind it.
@@ -463,6 +467,8 @@ the gateway sync once so the gateway reloads its rules.
 
 ### 9.10 Open questions (recorded, not decided, not built in Milestones 7–8)
 
+> **Planned change (improve/keycloak-users, not in demo-client):** Q3 is answered by following `JWT_ROLES_CLAIM_PATH`; Q4 disappears because people are read from Keycloak (the `users` and `user_roles` tables are removed). See [design-keycloak-users.md](design-keycloak-users.md).
+
 | # | Question | Notes |
 |---|---|---|
 | Q1 | **Protocol audit** — who uploaded or retired what, and where it is stored: the shared `admin_audit_log` (needs a nullable actor and a start-up-order answer), a table inside `cce-protocol-service`, or elsewhere. | Until decided, only the protocol service's application log records it. The gateway already forwards `X-User-Name` after validating the token. |
@@ -491,4 +497,13 @@ Today only `cce-admin-ui` builds its sidebar from the menu catalog. `cce-insight
 - Every role that should use Insights needs the two gateway rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` (the same rows a custom role needs for this console).
 - The deployment must route `/admin/**` from the Insights origin to the gateway (Q5), and the gateway's `ALLOWED_ORIGINS` must list the Insights origin.
 - Menu paths in the catalog are the paths Insights routes on; an `INSIGHTS` menu whose path Insights has no page for is simply not shown there.
+
+### 9.12 Planned — Keycloak is the source of truth for people (improve/keycloak-users)
+
+**Not in demo-client.** Keycloak holds people, their enabled flag, their role assignments and a few admin-only attributes
+(`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only role details, menus,
+role → menus, `api_permissions` and the audit log (actor stored as a snapshot), and is the only writer to both. Every check reads
+Keycloak directly on each request, so behaviour is unchanged. The `users` and `user_roles` tables, `last_login_at`, the gateway-sync
+client and gateway-service's sync endpoint are removed. Full design, field mapping, phases and the PRD deviation:
+[design-keycloak-users.md](design-keycloak-users.md).
 

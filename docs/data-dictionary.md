@@ -26,6 +26,8 @@ for UUID generation (B-01) if not already enabled by another service sharing thi
 
 ### 1.1 `users` — Console Accounts
 
+> **Planned change (improve/keycloak-users, not in demo-client):** this table is removed in phase 6; each column moves to Keycloak (built-in fields, `enabled`, attributes `facility_scope` / `cce_system`), `last_login_at` is dropped. See [design-keycloak-users.md](design-keycloak-users.md).
+
 A person who can sign in to a CCE console. Mirrored 1:1 with a Keycloak user; joined to the JWT by
 `email`. No credentials are stored locally — Keycloak is the only credential store.
 
@@ -172,6 +174,8 @@ semantics on write — `PUT /roles/:id/menus` sends the complete set, not a diff
 
 ### 1.5 `user_roles` — User → Role Assignment
 
+> **Planned change (improve/keycloak-users, not in demo-client):** removed in phase 6; Keycloak role mappings (in the configured pocket) are the only record of who holds which role. See [design-keycloak-users.md](design-keycloak-users.md).
+
 Mirrors a user's Keycloak realm-role assignments. `PUT /users/:id/roles` replaces the full set; the
 backend diffs old vs. new to compute which Keycloak realm roles to assign/remove, touching only the
 changed ones (B-35).
@@ -232,6 +236,8 @@ change in place and returns `502 KEYCLOAK_SYNC_FAILED` — see
 
 ### 1.7 `admin_audit_log` — Append-Only Mutation Record
 
+> **Planned change (improve/keycloak-users, not in demo-client):** `actor_id` (foreign key to `users`) is replaced by a snapshot: `actor_keycloak_id` and `actor_username`, backfilled from `users` before it is dropped. See [design-keycloak-users.md](design-keycloak-users.md).
+
 Every mutating endpoint writes exactly one row here (B-50). Append-only — no `UPDATE`, no delete, no
 `updated_at` column.
 
@@ -269,6 +275,8 @@ resolve to a row in this schema, by design.
 ## 2. Enum Values
 
 ### 2.1 `users.status`
+
+> **Planned change (improve/keycloak-users, not in demo-client):** replaced by Keycloak's `enabled` flag. See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Value | Description |
 |---|---|
