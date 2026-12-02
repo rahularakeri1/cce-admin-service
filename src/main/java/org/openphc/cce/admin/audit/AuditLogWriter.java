@@ -2,6 +2,10 @@ package org.openphc.cce.admin.audit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.UUID;
+import org.openphc.cce.admin.security.CurrentUser;
+import org.openphc.cce.admin.security.CurrentUserProvider;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.springframework.stereotype.Component;
@@ -35,6 +39,7 @@ public class AuditLogWriter {
     AdminAuditLog row = new AdminAuditLog();
     row.setId(UUID.randomUUID());
     row.setActorId(actorId);
+    snapshotActor(row, actorId);
     row.setAction(action.name());
     row.setEntityType(entityType);
     row.setEntityId(entityId);
@@ -43,6 +48,23 @@ public class AuditLogWriter {
     row.setIpAddress(ipAddress);
     repository.save(row);
     return row.getId();
+  }
+
+  /**
+   * Who acted, as it was at this moment: the signed-in caller's Keycloak id and username when the write happens inside their
+   * request (every console action does); otherwise nothing more is known. A snapshot, so the row stays true
+   * if the person is later renamed, deactivated or removed.
+   */
+  private void snapshotActor(AdminAuditLog row, UUID actorId) {
+    RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+    if (attributes != null
+        && attributes.getAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST) instanceof CurrentUser caller
+        && caller.id().equals(actorId)) {
+      row.setActorKeycloakId(caller.keycloakId());
+      row.setActorUsername(caller.username());
+      return;
+    }
+    // Outside a request (a script, a test): the id is all we know.
   }
 
   /**

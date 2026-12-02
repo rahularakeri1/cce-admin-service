@@ -9,8 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Username and email are lower-cased server-side (Keycloak does the same, and the JWT email claim
- * is matched against the local row, so a mixed-case local email would lock the user out with a 403).
+ * Username and email are lower-cased server-side (Keycloak does the same, so what the console shows and what Keycloak holds match).
  */
 public record CreateUserRequest(
     @NotBlank

@@ -20,6 +20,13 @@ public class AdminAuditLog {
   @Column(name = "actor_id", nullable = false)
   private UUID actorId;
 
+  /** Snapshot of who acted, taken when the row was written (the Keycloak user id and username at that moment). */
+  @Column(name = "actor_keycloak_id")
+  private String actorKeycloakId;
+
+  @Column(name = "actor_username")
+  private String actorUsername;
+
   @Column(nullable = false)
   private String action;
 
@@ -50,6 +57,22 @@ public class AdminAuditLog {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public String getActorKeycloakId() {
+    return actorKeycloakId;
+  }
+
+  public void setActorKeycloakId(String actorKeycloakId) {
+    this.actorKeycloakId = actorKeycloakId;
+  }
+
+  public String getActorUsername() {
+    return actorUsername;
+  }
+
+  public void setActorUsername(String actorUsername) {
+    this.actorUsername = actorUsername;
   }
 
   public UUID getActorId() {

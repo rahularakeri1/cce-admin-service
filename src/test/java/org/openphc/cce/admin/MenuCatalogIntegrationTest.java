@@ -20,14 +20,11 @@ import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.Menu;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.entity.RoleMenu;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.MenuRepository;
 import org.openphc.cce.admin.repository.RoleMenuRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -49,29 +46,27 @@ class MenuCatalogIntegrationTest {
   @Autowired private MenuRepository menuRepository;
   @Autowired private RoleRepository roleRepository;
   @Autowired private RoleMenuRepository roleMenuRepository;
-  @Autowired private UserRepository userRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
+  @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
 
   private TestAccounts accounts;
-  private User actor;
+  private FakeRealm.Person actor;
   private final List<UUID> createdMenuIds = new ArrayList<>();
   private final List<UUID> createdRoleIds = new ArrayList<>();
-  private final List<UUID> extraUserIds = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
-    accounts = new TestAccounts(userRepository, roleRepository, userRoleRepository);
+    realm.clear();
+    accounts = new TestAccounts(realm);
     actor = accounts.superAdmin("menu-test-actor");
   }
 
   @AfterEach
   void cleanUp() {
-    extraUserIds.forEach(userRepository::deleteById);
     createdMenuIds.forEach(id -> menuRepository.findById(id).ifPresent(menuRepository::delete)); // role_menus cascade
     createdRoleIds.forEach(id -> roleRepository.findById(id).ifPresent(roleRepository::delete));
     auditLogRepository.deleteAllByActorId(actor.getId());
-    userRepository.deleteById(actor.getId());
+    realm.clear();
   }
 
   private JwtRequestPostProcessor token() {
@@ -227,9 +222,8 @@ class MenuCatalogIntegrationTest {
     UUID menuId = createMenu(key, "Hideable", "/hideable");
     Role role = newRole();
     roleMenuRepository.save(new RoleMenu(role.getId(), menuId));
-    User holder = accounts.activeUser("menu-test-holder");
-    extraUserIds.add(holder.getId());
-    userRoleRepository.save(new UserRole(holder.getId(), role.getId()));
+    FakeRealm.Person holder = accounts.activeUser("menu-test-holder");
+    accounts.grant(holder, role.getName());
 
     mockMvc.perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(holder))).andExpect(jsonPath("$.data[*].path").value(hasItem("/hideable")));
 
@@ -329,9 +323,8 @@ class MenuCatalogIntegrationTest {
       // a holder's sidebar follows the new order
       Role role = newRole();
       flipped.forEach(id -> roleMenuRepository.save(new RoleMenu(role.getId(), id)));
-      User holder = accounts.activeUser("menu-test-order-holder");
-      extraUserIds.add(holder.getId());
-      userRoleRepository.save(new UserRole(holder.getId(), role.getId()));
+      FakeRealm.Person holder = accounts.activeUser("menu-test-order-holder");
+      accounts.grant(holder, role.getName());
       List<String> paths = JsonPath.read(mockMvc.perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(holder))).andReturn().getResponse().getContentAsString(), "$.data[*].path");
       assertThat(paths.get(0)).isEqualTo("/extra"); // "Extra" was last, now first
       assertThat(auditActions()).contains("MENU_ORDER_UPDATED");
@@ -411,8 +404,7 @@ class MenuCatalogIntegrationTest {
 
   @Test
   void onlyASuperAdminMayArrange() throws Exception {
-    User roleless = accounts.activeUser("menu-test-order-roleless");
-    extraUserIds.add(roleless.getId());
+    FakeRealm.Person roleless = accounts.activeUser("menu-test-order-roleless");
     mockMvc.perform(put("/admin/v1/menus/order").with(TestAccounts.tokenFor(roleless)).contentType(MediaType.APPLICATION_JSON)
             .content("{\"console\":\"INSIGHTS\",\"menuIds\":[" + ids(orderOf(Menu.CONSOLE_INSIGHTS)) + "]}"))
         .andExpect(status().isForbidden());
@@ -422,8 +414,7 @@ class MenuCatalogIntegrationTest {
 
   @Test
   void onlyASuperAdminMayManageTheCatalog() throws Exception {
-    User roleless = accounts.activeUser("menu-test-roleless");
-    extraUserIds.add(roleless.getId());
+    FakeRealm.Person roleless = accounts.activeUser("menu-test-roleless");
     JwtRequestPostProcessor token = TestAccounts.tokenFor(roleless);
     String json = body(uniqueKey(), "Nope", "/nope", null, null, null);
 

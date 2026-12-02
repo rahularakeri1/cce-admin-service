@@ -11,7 +11,7 @@ import org.openphc.cce.admin.dto.RoleMenusResponse;
 import org.openphc.cce.admin.dto.RoleResponse;
 import org.openphc.cce.admin.dto.UpdateRoleRequest;
 import org.openphc.cce.admin.security.CurrentUserProvider;
-import org.openphc.cce.admin.service.GatewaySyncService;
+import org.openphc.cce.admin.service.KeycloakRoleProvisioner;
 import org.openphc.cce.admin.service.RoleService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,12 +30,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class RoleController {
 
   private final RoleService roleService;
-  private final GatewaySyncService syncService;
+  private final KeycloakRoleProvisioner provisioner;
   private final CurrentUserProvider currentUser;
 
-  public RoleController(RoleService roleService, GatewaySyncService syncService, CurrentUserProvider currentUser) {
+  public RoleController(RoleService roleService, KeycloakRoleProvisioner provisioner, CurrentUserProvider currentUser) {
     this.roleService = roleService;
-    this.syncService = syncService;
+    this.provisioner = provisioner;
     this.currentUser = currentUser;
   }
 
@@ -47,7 +47,10 @@ public class RoleController {
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
   public ApiResponse<RoleResponse> create(@Valid @RequestBody CreateRoleRequest body, HttpServletRequest request) {
-    return ApiResponse.of(roleService.create(body, currentUser.get().id(), request.getRemoteAddr()));
+    RoleResponse created = roleService.create(body, currentUser.get().id(), request.getRemoteAddr());
+    // After the role is saved: create it in Keycloak too (best effort — saving its permissions or Re-sync retries).
+    provisioner.tryEnsure(created.name());
+    return ApiResponse.of(created);
   }
 
   @GetMapping("/{id}")
@@ -64,11 +67,10 @@ public class RoleController {
   @DeleteMapping("/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void delete(@PathVariable UUID id, HttpServletRequest request) {
-    boolean permissionRowsRemoved = roleService.delete(id, currentUser.get().id(), request.getRemoteAddr());
-    if (permissionRowsRemoved) {
-      // Runs after the delete has committed; failure is logged only — any later sync reconciles.
-      syncService.trySync();
-    }
+    String roleName = roleService.get(id).name();
+    roleService.delete(id, currentUser.get().id(), request.getRemoteAddr());
+    // After the delete has committed: remove exactly this role from Keycloak (best effort, logged on failure).
+    provisioner.tryDelete(roleName);
   }
 
   @GetMapping("/{id}/menus")
