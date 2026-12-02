@@ -428,7 +428,7 @@ def s7_s8():
     rid = b["data"]["id"]
     s1, _ = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": ["admin-protocols"]})
     s2, b2 = api("PUT", f"/admin/v1/roles/{rid}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in rows]})
-    check("S7", "custom role with the Protocols tab and the 4 permission rows saved + synced", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
+    check("S7", "custom role with the Protocols tab and the 3 permission rows saved + synced", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
     c.gwa.reload()
     uname, email, s, b = create_user("s7", [rid])
     kuid = kc.user_id(uname); kc.created_users.append(kuid); kc.set_password(kuid)
