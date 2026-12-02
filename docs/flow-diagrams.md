@@ -9,12 +9,16 @@ a first draft to check against that source, not a replacement for it (PRD §1 go
 
 ## Flow 1 — Authenticated request lifecycle
 
+> **Planned change (improve/keycloak-users, not in demo-client):** the user is resolved by the token's Keycloak id and `enabled` + roles are read from Keycloak on each request (no `users` lookup). See [design-keycloak-users.md](design-keycloak-users.md).
+
 See [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)
 for the gateway → admin-service sequence diagram. Every flow below happens *after* that check passes.
 
 ---
 
 ## Flow 2 — User creation
+
+> **Planned change (improve/keycloak-users, not in demo-client):** Keycloak only — create user, set attributes, assign roles, send the invite; a half-created Keycloak user is deleted on failure. No `users` transaction. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `POST /admin/v1/users` (B-31, B-32). **Local-first, with rollback** — the local insert happens inside
 an open transaction before either Keycloak call; a Keycloak failure, or a commit failure after both
@@ -111,6 +115,8 @@ user's Keycloak sessions.
 
 ## Flow 4 — Permission replacement + sync
 
+> **Planned change (improve/keycloak-users, not in demo-client):** rows are saved and audited; there is no sync call — gateway-service (unchanged) applies them after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
+
 `PUT /admin/v1/roles/:id/permissions` (B-42, B-43, milestone B4). The DB write and the gateway sync
 are **not** one atomic operation — the DB change is durable even if the sync step fails.
 
@@ -150,6 +156,8 @@ roles with no rows. That is why emptying the permissions of a role users still h
 this request.
 
 ## Flow 5 — Manual re-sync (scenario S6)
+
+> **Planned change (improve/keycloak-users, not in demo-client):** re-sync retries creating the role in Keycloak; it no longer calls gateway-service. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ```mermaid
 sequenceDiagram
