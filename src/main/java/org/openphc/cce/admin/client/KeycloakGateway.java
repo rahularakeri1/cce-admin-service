@@ -51,8 +51,20 @@ public interface KeycloakGateway {
   /** Merges these attributes into the user (a null value removes that attribute); every other attribute is kept. */
   void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes);
 
-  /** Every user of the realm by username, with what the Users screen needs (one call). */
-  java.util.Map<String, KeycloakUserState> userStates();
+  /** One person by Keycloak id, or empty. */
+  java.util.Optional<KeycloakUser> getUser(String keycloakUserId);
+
+  /** Everyone in the realm (up to 1000), in one call. */
+  List<KeycloakUser> listUsers();
+
+  /** The roles this person holds in the configured pocket. */
+  List<String> rolesOf(String keycloakUserId);
+
+  /** The Keycloak ids of everyone holding this role in the configured pocket (empty if the role does not exist). */
+  List<String> usersInRole(String roleName);
+
+  /** Deletes the account — used to undo a half-created user. */
+  void deleteUser(String keycloakUserId);
 
   /** When the user's current password was set, if they have one. */
   java.util.Optional<java.time.Instant> passwordCreatedAt(String keycloakUserId);

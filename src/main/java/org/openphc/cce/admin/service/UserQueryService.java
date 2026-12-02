@@ -1,58 +1,48 @@
 package org.openphc.cce.admin.service;
 
-import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import org.openphc.cce.admin.client.KeycloakGateway;
+import org.openphc.cce.admin.client.KeycloakUser;
 import org.openphc.cce.admin.dto.PageMeta;
 import org.openphc.cce.admin.dto.UserResponse;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
-import org.openphc.cce.admin.entity.UserStatus;
+import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.exception.ValidationException;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-/** GET /users (B-30): filtered, server-side paginated, newest first. */
+/**
+ * GET /users: people read from Keycloak (the source of truth), filtered and paged here. Keycloak's own search cannot combine
+ * text, status, role and facility in one call, and the console serves tens of users, so everyone is loaded in one call and
+ * filtered in memory. Newest first.
+ */
 @Service
 public class UserQueryService {
 
   static final int DEFAULT_PAGE_SIZE = 20;
   static final int MAX_PAGE_SIZE = 100;
 
-  private final UserRepository userRepository;
-  private final UserRoleRepository userRoleRepository;
+  private final KeycloakGateway keycloak;
   private final RoleRepository roleRepository;
-
   private final UserAttentionService attentionService;
 
-  public UserQueryService(
-      UserRepository userRepository,
-      UserRoleRepository userRoleRepository,
-      RoleRepository roleRepository,
-      UserAttentionService attentionService) {
-    this.attentionService = attentionService;
-    this.userRepository = userRepository;
-    this.userRoleRepository = userRoleRepository;
+  public UserQueryService(KeycloakGateway keycloak, RoleRepository roleRepository, UserAttentionService attentionService) {
+    this.keycloak = keycloak;
     this.roleRepository = roleRepository;
+    this.attentionService = attentionService;
   }
 
   public record Result(List<UserResponse> users, PageMeta pagination) {}
 
-  @Transactional(readOnly = true)
   public Result list(String status, UUID roleId, String facilityScope, String q, Integer page, Integer pageSize) {
     int pageNo = page == null ? 0 : page;
     int size = pageSize == null ? DEFAULT_PAGE_SIZE : pageSize;
@@ -62,77 +52,77 @@ public class UserQueryService {
     if (size < 1 || size > MAX_PAGE_SIZE) {
       throw new ValidationException("pageSize must be between 1 and " + MAX_PAGE_SIZE);
     }
-    UserStatus statusFilter = null;
+    Boolean enabledFilter = null;
     if (status != null && !status.isBlank()) {
-      try {
-        statusFilter = UserStatus.valueOf(status.trim().toUpperCase());
-      } catch (IllegalArgumentException e) {
-        throw new ValidationException("Unknown status: " + status);
+      switch (status.trim().toUpperCase(Locale.ROOT)) {
+        case "ACTIVE" -> enabledFilter = true;
+        case "INACTIVE" -> enabledFilter = false;
+        default -> throw new ValidationException("Unknown status: " + status);
+      }
+    }
+    Role roleFilter = null;
+    if (roleId != null) {
+      roleFilter = roleRepository.findById(roleId).orElse(null);
+      if (roleFilter == null) {
+        return new Result(List.of(), new PageMeta(pageNo, size, 0));
       }
     }
 
-    Page<User> result =
-        userRepository.findAll(
-            specification(statusFilter, roleId, facilityScope, q),
-            PageRequest.of(pageNo, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id"))));
+    Map<String, List<String>> rolesByUser = rolesByUser();
+    String needle = q == null || q.isBlank() ? null : q.trim().toLowerCase(Locale.ROOT);
+    String facility = facilityScope == null || facilityScope.isBlank() ? null : facilityScope.trim().toLowerCase(Locale.ROOT);
+    final String roleName = roleFilter == null ? null : roleFilter.getName();
 
-    List<UUID> ids = result.getContent().stream().map(User::getId).toList();
-    Map<UUID, List<String>> rolesByUser = rolesFor(ids);
-    Map<String, String> attention = attentionService.forUsernames(result.getContent().stream().map(User::getUsername).toList());
-    List<UserResponse> users =
-        result.getContent().stream()
-            .map(u -> UserResponse.from(u, rolesByUser.getOrDefault(u.getId(), List.of())).withAttention(attention.get(u.getUsername())))
-            .toList();
-    return new Result(users, new PageMeta(pageNo, size, result.getTotalElements()));
-  }
-
-  @Transactional(readOnly = true)
-  public UserResponse get(UUID id) {
-    User user = userRepository.findById(id).orElseThrow(() -> org.openphc.cce.admin.exception.NotFoundException.user(id));
-    return UserResponse.from(user, rolesFor(List.of(id)).getOrDefault(id, List.of())).withAttention(attentionService.forUsername(user.getUsername()));
-  }
-
-  private Map<UUID, List<String>> rolesFor(List<UUID> userIds) {
-    if (userIds.isEmpty()) {
-      return Map.of();
+    List<KeycloakUser> matching = new ArrayList<>();
+    for (KeycloakUser u : keycloak.listUsers()) {
+      if (enabledFilter != null && u.enabled() != enabledFilter) continue;
+      if (facility != null && (u.facilityScope() == null || !u.facilityScope().toLowerCase(Locale.ROOT).equals(facility))) continue;
+      if (roleName != null && !rolesByUser.getOrDefault(u.id(), List.of()).contains(roleName)) continue;
+      if (needle != null && !matches(u, needle)) continue;
+      matching.add(u);
     }
-    List<UserRole> links = userRoleRepository.findAllByUserIdIn(userIds);
-    Map<UUID, String> roleNames =
-        roleRepository.findAllById(links.stream().map(UserRole::getRoleId).distinct().toList()).stream()
-            .collect(Collectors.toMap(Role::getId, Role::getName));
-    Map<UUID, List<String>> byUser = new HashMap<>();
-    for (UserRole link : links) {
-      byUser.computeIfAbsent(link.getUserId(), k -> new ArrayList<>()).add(roleNames.get(link.getRoleId()));
+    matching.sort(
+        Comparator.comparing(KeycloakUser::createdAt, Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(KeycloakUser::id));
+
+    int from = Math.min(pageNo * size, matching.size());
+    int to = Math.min(from + size, matching.size());
+    Instant now = Instant.now();
+    List<UserResponse> users =
+        matching.subList(from, to).stream()
+            .map(u -> UserResponse.from(u, rolesByUser.getOrDefault(u.id(), List.of()), attentionService.forUser(u, now)))
+            .toList();
+    return new Result(users, new PageMeta(pageNo, size, matching.size()));
+  }
+
+  public UserResponse get(UUID id) {
+    KeycloakUser user = keycloak.getUser(id.toString()).orElseThrow(() -> NotFoundException.user(id));
+    return UserResponse.from(user, rolesOf(user.id()), attentionService.forUser(user, Instant.now()));
+  }
+
+  /** A person's roles that this console manages (Keycloak also maps built-ins such as default-roles-*, which are ignored). */
+  public List<String> rolesOf(String keycloakUserId) {
+    Set<String> managed = new HashSet<>();
+    roleRepository.findAll().forEach(r -> managed.add(r.getName()));
+    return keycloak.rolesOf(keycloakUserId).stream().filter(managed::contains).sorted().toList();
+  }
+
+  /** user id → managed role names, built from "who holds this role" for each role (one call per role, not per person). */
+  private Map<String, List<String>> rolesByUser() {
+    Map<String, List<String>> byUser = new HashMap<>();
+    for (Role role : roleRepository.findAll()) {
+      for (String userId : keycloak.usersInRole(role.getName())) {
+        byUser.computeIfAbsent(userId, k -> new ArrayList<>()).add(role.getName());
+      }
     }
     byUser.values().forEach(names -> names.sort(String::compareTo));
     return byUser;
   }
 
-  private static Specification<User> specification(UserStatus status, UUID roleId, String facilityScope, String q) {
-    return (root, query, cb) -> {
-      List<Predicate> predicates = new ArrayList<>();
-      if (status != null) {
-        predicates.add(cb.equal(root.get("status"), status));
-      }
-      if (facilityScope != null && !facilityScope.isBlank()) {
-        predicates.add(cb.equal(cb.lower(root.get("facilityScope")), facilityScope.trim().toLowerCase()));
-      }
-      if (q != null && !q.isBlank()) {
-        String like = "%" + q.trim().toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        predicates.add(
-            cb.or(
-                cb.like(cb.lower(root.get("username")), like, '\\'),
-                cb.like(cb.lower(root.get("email")), like, '\\'),
-                cb.like(cb.lower(root.get("firstName")), like, '\\'),
-                cb.like(cb.lower(root.get("lastName")), like, '\\')));
-      }
-      if (roleId != null) {
-        Subquery<Integer> holds = query.subquery(Integer.class);
-        Root<UserRole> link = holds.from(UserRole.class);
-        holds.select(cb.literal(1)).where(cb.equal(link.get("userId"), root.get("id")), cb.equal(link.get("roleId"), roleId));
-        predicates.add(cb.exists(holds));
-      }
-      return cb.and(predicates.toArray(new Predicate[0]));
-    };
+  private static boolean matches(KeycloakUser u, String needle) {
+    return contains(u.username(), needle) || contains(u.email(), needle) || contains(u.firstName(), needle) || contains(u.lastName(), needle);
+  }
+
+  private static boolean contains(String value, String needle) {
+    return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
   }
 }

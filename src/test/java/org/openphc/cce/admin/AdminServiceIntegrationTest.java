@@ -6,43 +6,38 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.audit.AuditAction;
 import org.openphc.cce.admin.audit.AuditLogWriter;
 import org.openphc.cce.admin.entity.AdminAuditLog;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserStatus;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
-import org.openphc.cce.admin.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Runs against the real local ccedb (deploy-scripts/local) — no mocking of the database, per this
- * service's own testability convention (docs/architecture-overview.md §8).
+ * Runs against the real local database (deploy-scripts/local) — no mocking of the database, per this
+ * service's own testability convention (docs/architecture-overview.md §8). People and roles in Keycloak are
+ * the in-memory test fake (testsupport/FakeRealm).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class AdminServiceIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private UserRepository userRepository;
   @Autowired private AuditLogWriter auditLogWriter;
   @Autowired private AdminAuditLogRepository auditLogRepository;
 
-  private User savedUser;
+  private UUID actorId;
 
   @AfterEach
   void cleanup() {
-    if (savedUser != null) {
-      // admin_audit_log.actor_id is a RESTRICT foreign key into users, so the audit rows go first.
-      auditLogRepository.deleteAllByActorId(savedUser.getId());
-      userRepository.deleteById(savedUser.getId());
+    if (actorId != null) {
+      auditLogRepository.deleteAllByActorId(actorId);
     }
   }
 
@@ -60,51 +55,23 @@ class AdminServiceIntegrationTest {
   }
 
   @Test
-  void userRepositoryRoundTripsAgainstTheRealSchema() {
-    User user = new User();
-    user.setId(UUID.randomUUID());
-    user.setUsername("integration-test-user");
-    user.setEmail("integration-test-" + UUID.randomUUID() + "@example.org");
-    user.setFirstName("Test");
-    user.setLastName("User");
-    user.setStatus(UserStatus.ACTIVE);
-
-    savedUser = userRepository.save(user);
-
-    Optional<User> found = userRepository.findByEmail(savedUser.getEmail());
-    assertThat(found).isPresent();
-    assertThat(found.get().getCreatedAt()).isNotNull();
-    assertThat(found.get().getStatus()).isEqualTo(UserStatus.ACTIVE);
-  }
-
-  @Test
   void auditLogWriterWritesExactlyOneRow() {
     // Cleaned up in @AfterEach: production never deletes audit rows, but a test must not leave any.
-    User user = new User();
-    user.setId(UUID.randomUUID());
-    user.setUsername("audit-test-user");
-    user.setEmail("audit-test-" + UUID.randomUUID() + "@example.org");
-    user.setFirstName("Audit");
-    user.setLastName("Test");
-    user.setStatus(UserStatus.ACTIVE);
-    User persisted = userRepository.save(user);
-    savedUser = persisted;
+    // There is no users table any more, so any id is a valid actor (a script or a test has no request to snapshot from).
+    actorId = UUID.randomUUID();
+    String entityId = UUID.randomUUID().toString();
 
-    auditLogWriter.write(
-        persisted.getId(),
-        AuditAction.USER_CREATED,
-        "USER",
-        persisted.getId().toString(),
-        null,
-        java.util.Map.of("username", persisted.getUsername()),
-        "127.0.0.1");
+    auditLogWriter.write(actorId, AuditAction.USER_CREATED, "USER", entityId, null, Map.of("username", "audit-test-user"), "127.0.0.1");
 
     List<AdminAuditLog> rows = auditLogRepository.findAll();
     assertThat(rows)
-        .anySatisfy(
+        .filteredOn(row -> actorId.equals(row.getActorId()))
+        .singleElement()
+        .satisfies(
             row -> {
               assertThat(row.getAction()).isEqualTo("USER_CREATED");
-              assertThat(row.getEntityId()).isEqualTo(persisted.getId().toString());
+              assertThat(row.getEntityId()).isEqualTo(entityId);
+              assertThat(row.getActorUsername()).isNull(); // outside a request, the id is all that is known
             });
   }
 }

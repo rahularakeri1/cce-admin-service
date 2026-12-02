@@ -83,7 +83,7 @@ public class UserController {
   @PatchMapping("/{id}/status")
   public ApiResponse<UserResponse> setStatus(
       @PathVariable UUID id, @Valid @RequestBody UpdateUserStatusRequest body, HttpServletRequest request) {
-    return ApiResponse.of(managementService.setStatus(id, body.status(), currentUser.get().id(), request.getRemoteAddr()));
+    return ApiResponse.of(managementService.setStatus(id, body.status().name(), currentUser.get().id(), request.getRemoteAddr()));
   }
 
   @PutMapping("/{id}/roles")

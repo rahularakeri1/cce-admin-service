@@ -37,7 +37,7 @@ keep it unreachable except through the gateway (open question Q2).
 
 ## Config parity with gateway-service
 
-> **Planned change (improve/keycloak-users, not in demo-client):** `JWT_ROLES_CLAIM_PATH` must be set to the same value here and on gateway-service — it decides where this service writes roles. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Done in phases 3–4 (improve/keycloak-users, not in demo-client):** `JWT_ROLES_CLAIM_PATH` must be set to the same value here and on gateway-service — it decides where this service reads and writes roles (`realm_access.roles` → realm roles; `resource_access.<client>.roles` → client roles on that client; any other shape refuses to start). See [design-keycloak-users.md](design-keycloak-users.md).
 
 `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ROLES_CLAIM_PATH` must match `gateway-service`'s configuration for
 the same realm (PRD §9). A mismatch here means this service and the gateway disagree about who a
@@ -48,13 +48,13 @@ for why `JWT_ROLES_CLAIM_PATH` specifically needs a live check, not just copying
 
 ## Keycloak Admin API and invitation email
 
-> **Phase 5 (improve/keycloak-users, not in demo-client):** run `python3 -I scripts/setup-realm-attributes.py` once per environment (needs a Keycloak admin login; idempotent) — it declares the admin-only user attributes `facility_scope`, `cce_system`, `cce_invite_sent_at`, `cce_reset_sent_at`, creates the client scope `cce-profile` with the `facility_scope` mapper and adds it as a default scope of `cce-insights-ui` and `cce-admin-ui`. Without it the service still works (attribute writes are best effort and logged) but facility scope is not on the token and 'needs attention' dates are not stored. Use the service-account client `cce-admin-service` (`manage-users`, `view-users`, `view-realm`, `manage-clients`); the realm also needs the User-profile attributes and the `cce-profile` client scope with the `facility_scope` mapper (design page, section 6). See [design-keycloak-users.md](design-keycloak-users.md).
+> **Phases 5–6 (improve/keycloak-users, not in demo-client):** run `python3 -I scripts/setup-realm-attributes.py` once per environment, **before** starting this version (needs a Keycloak admin login; idempotent) — it declares the admin-only user attributes `facility_scope`, `cce_system` (values `true`/`false` only), `cce_invite_sent_at`, `cce_reset_sent_at`, creates the client scope `cce-profile` with the `facility_scope` mapper and adds it as a default scope of `cce-insights-ui` and `cce-admin-ui`. Since phase 6 Keycloak is the only place people live, so the attributes are **required**: Keycloak refuses undeclared attributes, and creating a person with a facility scope fails (`502`, the half-created account is removed) without them. The service-account client `cce-admin-service` needs these `realm-management` roles: `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus **`manage-realm`** when roles are realm roles (`JWT_ROLES_CLAIM_PATH=realm_access.roles`); with client roles on `gateway-service` `manage-clients` is the one for creating roles. After changing the service account's roles, **restart the service** — it keeps its access token until it expires. See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Variable | Default | Notes |
 |---|---|---|
 | `KEYCLOAK_SERVER_URL` | `http://localhost:8081` | |
 | `KEYCLOAK_TARGET_REALM` | `cce` | Realm users and roles are managed in |
-| `KEYCLOAK_ADMIN_CLIENT_ID` / `KEYCLOAK_ADMIN_CLIENT_SECRET` | `admin-cli` / *(empty)* | **Set the secret in real environments**: then a service-account client (`manage-users` + `view-users` + `view-realm`) is used via `client_credentials` |
+| `KEYCLOAK_ADMIN_CLIENT_ID` / `KEYCLOAK_ADMIN_CLIENT_SECRET` | `admin-cli` / *(empty)* | **Set the secret in real environments**: then a service-account client (roles above) is used via `client_credentials` |
 | `KEYCLOAK_ADMIN_REALM` / `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` | `master` / `admin` / `admin` | Password-grant fallback when no secret is set — local only, never a shared environment (B-13) |
 | `KEYCLOAK_INVITE_LIFESPAN_SECONDS` | `259200` (72 h) | Validity of the invitation link |
 | `KEYCLOAK_INVITE_CLIENT_ID` / `KEYCLOAK_INVITE_REDIRECT_URI` | `cce-admin-ui` / `http://localhost:3002/` | Where the user lands after finishing the link; the redirect must be a valid redirect URI of that client |
@@ -70,7 +70,7 @@ realm in production and UAT.)*
 
 ## Gateway sync
 
-> **Planned change (improve/keycloak-users, not in demo-client):** no longer called by this service (gateway-service unchanged); restart the gateway after permission changes. See [design-keycloak-users.md](design-keycloak-users.md).
+> **Done in phase 4 (improve/keycloak-users, not in demo-client):** no longer called by this service (gateway-service unchanged), so `GATEWAY_URL` and `GATEWAY_SYNC_TIMEOUT_SECONDS` below are **not used** by this version; roles are created in Keycloak by this service itself, and the gateway applies changed permission rows **after a restart** (it loads `api_permissions` only at startup). The table and paragraph below describe `demo-client`. See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -94,7 +94,7 @@ deploy:
 into, confirmed against the real dev instance (not the separate `admin_service` database the PRD's
 diagram shows — see
 [architecture-overview.md §9.1](../docs/architecture-overview.md#91-schema-target-and-api_permissionsid-type--resolved)).
-This service's own `flyway_schema_history_admin` ledger tracks only the six tables it owns; it does
+This service's own `flyway_schema_history_admin` ledger tracks only the tables it owns (four since phase 6: `roles`, `menus`, `role_menus`, `admin_audit_log`; `users` and `user_roles` are retired — see the next section); it does
 not migrate `api_permissions`, which `gateway-service` already owns in the same schema. Deploying this
 service therefore needs the **same** `POSTGRES_HOST`/`POSTGRES_PORT`/`POSTGRES_DB` (`ccedb`) config
 every other service already gets from the shared `cce-config` ConfigMap — no new database
@@ -106,14 +106,25 @@ Order matters because of the bootstrap gap noted in
 [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet) —
 there is no UI path to create the first admin:
 
-1. Run migrations (`V1` schema + `V2` seed — menus, `SUPER_ADMIN` role, bootstrap `api_permissions`
-   rows for `/admin/v1/**` and `/admin/v1/me/menus`).
-2. Provision the first `SUPER_ADMIN` user — create the user in Keycloak, then run
-   `scripts/bootstrap-admin.sh <email>` (set `KC_URL`, `KC_ADMIN_PASSWORD` and `PSQL` for the target
-   environment). It assigns the realm role, enables the Keycloak account, inserts the local `users` + `user_roles`
-   rows and flags the user a read-only **system account**; it is idempotent and doubles as the recovery
+1. Prepare the realm: `python3 -I scripts/setup-realm-attributes.py` (attributes, `cce-profile` scope) and the service-account client `cce-admin-service` with the roles above; `JWT_ROLES_CLAIM_PATH` set identically here and on gateway-service.
+2. Run migrations (`V1`–`V7`: schema, seed — menus, `SUPER_ADMIN` role, bootstrap `api_permissions`
+   rows for `/admin/v1/**` and `/admin/v1/me/menus` — and the audit changes). Note `V1` still creates empty `users` / `user_roles` tables on a new database; they are never used and can be dropped with `scripts/sql/drop-users-tables.sql`.
+3. Provision the first `SUPER_ADMIN` user — create the user in Keycloak, then run
+   `scripts/bootstrap-admin.sh <email>` (set `KC_URL`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` for the target
+   environment). It creates the `SUPER_ADMIN` role in the right pocket, assigns it, enables the account and sets the Keycloak attribute `cce_system=true`
+   (a read-only **system account**); it only talks to Keycloak (no database step) and is idempotent, so it doubles as the recovery
    tool for a disabled bootstrap admin. There is no self-service path.
-3. Confirm `GET /health` is reachable and unauthenticated (B-05) before wiring up monitoring that
+4. Confirm `GET /health` is reachable and unauthenticated (B-05) before wiring up monitoring that
    depends on it.
-4. Log in to `cce-admin-ui` as the bootstrap `SUPER_ADMIN` and run scenario S1 (sidebar loads) as the
+5. Log in to `cce-admin-ui` as the bootstrap `SUPER_ADMIN` and run scenario S1 (sidebar loads) as the
    smoke test for the whole chain: Keycloak → gateway → admin-service → DB.
+
+## Moving an existing environment to the Keycloak-only version (phase 6)
+
+For an environment that already runs a version with the local `users` / `user_roles` tables (e.g. `demo-client`). The old tables are dropped only by a deliberate, separate step; until then the old version can still be run against the same database (V7 only drops a foreign key). Take a database backup first. Never run this version's tests or service against a database you do not want migrated — **Flyway V7 runs at startup**; the demo `ccedb` is the default `DATABASE_URL`, so use a copy for trials.
+
+1. `python3 -I scripts/setup-realm-attributes.py` — declares the attributes (idempotent). Check the service account's roles (above).
+2. Start this version once, so Flyway applies `V6` and `V7`.
+3. Copy what only the old tables knew into Keycloak: `python3 -I scripts/migrate-users-to-keycloak.py --dry-run`, then without `--dry-run`. It matches users by **username**, sets `facility_scope` and `cce_system` attributes where they differ, and **reports** (a) old users with no Keycloak account (their facility scope / system flag cannot be copied) and (b) people whose old `user_roles` differ from their roles in Keycloak. Env: `KC`, `REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH`, and `PSQL` (a command that runs `psql` against the service's database; default is the local docker container). Exit code `0` only when everyone was found and no role differs; otherwise `1`. After the switch Keycloak is the truth, so fix a role difference in Keycloak (or the console) before dropping.
+4. Verify in the console: the Users list shows everyone (including people who were only in Keycloak), facility scopes and system accounts are right, and `/me` works for an admin.
+5. Drop the old tables: `psql -v ON_ERROR_STOP=1 -f scripts/sql/drop-users-tables.sql` (refuses to run unless Flyway V7 is applied). One-way.

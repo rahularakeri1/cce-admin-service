@@ -31,15 +31,11 @@ import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.entity.ApiPermission;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
-import org.openphc.cce.admin.entity.UserStatus;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -61,44 +57,31 @@ class RolePermissionEndpointIntegrationTest {
   @Autowired private MockMvc mockMvc;
   @Autowired private RoleRepository roleRepository;
   @Autowired private ApiPermissionRepository permissionRepository;
-  @Autowired private UserRepository userRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
+  @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @MockBean private KeycloakGateway keycloak; // never talk to a real Keycloak from these tests
 
-  private User actor;
+  private FakeRealm.Person actor;
   private final List<UUID> roleIds = new ArrayList<>();
   private final List<String> roleNames = new ArrayList<>();
-  private final List<UUID> extraUserIds = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
     reset(keycloak);
+    realm.clear();
     actor = accounts().superAdmin("perm-test-actor");
   }
 
   @AfterEach
   void cleanUp() {
-    extraUserIds.forEach(userRepository::deleteById);
     roleNames.forEach(permissionRepository::deleteAllByPermissionName);
     roleIds.forEach(id -> roleRepository.findById(id).ifPresent(roleRepository::delete));
     auditLogRepository.deleteAllByActorId(actor.getId());
-    userRepository.deleteById(actor.getId());
-  }
-
-  private User newUser() {
-    User u = new User();
-    u.setId(UUID.randomUUID());
-    u.setUsername("perm-test-" + u.getId());
-    u.setEmail("perm-test-" + u.getId() + "@example.org");
-    u.setFirstName("Perm");
-    u.setLastName("Test");
-    u.setStatus(UserStatus.ACTIVE);
-    return userRepository.save(u);
+    realm.clear();
   }
 
   private TestAccounts accounts() {
-    return new TestAccounts(userRepository, roleRepository, userRoleRepository);
+    return new TestAccounts(realm);
   }
 
   private JwtRequestPostProcessor token() {
@@ -297,16 +280,14 @@ class RolePermissionEndpointIntegrationTest {
   void emptyingAHeldRolesPermissionsIs409ButEmptyingAnUnheldOneIsAllowed() throws Exception {
     UUID id = createRole();
     putPermissions(id, perm("GET", "/v1/held/**", null, null)).andExpect(status().isOk());
-    User holder = newUser();
-    extraUserIds.add(holder.getId());
-    userRoleRepository.save(new UserRole(holder.getId(), id));
+    when(keycloak.usersInRole(nameOf(id))).thenReturn(List.of(UUID.randomUUID().toString())); // someone holds it in Keycloak
 
     putPermissions(id)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("ROLE_IN_USE"));
     assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).hasSize(1);
 
-    userRepository.deleteById(holder.getId()); // nobody holds it any more
+    when(keycloak.usersInRole(nameOf(id))).thenReturn(List.of()); // nobody holds it any more
     putPermissions(id).andExpect(status().isOk());
     assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).isEmpty();
   }

@@ -1,20 +1,6 @@
 package org.openphc.cce.admin.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.reset;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,79 +11,62 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
-import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.client.KeycloakUserExistsException;
-import org.openphc.cce.admin.client.KeycloakUserSpec;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserRole;
-import org.openphc.cce.admin.entity.UserStatus;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeKeycloak;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.TransactionSystemException;
 
 /**
- * POST /users against the real ccedb with Keycloak replaced by a fake: every branch of Flow 2 —
- * happy path, each failure point, and what must (not) be left behind. In this package so the commit
- * seam of UserCreationService can be made to fail.
+ * POST /users against the real database (audit rows, roles) with Keycloak replaced by the in-memory fake: the happy path, every
+ * point where creation can fail, and what must (not) be left behind in Keycloak and in the audit log.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class UserCreationIntegrationTest {
 
-  private static final List<String> ACTIONS = List.of("VERIFY_EMAIL", "UPDATE_PASSWORD");
-
   @Autowired private MockMvc mockMvc;
-  @Autowired private UserRepository userRepository;
   @Autowired private RoleRepository roleRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @Autowired private PlatformTransactionManager transactionManager;
-  @MockBean private KeycloakGateway keycloak;
-  @SpyBean private UserCreationService creationService;
+  @Autowired private FakeRealm realm;
+  @Autowired private FakeKeycloak keycloak;
 
-  private User actor;
+  private FakeRealm.Person actor;
   private Role role;
   private final List<String> createdEmails = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
-    reset(keycloak);
-    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of());
-    when(keycloak.createUser(any(KeycloakUserSpec.class))).thenReturn("kc-" + UUID.randomUUID());
-
-    actor = new TestAccounts(userRepository, roleRepository, userRoleRepository).superAdmin("create-actor");
+    realm.clear();
+    keycloak.reset();
+    actor = new TestAccounts(realm).superAdmin("create-actor");
+    keycloak.reset(); // forget the calls made while staging the actor
 
     role = new Role();
     role.setId(UUID.randomUUID());
     role.setName("TEST_CREATE_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase());
     role.setDisplayName("Create test");
     roleRepository.save(role);
+    realm.addRole(role.getName()); // the role definition already exists in Keycloak
   }
 
   @AfterEach
   void cleanUp() {
-    createdEmails.forEach(e -> userRepository.findByEmail(e).ifPresent(u -> userRepository.deleteById(u.getId())));
     auditLogRepository.deleteAllByActorId(actor.getId());
-    userRepository.deleteById(actor.getId());
     roleRepository.deleteById(role.getId());
+    realm.clear();
+    keycloak.reset();
   }
 
   private JwtRequestPostProcessor token() {
@@ -123,10 +92,14 @@ class UserCreationIntegrationTest {
     return auditLogRepository.findAll().stream().filter(r -> actor.getId().equals(r.getActorId())).toList();
   }
 
+  private FakeRealm.Person personWithEmail(String email) {
+    return realm.all().stream().filter(p -> email.equalsIgnoreCase(p.email)).findFirst().orElse(null);
+  }
+
   // ---- happy path -----------------------------------------------------------------------------
 
   @Test
-  void createsTheUserLocallyThenInKeycloakAssignsRolesAndSendsTheInviteLast() throws Exception {
+  void createsThePersonInKeycloakWithAttributesAndRolesAndSendsTheInviteLast() throws Exception {
     String email = freshEmail();
     postUser(body("fay.admin", email, role.getId()))
         .andExpect(status().isCreated())
@@ -134,23 +107,21 @@ class UserCreationIntegrationTest {
         .andExpect(jsonPath("$.data.status").value("ACTIVE"))
         .andExpect(jsonPath("$.data.isSystem").value(false)) // only the bootstrap script makes system accounts
         .andExpect(jsonPath("$.data.roles[0]").value(role.getName()))
+        .andExpect(jsonPath("$.data.attention").value("INVITE_PENDING"))
         .andExpect(jsonPath("$.data.lastLoginAt").doesNotExist())
         .andExpect(jsonPath("$.warnings").doesNotExist());
 
-    User saved = userRepository.findByEmail(email).orElseThrow();
-    assertThat(saved.getStatus()).isEqualTo(UserStatus.ACTIVE);
-    assertThat(saved.getFacilityScope()).isEqualTo("Kigali");
-    assertThat(saved.getLastLoginAt()).isNull();
-    assertThat(userRoleRepository.findAllByUserId(saved.getId())).extracting(UserRole::getRoleId).containsExactly(role.getId());
+    FakeRealm.Person saved = personWithEmail(email);
+    assertThat(saved).isNotNull();
+    assertThat(saved.username).isEqualTo("fay.admin");
+    assertThat(saved.enabled).isTrue();
+    assertThat(saved.roles).containsExactly(role.getName());
+    assertThat(saved.attributes).containsEntry("facility_scope", "Kigali").containsKey("cce_invite_sent_at");
+    assertThat(auditRows()).filteredOn(r -> "USER_CREATED".equals(r.getAction()) && saved.keycloakId.equals(r.getEntityId())).hasSize(1);
 
-    assertThat(auditRows()).filteredOn(r -> "USER_CREATED".equals(r.getAction()) && saved.getId().toString().equals(r.getEntityId())).hasSize(1);
-
-    InOrder order = inOrder(keycloak);
-    order.verify(keycloak).missingRoles(anyCollection());
-    order.verify(keycloak).createUser(new KeycloakUserSpec("fay.admin", email, "Fay", "Admin"));
-    order.verify(keycloak).assignRoles(anyString(), eq(List.of(role.getName())));
-    order.verify(keycloak).sendActionsEmail(anyString(), eq(ACTIONS), eq(259200L)); // both actions, 72h, exactly once
-    verify(keycloak, org.mockito.Mockito.times(1)).sendActionsEmail(anyString(), anyList(), anyLong());
+    assertThat(keycloak.calls())
+        .containsSubsequence("missingRoles", "createUser:fay.admin", "setAttributes", "assignRoles:" + role.getName(), "sendActionsEmail:VERIFY_EMAIL,UPDATE_PASSWORD");
+    assertThat(keycloak.count("sendActionsEmail")).isEqualTo(1); // both actions, exactly once
   }
 
   @Test
@@ -158,55 +129,54 @@ class UserCreationIntegrationTest {
     String email = freshEmail();
     postUser(body("Fay.ADMIN", email.toUpperCase(), role.getId())).andExpect(status().isCreated());
 
-    User saved = userRepository.findByEmail(email).orElseThrow(); // looked up by the lower-case form
-    assertThat(saved.getUsername()).isEqualTo("fay.admin");
-    verify(keycloak).createUser(new KeycloakUserSpec("fay.admin", email, "Fay", "Admin"));
+    FakeRealm.Person saved = personWithEmail(email);
+    assertThat(saved.username).isEqualTo("fay.admin");
+    assertThat(saved.email).isEqualTo(email);
   }
 
   @Test
-  void aUserCanBeCreatedWithNoRoles() throws Exception {
+  void aPersonCanBeCreatedWithNoRolesAndNoFacility() throws Exception {
     String email = freshEmail();
-    postUser(body("no.roles", email)).andExpect(status().isCreated()).andExpect(jsonPath("$.data.roles.length()").value(0));
-    assertThat(userRoleRepository.findAllByUserId(userRepository.findByEmail(email).orElseThrow().getId())).isEmpty();
+    postUser("{\"username\":\"no.roles\",\"email\":\"" + email + "\",\"firstName\":\"No\",\"lastName\":\"Roles\",\"roleIds\":[]}")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.data.roles.length()").value(0));
+    assertThat(personWithEmail(email).roles).isEmpty();
+    assertThat(personWithEmail(email).attributes).doesNotContainKey("facility_scope");
   }
 
-  // ---- rejected before anything is touched ----------------------------------------------------
+  // ---- rejected before anything is created ------------------------------------------------------
 
   @Test
-  void aDuplicateEmailIs409WithZeroKeycloakCallsEvenWhenOnlyTheCaseDiffers() throws Exception {
+  void aDuplicateEmailIs409EvenWhenOnlyTheCaseDiffersAndLeavesNoSecondAccount() throws Exception {
     String email = freshEmail();
     postUser(body("first.user", email, role.getId())).andExpect(status().isCreated());
-    org.mockito.Mockito.clearInvocations(keycloak);
 
     postUser(body("second.user", email.toUpperCase(), role.getId()))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("EMAIL_IN_USE"));
 
-    verifyNoInteractions(keycloak);
-    assertThat(userRepository.existsByUsernameIgnoreCase("second.user")).isFalse();
+    assertThat(realm.all()).filteredOn(p -> "second.user".equals(p.username)).isEmpty();
   }
 
   @Test
-  void aDuplicateUsernameIs409WithZeroKeycloakCalls() throws Exception {
+  void aDuplicateUsernameIs409() throws Exception {
     postUser(body("taken.name", freshEmail(), role.getId())).andExpect(status().isCreated());
-    org.mockito.Mockito.clearInvocations(keycloak);
 
     postUser(body("TAKEN.NAME", freshEmail(), role.getId()))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("USERNAME_IN_USE"));
-    verifyNoInteractions(keycloak);
   }
 
   @Test
-  void anUnknownRoleIdIs400WithZeroKeycloakCalls() throws Exception {
+  void anUnknownRoleIdIs400AndKeycloakIsNotTouched() throws Exception {
     postUser(body("ghost.role", freshEmail(), UUID.randomUUID()))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
-    verifyNoInteractions(keycloak);
+    assertThat(keycloak.calls()).isEmpty();
   }
 
   @Test
-  void invalidBodiesAre400WithZeroKeycloakCalls() throws Exception {
+  void invalidBodiesAre400AndKeycloakIsNotTouched() throws Exception {
     for (String bad :
         List.of(
             body("ab", freshEmail(), role.getId()), // username too short
@@ -217,13 +187,13 @@ class UserCreationIntegrationTest {
             "{not json")) {
       postUser(bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
-    verifyNoInteractions(keycloak);
+    assertThat(keycloak.calls()).isEmpty();
     assertThat(auditRows()).isEmpty();
   }
 
   @Test
   void aRoleNotYetInKeycloakIs409AndNothingIsCreated() throws Exception {
-    when(keycloak.missingRoles(anyCollection())).thenReturn(List.of(role.getName()));
+    realm.removeRole(role.getName());
     String email = freshEmail();
 
     postUser(body("unsynced", email, role.getId()))
@@ -231,41 +201,37 @@ class UserCreationIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("ROLE_NOT_SYNCED"))
         .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("Permissions tab")));
 
-    verify(keycloak, never()).createUser(any());
-    assertThat(userRepository.findByEmail(email)).isEmpty();
+    assertThat(keycloak.count("createUser")).isZero();
+    assertThat(personWithEmail(email)).isNull();
     assertThat(auditRows()).isEmpty();
   }
 
   // ---- failure points -------------------------------------------------------------------------
 
   @Test
-  void keycloakCreateFailingIs502WithEverythingRolledBackAndNoAuditRowAtAll() throws Exception {
-    when(keycloak.createUser(any())).thenThrow(new SyncFailedException("keycloak down"));
+  void keycloakCreateFailingIs502WithNothingCreatedAndNoAuditRow() throws Exception {
+    keycloak.failOn("createUser", new SyncFailedException("keycloak down"));
     String email = freshEmail();
 
     postUser(body("fails.create", email, role.getId()))
         .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
 
-    assertThat(userRepository.findByEmail(email)).isEmpty();
-    assertThat(userRepository.existsByUsernameIgnoreCase("fails.create")).isFalse();
+    assertThat(personWithEmail(email)).isNull();
     assertThat(auditRows()).isEmpty(); // nothing to reconcile for this failure point
-    verify(keycloak, never()).assignRoles(any(), any());
-    verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong());
+    assertThat(keycloak.count("assignRoles")).isZero();
+    assertThat(keycloak.count("sendActionsEmail")).isZero();
   }
 
   @Test
-  void aDefinitiveDuplicateInKeycloakIs409NotA502AndLeavesNothingBehind() throws Exception {
-    when(keycloak.createUser(any())).thenThrow(new KeycloakUserExistsException(KeycloakUserExistsException.Field.EMAIL, "exists"));
-    String email = freshEmail();
-
-    postUser(body("kc.has.email", email, role.getId()))
+  void aDefinitiveDuplicateFromKeycloakIs409NotA502() throws Exception {
+    keycloak.failOn("createUser", new KeycloakUserExistsException(KeycloakUserExistsException.Field.EMAIL, "exists"));
+    postUser(body("kc.has.email", freshEmail(), role.getId()))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("EMAIL_IN_USE"));
-    assertThat(userRepository.findByEmail(email)).isEmpty();
     assertThat(auditRows()).isEmpty();
 
-    doThrow(new KeycloakUserExistsException(KeycloakUserExistsException.Field.USERNAME, "exists")).when(keycloak).createUser(any()); // when(...) would re-throw the old stub
+    keycloak.failOn("createUser", new KeycloakUserExistsException(KeycloakUserExistsException.Field.USERNAME, "exists"));
     postUser(body("kc.has.username", freshEmail(), role.getId()))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("USERNAME_IN_USE"));
@@ -273,75 +239,85 @@ class UserCreationIntegrationTest {
   }
 
   @Test
-  void roleAssignmentFailingAfterTheAccountExistsRecordsAProvisioningFailureAndRollsBack() throws Exception {
-    when(keycloak.createUser(any())).thenReturn("kc-account-123");
-    doThrow(new SyncFailedException("assign failed")).when(keycloak).assignRoles(any(), any());
+  void roleAssignmentFailingAfterTheAccountExistsDeletesItAgainAndRecordsAProvisioningFailure() throws Exception {
+    keycloak.failOn("assignRoles", new SyncFailedException("assign failed"));
     String email = freshEmail();
 
     postUser(body("fails.assign", email, role.getId()))
         .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
 
-    assertThat(userRepository.findByEmail(email)).isEmpty(); // main transaction rolled back
+    assertThat(personWithEmail(email)).isNull(); // the half-created account was deleted again
+    assertThat(keycloak.count("deleteUser")).isEqualTo(1);
     List<AdminAuditLog> rows = auditRows();
-    assertThat(rows).hasSize(1); // the USER_CREATED row rolled back with it; only the reconciliation row survives
+    assertThat(rows).hasSize(1); // no USER_CREATED row; only the reconciliation row
     AdminAuditLog failure = rows.get(0);
     assertThat(failure.getAction()).isEqualTo("USER_PROVISIONING_FAILED");
     assertThat(failure.getEntityType()).isEqualTo("USER");
-    assertThat(failure.getEntityId()).isEqualTo("kc-account-123"); // the Keycloak account's own id
-    assertThat(failure.getAfter()).contains("kc-account-123").contains(email).contains("assign failed");
-    verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong());
+    assertThat(failure.getAfter()).contains(email).contains("assign failed");
+    assertThat(keycloak.count("sendActionsEmail")).isZero(); // nobody gets a link to a removed account
   }
 
   @Test
-  void aCommitFailingAfterBothKeycloakCallsAlsoRecordsAProvisioningFailure() throws Exception {
-    when(keycloak.createUser(any())).thenReturn("kc-account-456");
-    doAnswer(
-            inv -> {
-              transactionManager.rollback((TransactionStatus) inv.getArgument(0)); // a failed commit leaves it rolled back
-              throw new TransactionSystemException("simulated commit failure");
-            })
-        .when(creationService)
-        .commitTransaction(any());
+  void attributesKeycloakRefusesAlsoUndoTheCreate() throws Exception {
+    // e.g. facility_scope was never declared in the realm's user profile (scripts/setup-realm-attributes.py not run)
+    keycloak.failOn("setAttributes", new SyncFailedException("attribute not declared"));
     String email = freshEmail();
 
-    postUser(body("fails.commit", email, role.getId()))
-        .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+    postUser(body("fay.refused", email, role.getId())).andExpect(status().isBadGateway());
 
-    assertThat(userRepository.findByEmail(email)).isEmpty();
-    List<AdminAuditLog> rows = auditRows();
-    assertThat(rows).hasSize(1);
-    assertThat(rows.get(0).getAction()).isEqualTo("USER_PROVISIONING_FAILED");
-    assertThat(rows.get(0).getEntityId()).isEqualTo("kc-account-456");
-    verify(keycloak).assignRoles(any(), any()); // both Keycloak calls DID succeed first
-    verify(keycloak, never()).sendActionsEmail(any(), any(), anyLong()); // nobody gets a link to a rolled-back account
+    assertThat(personWithEmail(email)).isNull();
+    assertThat(auditRows()).extracting(AdminAuditLog::getAction).containsExactly("USER_PROVISIONING_FAILED");
+  }
+
+  @Test
+  void aFailedDeleteWhileUndoingStillRecordsTheProvisioningFailure() throws Exception {
+    keycloak.failOn("assignRoles", new SyncFailedException("assign failed"));
+    keycloak.failOn("deleteUser", new SyncFailedException("delete failed too"));
+    String email = freshEmail();
+
+    postUser(body("fails.both", email, role.getId())).andExpect(status().isBadGateway());
+
+    assertThat(auditRows()).extracting(AdminAuditLog::getAction).containsExactly("USER_PROVISIONING_FAILED");
+    assertThat(personWithEmail(email)).isNotNull(); // the stray account is left, and the audit row says so for the admin to clean up
   }
 
   @Test
   void aFailedInviteEmailStillReturns201WithAWarningAndIsNotedOnTheAuditRow() throws Exception {
-    doThrow(new SyncFailedException("smtp down")).when(keycloak).sendActionsEmail(any(), any(), anyLong());
+    keycloak.failOn("sendActionsEmail", new SyncFailedException("smtp down"));
     String email = freshEmail();
 
     postUser(body("no.mail", email, role.getId()))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.data.email").value(email))
+        .andExpect(jsonPath("$.data.attention").value("INVITE_EXPIRED"))
         .andExpect(jsonPath("$.warnings[0]").value(org.hamcrest.Matchers.containsString("Invitation email could not be sent")));
 
-    User saved = userRepository.findByEmail(email).orElseThrow(); // user, roles, row all fully valid
-    assertThat(userRoleRepository.findAllByUserId(saved.getId())).hasSize(1);
-    AdminAuditLog created =
-        auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
+    FakeRealm.Person saved = personWithEmail(email); // the account, roles and attributes are all in place
+    assertThat(saved.roles).hasSize(1);
+    assertThat(saved.attributes).containsEntry("facility_scope", "Kigali").doesNotContainKey("cce_invite_sent_at"); // nothing was sent
+    AdminAuditLog created = auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
     assertThat(created.getAfter()).contains("\"inviteEmailSent\"").contains("false");
     assertThat(auditRows()).extracting(AdminAuditLog::getAction).doesNotContain("USER_PROVISIONING_FAILED");
+  }
+
+  @Test
+  void ifOnlyStampingTheSendTimeFailsTheInviteIsStillReportedAsSent() throws Exception {
+    // The email went out; a second setAttributes (the stamp) fails. The first one (facility) must have worked.
+    keycloak.failOnNthCall("setAttributes", 2, new SyncFailedException("stamp failed"));
+    String email = freshEmail();
+
+    postUser(body("stamp.fails", email, role.getId()))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.warnings").doesNotExist());
+    assertThat(personWithEmail(email).attributes).doesNotContainKey("cce_invite_sent_at");
   }
 
   @Test
   void aSuccessfulInviteLeavesNoInviteEmailSentFlagOnTheAuditRow() throws Exception {
     postUser(body("with.mail", freshEmail(), role.getId())).andExpect(status().isCreated());
 
-    AdminAuditLog created =
-        auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
+    AdminAuditLog created = auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
     assertThat(created.getAfter()).doesNotContain("inviteEmailSent");
   }
 
@@ -350,50 +326,11 @@ class UserCreationIntegrationTest {
     mockMvc.perform(post("/admin/v1/users").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
   }
 
-  // ---- improve/keycloak-users phase 5: attributes in Keycloak, attention, audit snapshot ----------------------------------------
-
-  @Test
-  void aNewUserGetsItsFacilityScopeAndInviteTimeStoredInKeycloakAndIsInvitePending() throws Exception {
-    when(keycloak.createUser(any(KeycloakUserSpec.class))).thenReturn("kc-attrs");
-    postUser(body("fay.attrs", freshEmail(), role.getId()))
-        .andExpect(status().isCreated())
-        .andExpect(jsonPath("$.data.attention").value("INVITE_PENDING"));
-
-    org.mockito.ArgumentCaptor<java.util.Map<String, String>> captor = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
-    verify(keycloak).setAttributes(eq("kc-attrs"), captor.capture());
-    assertThat(captor.getValue()).containsEntry("facility_scope", "Kigali").containsKey("cce_invite_sent_at");
-  }
-
-  @Test
-  void ifTheInviteEmailFailsNoSentTimeIsStoredAndTheUserShowsAsExpired() throws Exception {
-    when(keycloak.createUser(any(KeycloakUserSpec.class))).thenReturn("kc-noemail");
-    doThrow(new SyncFailedException("smtp down")).when(keycloak).sendActionsEmail(anyString(), anyList(), anyLong());
-    postUser(body("fay.noemail", freshEmail(), role.getId()))
-        .andExpect(status().isCreated())
-        .andExpect(jsonPath("$.data.attention").value("INVITE_EXPIRED"));
-
-    org.mockito.ArgumentCaptor<java.util.Map<String, String>> captor = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
-    verify(keycloak).setAttributes(eq("kc-noemail"), captor.capture());
-    assertThat(captor.getValue()).containsEntry("facility_scope", "Kigali").doesNotContainKey("cce_invite_sent_at");
-  }
-
-  @Test
-  void aKeycloakThatRefusesTheAttributesDoesNotFailTheCreate() throws Exception {
-    doThrow(new SyncFailedException("attribute not declared")).when(keycloak).setAttributes(anyString(), any());
-    String email = freshEmail();
-    postUser(body("fay.refused", email, role.getId())).andExpect(status().isCreated());
-    assertThat(userRepositoryHas(email)).isTrue();
-  }
-
   @Test
   void theAuditRowKeepsAnActorSnapshotOfWhoActed() throws Exception {
     postUser(body("fay.audit", freshEmail(), role.getId())).andExpect(status().isCreated());
     AdminAuditLog created = auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
-    assertThat(created.getActorKeycloakId()).isEqualTo(actor.getId().toString()); // the test token's subject
-    assertThat(created.getActorUsername()).isEqualTo(actor.getUsername());
-  }
-
-  private boolean userRepositoryHas(String email) {
-    return userRepository.findByEmail(email).isPresent();
+    assertThat(created.getActorKeycloakId()).isEqualTo(actor.keycloakId); // the test token's subject
+    assertThat(created.getActorUsername()).isEqualTo(actor.username);
   }
 }

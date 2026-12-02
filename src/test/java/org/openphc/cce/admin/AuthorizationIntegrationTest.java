@@ -15,11 +15,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.User;
-import org.openphc.cce.admin.entity.UserStatus;
 import org.openphc.cce.admin.repository.RoleRepository;
-import org.openphc.cce.admin.repository.UserRepository;
-import org.openphc.cce.admin.repository.UserRoleRepository;
+import org.openphc.cce.admin.testsupport.FakeKeycloak;
+import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -30,7 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * Service-level authorization (Milestone 7): every /admin/v1/** endpoint but /me, /me/menus and /health needs
- * SUPER_ADMIN, decided on the caller's DATABASE roles. MockMvc bypasses the gateway entirely, so every 403
+ * SUPER_ADMIN, decided on the roles Keycloak holds for the caller. MockMvc bypasses the gateway entirely, so every 403
  * here comes from the service itself.
  */
 @SpringBootTest
@@ -41,28 +39,28 @@ class AuthorizationIntegrationTest {
       List.of("/admin/v1/users", "/admin/v1/roles", "/admin/v1/menus");
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private UserRepository userRepository;
   @Autowired private RoleRepository roleRepository;
-  @Autowired private UserRoleRepository userRoleRepository;
+  @Autowired private FakeRealm realm;
+  @Autowired private FakeKeycloak keycloak;
 
   private TestAccounts accounts;
-  private final List<UUID> userIds = new ArrayList<>();
   private final List<UUID> roleIds = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
-    accounts = new TestAccounts(userRepository, roleRepository, userRoleRepository);
+    realm.clear();
+    keycloak.reset();
+    accounts = new TestAccounts(realm);
   }
 
   @AfterEach
   void cleanUp() {
-    userIds.forEach(userRepository::deleteById); // user_roles rows cascade
     roleIds.forEach(roleRepository::deleteById);
+    realm.clear();
   }
 
-  private User track(User user) {
-    userIds.add(user.getId());
-    return user;
+  private FakeRealm.Person track(FakeRealm.Person person) {
+    return person;
   }
 
   private Role newRole() {
@@ -76,7 +74,7 @@ class AuthorizationIntegrationTest {
 
   @Test
   void aRolelessUserIsRefusedEveryManagementEndpointButMayReadItsOwnProfileAndMenus() throws Exception {
-    User roleless = track(accounts.activeUser("authz-roleless"));
+    FakeRealm.Person roleless = track(accounts.activeUser("authz-roleless"));
 
     for (String path : MANAGEMENT_PATHS) {
       mockMvc
@@ -93,7 +91,7 @@ class AuthorizationIntegrationTest {
 
   @Test
   void writesAreRefusedToo() throws Exception {
-    User roleless = track(accounts.activeUser("authz-write"));
+    FakeRealm.Person roleless = track(accounts.activeUser("authz-write"));
 
     mockMvc
         .perform(
@@ -110,8 +108,8 @@ class AuthorizationIntegrationTest {
   @Test
   void aUserWithSomeOtherRoleIsRefusedToo() throws Exception {
     Role custom = newRole();
-    User holder = track(accounts.activeUser("authz-other"));
-    userRoleRepository.save(new org.openphc.cce.admin.entity.UserRole(holder.getId(), custom.getId()));
+    FakeRealm.Person holder = track(accounts.activeUser("authz-other"));
+    accounts.grant(holder, custom.getName());
 
     mockMvc.perform(get("/admin/v1/users").with(TestAccounts.tokenFor(holder))).andExpect(status().isForbidden());
     mockMvc.perform(get("/admin/v1/roles").with(TestAccounts.tokenFor(holder))).andExpect(status().isForbidden());
@@ -120,7 +118,7 @@ class AuthorizationIntegrationTest {
 
   @Test
   void superAdminIsUnchanged() throws Exception {
-    User admin = track(accounts.superAdmin("authz-admin"));
+    FakeRealm.Person admin = track(accounts.superAdmin("authz-admin"));
 
     for (String path : MANAGEMENT_PATHS) {
       mockMvc.perform(get(path).with(TestAccounts.tokenFor(admin))).andExpect(status().isOk());
@@ -129,7 +127,7 @@ class AuthorizationIntegrationTest {
 
   @Test
   void aRoleChangeTakesEffectOnTheVeryNextRequest() throws Exception {
-    User user = track(accounts.activeUser("authz-change"));
+    FakeRealm.Person user = track(accounts.activeUser("authz-change"));
     JwtRequestPostProcessor sameToken = TestAccounts.tokenFor(user); // one token, never refreshed
 
     mockMvc.perform(get("/admin/v1/users").with(sameToken)).andExpect(status().isForbidden());
@@ -137,22 +135,22 @@ class AuthorizationIntegrationTest {
     accounts.grant(user, "SUPER_ADMIN");
     mockMvc.perform(get("/admin/v1/users").with(sameToken)).andExpect(status().isOk());
 
-    userRoleRepository.deleteAll(userRoleRepository.findAllByUserId(user.getId()));
+    user.roles.remove("SUPER_ADMIN");
     mockMvc.perform(get("/admin/v1/users").with(sameToken)).andExpect(status().isForbidden());
   }
 
   @Test
   void theTokensOwnRoleClaimIsNotWhatDecidesAccess() throws Exception {
-    User roleless = track(accounts.activeUser("authz-claim"));
+    FakeRealm.Person roleless = track(accounts.activeUser("authz-claim"));
     JwtRequestPostProcessor claimsSuperAdmin =
-        jwt().jwt(b -> b.subject(roleless.getId().toString()).claim("email", roleless.getEmail()).claim("realm_access", Map.of("roles", List.of("SUPER_ADMIN"))).claim("auth_time", Instant.now().getEpochSecond()));
+        jwt().jwt(b -> b.subject(roleless.keycloakId).claim("email", roleless.getEmail()).claim("realm_access", Map.of("roles", List.of("SUPER_ADMIN"))).claim("auth_time", Instant.now().getEpochSecond()));
 
     mockMvc.perform(get("/admin/v1/users").with(claimsSuperAdmin)).andExpect(status().isForbidden());
   }
 
   @Test
   void anInactiveSuperAdminIsRefused() throws Exception {
-    User inactive = track(accounts.user("authz-inactive", UserStatus.INACTIVE));
+    FakeRealm.Person inactive = track(accounts.user("authz-inactive", false));
     accounts.grant(inactive, "SUPER_ADMIN");
 
     mockMvc.perform(get("/admin/v1/users").with(TestAccounts.tokenFor(inactive))).andExpect(status().isForbidden());

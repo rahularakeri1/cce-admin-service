@@ -3,7 +3,7 @@
 Sets up the Keycloak realm for improve/keycloak-users (docs/design-keycloak-users.md section 6). Idempotent: safe to re-run.
 
   1. User profile: declares the admin-only attributes  facility_scope, cce_system, cce_invite_sent_at, cce_reset_sent_at
-     (Keycloak 24+ refuses attributes that are not declared).
+     (Keycloak 24+ refuses attributes that are not declared). cce_system only accepts the values true and false.
   2. Client scope  cce-profile  with a User Attribute mapper  facility_scope -> access-token claim  facility_scope  (multivalued).
   3. Adds that scope as a DEFAULT scope of the clients  cce-insights-ui  and  cce-admin-ui, so every access token they get carries
      the claim.
@@ -17,6 +17,7 @@ import json, os, sys, urllib.error, urllib.parse, urllib.request
 KC = os.environ.get("KC", "http://localhost:8081").rstrip("/")
 REALM = os.environ.get("REALM", "cce")
 ATTRIBUTES = ["facility_scope", "cce_system", "cce_invite_sent_at", "cce_reset_sent_at"]
+SYSTEM_VALUES = {"options": {"options": ["true", "false"]}}
 SCOPE = "cce-profile"
 CLIENTS = ["cce-insights-ui", "cce-admin-ui"]
 
@@ -57,23 +58,30 @@ def main():
     s, profile = call("GET", "/users/profile", token=t)
     assert s == 200, profile
     have = {a["name"] for a in profile["attributes"]}
-    added = []
+    added, tightened = [], []
     for name in ATTRIBUTES:
+        validations = SYSTEM_VALUES if name == "cce_system" else {}
         if name in have:
+            existing = next(a for a in profile["attributes"] if a["name"] == name)
+            if name == "cce_system" and existing.get("validations") != validations:
+                existing["validations"] = validations     # declared by an earlier run without the allowed values
+                tightened.append(name)
             continue
         profile["attributes"].append({
             "name": name,
             "displayName": name,
-            "validations": {},
+            "validations": validations,
             "annotations": {},
             "permissions": {"view": ["admin"], "edit": ["admin"]},   # admin-only: a user can neither see nor change it
             "multivalued": False,
         })
         added.append(name)
-    if added:
+    if added or tightened:
         s, b = call("PUT", "/users/profile", body=profile, token=t)
         assert s == 200, b
-    print(f"user profile: declared {added or 'nothing new'} (already had {sorted(have & set(ATTRIBUTES))})")
+    print(f"user profile: declared {added or 'nothing new'}"
+          + (f", restricted {tightened} to true/false" if tightened else "")
+          + f" (already had {sorted(have & set(ATTRIBUTES))})")
 
     # 2. client scope with the mapper
     s, scopes = call("GET", "/client-scopes", token=t)
