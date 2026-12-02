@@ -1,13 +1,11 @@
 # Design change — Keycloak is the source of truth for people (improve/keycloak-users)
 
-**Status: phases 3, 4, 5 and 6 done (identity and roles read from Keycloak; role definitions written by this service; gateway sync no longer called; attributes, needs-attention and audit snapshot; local `users` / `user_roles` retired); phase 7 (optional realm seed) open.** Agreed 2026-12-01; built phase by phase on branch `improve/keycloak-users` (created from `demo-client`).
-Nothing here is in `demo-client` or `main` until it is fixed and tested end to end and explicitly brought in.
-Each phase updates this page from "planned" to "done". Phase 6 is built on branch `improve/keycloak-users-06-keycloak-only` and was tested with 193 service tests and the end-to-end runner (68/68, [e2e-report.md](e2e-report.md)); the old tables are dropped only by a separate, deliberate script (section 8).
+**Status: done and in `demo-client`** (merged 2026-12-02; `main` unchanged). Phases 3–6 built (identity and roles read from Keycloak; role definitions written by this service; gateway sync no longer called; attributes, needs-attention and audit snapshot; local copy of people retired), tested with 193 service tests and the end-to-end runner (68/68, [e2e-report.md](e2e-report.md)). Flyway V8 drops the old `users` / `user_roles` tables (section 8). Phase 7 (optional realm seed) open. Agreed 2026-12-01.
 
 ## 1. Why
 
-Today the admin service keeps its own copy of people (`users`) and of who holds which role (`user_roles`), and
-Keycloak keeps a second copy. Keeping both in step causes real problems:
+Before this change the admin service kept its own copy of people (`users`) and of who holds which role (`user_roles`), and
+Keycloak kept a second copy. Keeping both in step caused real problems:
 
 - People created directly in Keycloak (all UAT users today) are invisible to the console and get `403` from `/me` — open question **Q4**.
 - Role *definitions* reach Keycloak only through gateway-service's `POST /api/permissions/sync-to-keycloak`, which is switched off in
@@ -35,13 +33,13 @@ The admin module serves tens of users. One source of truth for people beats a se
 **gateway-service is not changed** (decided 2026-12-01). Its sync endpoint stays in place but this service **stops calling it** — otherwise the
 sync would delete, on the next permission save, any realm role this service created that has no permission rows yet. gateway-service still
 loads `api_permissions` only at startup, so **after saving permissions the gateway must be restarted** to apply them (UAT already does this);
-the Permissions tab says so. A timed reload in gateway-service remains a possible later improvement.
+the admin console's Permissions tab does not say this yet (open). A timed reload in gateway-service remains a possible later improvement.
 
 **Role pocket.** `JWT_ROLES_CLAIM_PATH` is set to the same value on gateway-service and this service in every environment:
 `realm_access.roles` (default, local) → realm roles; `resource_access.<client>.roles` (UAT/production: `gateway-service`) → client roles on that
 client. Any other shape refuses to start.
 
-**Removed (in this service only; done in phase 6):** tables `users`, `user_roles` (unused by the code; dropped by `scripts/sql/drop-users-tables.sql`); column `last_login_at` (and the "last login" display); the calls to the
+**Removed (in this service only):** tables `users`, `user_roles` (dropped by Flyway V8); column `last_login_at` (and the "last login" display); the calls to the
 gateway sync (the gateway-sync client); `JWT_AUDIENCE` (unused); email-based user lookup. Nothing is removed from gateway-service.
 
 ## 3. Behaviour stays the same as `demo-client`
@@ -69,7 +67,7 @@ Cost: one Keycloak call per request (about +5 ms measured locally); the console 
 | `id` | Keycloak user id (UUID) — the `id` in every API response and URL |
 | `username`, `email`, `first_name`, `last_name` | built-in user fields |
 | `status` | built-in `enabled` |
-| `facility_scope` | attribute `facility_scope` (admin-only), added to the **access token** by a User Attribute mapper (copied from the old table by `scripts/migrate-users-to-keycloak.py`) |
+| `facility_scope` | attribute `facility_scope` (admin-only), added to the **access token** by a User Attribute mapper (copied once from the old `users` table, section 8) |
 | `is_system` | attribute `cce_system` = `"true"` (admin-only; allowed values `true` / `false`) — set by `scripts/bootstrap-admin.sh`, copied from the old table by the migration script |
 | `last_login_at` | removed — replaced by "needs attention" (section 5) |
 | `created_at` | `createdTimestamp` |
@@ -111,18 +109,18 @@ Each status has a matching action in the console (resend invite / reset / verifi
 | 3 ✅ done | `…-03-keycloak-reads` | Keycloak access layer; sign-in check, `/me`, `/me/menus`, SUPER_ADMIN check, Users list **read** from Keycloak; writes still go to both | whole console + Insights as before |
 | 4 ✅ done | `…-04-keycloak-roles` | user/role operations Keycloak only; role definitions created by this service in the configured pocket; calls to the gateway sync removed (gateway untouched) | create/edit/deactivate users and roles as before; permission saves apply after a gateway restart |
 | 5 ✅ done | `…-05-attributes-attention-audit` | `facility_scope` attribute + JWT claim, needs-attention statuses, audit actor snapshot | badges; `facility_scope` on the pass |
-| 6 ✅ done | `…-06-keycloak-only` | the service uses Keycloak only (creation, edits, status, roles, list, sign-in, lockout guard, audit snapshot); `bootstrap-admin.sh` Keycloak-only and pocket-aware; `scripts/migrate-users-to-keycloak.py` copies `facility_scope` / `is_system` into attributes and reports unmatched users and role differences; `scripts/sql/drop-users-tables.sql` drops the tables; Flyway V7 drops the audit actor foreign key; e2e runner updated (`ADMIN`, `DB_NAME`; S6 retired, F1 changed) | 193 tests (in-memory Keycloak fake) and the e2e runner on a copy database: 68 passed, 0 failed |
+| 6 ✅ done | `…-06-keycloak-only` | the service uses Keycloak only (creation, edits, status, roles, list, sign-in, lockout guard, audit snapshot); `bootstrap-admin.sh` Keycloak-only and pocket-aware; a one-time script copied `facility_scope` / `is_system` into attributes (since removed, section 8); Flyway V7 drops the audit actor foreign key, V8 the old tables; e2e runner updated (`ADMIN`, `DB_NAME`; S6 retired, F1 changed) | 193 tests (in-memory Keycloak fake) and the e2e runner on a copy database: 68 passed, 0 failed |
 | 7 | deploy-scripts `…-07-realm-seed` (optional, later) | realm seed (section 6) so new environments get the attributes and mapper | — |
 
-## 8. Moving an existing database (phase 6)
+## 8. Moving an existing database
 
-Three deliberate steps, in this order (full runbook: [deployment-guide.md](deployment-guide.md#moving-an-existing-environment-to-the-keycloak-only-version-phase-6)):
+Only a database that ran an older version has rows in `users` / `user_roles`. Flyway **V8 drops both tables at startup** (`IF EXISTS`; on a
+new database V1 creates them and V8 removes them straight away), so whatever only they knew must be in Keycloak first: `facility_scope`
+and the system flag as attributes, and the same role mappings. The local demo database was the only one with such rows; it was copied with
+a one-time script (2026-12-02: 6 of 7 people matched, the 7th was a test account with no Keycloak login) and its tables dropped. No other
+environment ran the admin service, so the script and the separate drop script were removed (both remain in git history).
 
-1. **Start this version once** (Flyway `V6` adds the audit actor snapshot columns, `V7` drops the foreign key `admin_audit_log_actor_id_fkey`, so `actor_id` now holds a Keycloak user id). `V7` does **not** drop `users` / `user_roles`; the previous version can still run on the database until step 3. Flyway runs at startup, so never point this version (or its tests) at a database you do not want migrated.
-2. **`scripts/migrate-users-to-keycloak.py [--dry-run]`** — matches each row of the old `users` table to the Keycloak user with the same **username**, sets `facility_scope` and `cce_system` attributes where they differ, and **reports** old users that have no Keycloak account and people whose old `user_roles` differ from their Keycloak roles (it never changes roles). Exit `0` only when nobody is unmatched and no role differs. It is idempotent.
-3. **`scripts/sql/drop-users-tables.sql`** — drops `user_roles` and `users` in one transaction; refuses to run unless `V7` is applied. One-way: take a backup first.
-
-Old audit rows keep their old `actor_id` (a former local id) and their `actor_username` snapshot. A **new** database still gets empty `users` / `user_roles` tables from `V1`; the drop script removes them too.
+Old audit rows keep their old `actor_id` (an id from the dropped `users` table) and their `actor_username` snapshot.
 
 ## 9. Deviation from the PRD (`CCE_Admin_Module_PRD.pdf`)
 

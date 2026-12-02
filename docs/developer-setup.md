@@ -37,7 +37,7 @@ default:
 2. A **confidential** service-account client `cce-admin-service` for the backend (used by the Keycloak Admin REST client
    in `client/`), with these `realm-management` roles: `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus **`manage-realm`**
    when roles are realm roles (the local default) — it is what lets the service create role definitions. Restart the service after changing them.
-3. The realm's user attributes and the `cce-profile` client scope: `python3 -I scripts/setup-realm-attributes.py` (idempotent). Required since phase 6: Keycloak refuses undeclared attributes.
+3. The realm's user attributes and the `cce-profile` client scope: `python3 -I scripts/setup-realm-attributes.py` (idempotent). Required: Keycloak refuses undeclared attributes.
 
 Neither exists in `k8s/seeds/cce-realm.json` yet — create both in the Keycloak admin console
 (`http://localhost:8081`) until someone adds them to that seed file.
@@ -47,7 +47,7 @@ Exit check for M0: log in to the Keycloak account console as a test admin user, 
 `api_permissions`) before writing this service's own migration against the same database.
 
 Locally, `cce-admin-ui` can proxy `/admin/v1/*` straight to `localhost:8085` via the Vite dev proxy.
-This service no longer calls `gateway-service` (phase 4), so there is no need to run it to develop this service end to end; it is only needed to try gateway-level permissions.
+This service does not call `gateway-service`, so there is no need to run it to develop this service end to end; it is only needed to try gateway-level permissions.
 
 ## 2. Backend — `cce-admin-service`
 
@@ -89,7 +89,7 @@ Suggested build order (PRD milestone notes):
    [api-reference.md](api-reference.md#error-codes) early — every later milestone depends on it.
 4. Add the JWT re-validation filter/converter that resolves the token's `sub` to a Keycloak user
    (via `IdentityDirectory`) and enforces `enabled` (B-12) — see
-   [data-dictionary.md §1.1](data-dictionary.md#11-users--removed-in-phase-6-people-live-in-keycloak) for where the old `users` fields live now.
+   [data-dictionary.md §1.1](data-dictionary.md#11-people--in-keycloak-no-table) for where each piece of a person's data lives.
 5. Wrap `keycloak-admin-client` behind a `KeycloakGateway` interface in `client/` so service tests
    can mock it without a running Keycloak.
 
@@ -163,7 +163,7 @@ back with `scripts/setup-local-mail.sh`. Details and other providers are in the 
 
 ### Running the gateway locally (needed to try gateway-level permissions)
 
-Since phase 4 this service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway reads `api_permissions` **at startup** — restart it (or call its own `POST /api/permissions/sync-to-keycloak` by hand, which also deletes realm roles that have no permission rows) to apply a change. The notes below about the gateway sync describe `demo-client`.
+This service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway reads `api_permissions` **at startup** — restart it (or call its own `POST /api/permissions/sync-to-keycloak` by hand, which also deletes realm roles that have no permission rows) to apply a change.
 
 `gateway-service` is not in the compose stack, and its defaults point at another database and Keycloak.
 Build it once (`cd ../gateway-service && ./gradlew bootJar`), then:
@@ -183,9 +183,8 @@ cd ../cce-protocol-service && SERVER_PORT=8091 ./gradlew bootRun
 `PROTOCOL_SERVICE_URI` overrides where the route points. The script also sets the gateway's `ALLOWED_ORIGINS` to
 `http://localhost:3000,http://localhost:3002` (override with the env var): a browser sends `Origin` on every `POST`,
 and without the admin UI's `:3002` in that list upload and retire fail with an empty `403` while list and detail
-still work. After V5 has run (start this service once), **run the
-gateway sync** — save any role's Permissions tab, or `POST /api/permissions/sync-to-keycloak` — so the gateway
-reloads its rules and `SUPER_ADMIN` can use the protocol calls. Testing upload: `emr-service-protocol.json` is
+still work. After V5 has run (start this service once), **restart the
+gateway** so it reloads its rules and `SUPER_ADMIN` can use the protocol calls. Testing upload: `emr-service-protocol.json` is
 usually already loaded locally, so upload a **copy with a different `version`** (and only retire that copy:
 retiring the real one stops it matching events).
 
@@ -204,7 +203,7 @@ or gateway-sync stub immediately visible as a stuck "pending" button rather than
 correct and isn't.
 
 Integration check (milestone E2E): run scenarios S1–S6 from the PRD §3 against the real local service
-— not against MSW — before considering the module done. Unit/integration tests: `DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn -o test` (stop any service you started on the same port first); the suite uses the in-memory Keycloak fake, so no Keycloak is needed (193 tests, phase 6).
+— not against MSW — before considering the module done. Unit/integration tests: `DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn -o test` (stop any service you started on the same port first); the suite uses the in-memory Keycloak fake, so no Keycloak is needed (193 tests).
 
 ### End-to-end run (Milestone 11)
 
@@ -213,7 +212,7 @@ removes everything it creates. Python 3 standard library only; the gateway jar m
 (Keycloak, Postgres, this service, the protocol service on 8091, the insights service on 8093):
 
 ```bash
-ADMIN=http://localhost:8095 DB_NAME=ccedb_kc GATEWAY_JAR=<path to gateway-service-0.0.1-SNAPSHOT.jar> \
+ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=<path to gateway-service-0.0.1-SNAPSHOT.jar> \
   python3 -I scripts/e2e/run_e2e.py --json /tmp/e2e.json
 ```
 

@@ -10,8 +10,8 @@ only what is specific to this service. It is derived from `CCE_Admin_Module_PRD.
 where this document and the PRD disagree, the PRD is the source of truth for contracts and behaviour
 — raise it with the team rather than picking one silently.
 
-**Status: design stage.** No code exists yet. This document, the data dictionary and the API
-reference describe the service to be built, not one already running.
+**Status: built** (Milestones 1–11 and the Keycloak-users change, [design-keycloak-users.md](design-keycloak-users.md)). This
+document, the data dictionary and the API reference describe the running service.
 
 ---
 
@@ -19,7 +19,7 @@ reference describe the service to be built, not one already running.
 
 `cce-admin-service` owns four things:
 
-1. **Users** — the people who can sign in to a CCE console. Since phase 6 (improve/keycloak-users, not in demo-client) they live **only in Keycloak** (account, enabled flag, role assignments, a few admin-only attributes); this service reads and writes them there and keeps no copy.
+1. **Users** — the people who can sign in to a CCE console. They live **only in Keycloak** (account, enabled flag, role assignments, a few admin-only attributes); this service reads and writes them there and keeps no copy.
 2. **Roles** — named bundles of access (`FACILITY_ADMIN`, `SUPER_ADMIN`, …), immutable by name once
    created.
 3. **Menus** — the catalog of screens `cce-insights-ui` (and any future console) can show, and which
@@ -65,9 +65,9 @@ and as `api_permissions.permission_name`. That is a single string doing three jo
 
 | Responsibility | Owner |
 |---|---|
-| Create/delete realm role **definitions** in Keycloak | `gateway-service`, via its existing `POST /api/permissions/sync-to-keycloak`, sourced from `api_permissions` |
+| Create/delete role **definitions** in Keycloak (realm or client roles, per `JWT_ROLES_CLAIM_PATH`) | `cce-admin-service` (gateway-service's sync endpoint is no longer called) |
 | Create the Keycloak **user** account | `cce-admin-service` (Keycloak Admin REST API) |
-| Assign/remove realm roles **on a user** | `cce-admin-service` |
+| Assign/remove roles **on a user** | `cce-admin-service` |
 | Password reset / required actions | `cce-admin-service` |
 
 `cce-admin-service` never creates or deletes a realm role definition directly — it writes
@@ -100,15 +100,15 @@ Both consoles are peer Keycloak-authenticated SPAs behind the same `gateway-serv
 to the database or to Keycloak's admin API directly. The gateway validates the JWT, checks the
 caller's role against `api_permissions`, and proxies `/admin/v1/**` to this service — which
 **re-validates the JWT itself** (defense in depth) and rejects tokens whose subject is no Keycloak user
-or whose user is disabled (phase 6; before, a missing or non-`ACTIVE` local user).
+or whose user is disabled.
 
 **Corrected after reading `gateway-service`'s actual code, not just inferring from the table name:**
 `gateway-service` does **not** query `api_permissions` on every request. `AuthorizationService`
 checks an **in-memory cache** (`PermissionConfig`), populated once at startup
 (`ApplicationReadyEvent`). The database is only read again when `POST
 /api/permissions/sync-to-keycloak` runs — that call's first step reloads the *entire* cache from the
-table before its second step pushes role definitions to Keycloak. In `demo-client` this service's `PUT
-/roles/:id/permissions` calls that sync endpoint after every write. **Since phase 4 (improve/keycloak-users) it no longer does:** it creates the role in Keycloak itself, and the gateway's cache is refreshed by a gateway restart.
+table before its second step pushes role definitions to Keycloak. This service does **not** call that endpoint: it creates
+the role in Keycloak itself, and the gateway's cache is refreshed by a gateway restart.
 
 **Fixed constraint — confirmed against the real dev instance, not just documented.**
 `gateway-service` already reads a table named `api_permissions` via R2DBC, and that table lives in
@@ -140,7 +140,7 @@ sequenceDiagram
     else allowed
         GW->>AS: proxy request, Bearer forwarded
         AS->>AS: re-validate JWT (JWKS, iss, aud, exp) — B-10
-        AS->>KC: read the user by the token's sub: enabled? roles in the pocket — B-12 (phase 6)
+        AS->>KC: read the user by the token's sub: enabled? roles in the pocket — B-12
         alt no such Keycloak user, or disabled
             AS-->>C: 403 FORBIDDEN
         else
@@ -175,15 +175,13 @@ review rather than a per-endpoint one.
 
 ## 7. Consistency model
 
-> **Phase 6 (improve/keycloak-users, not in demo-client):** this section describes the current code. In `demo-client` users were also stored locally and creation/edits were "local-first with rollback"; that no longer exists — there is no local copy to keep in step.
-
 People and their roles live in one place, Keycloak, so there is nothing to reconcile between two copies. What can still go wrong is a **multi-step change in Keycloak** failing half-way, or a Keycloak call failing at all. This service does not retry automatically. See [flow-diagrams.md](flow-diagrams.md) for the exact sequencing of each mutation:
 
 - **Creating a person (Flow 2):** the account is created, then its `facility_scope` attribute (when given) and roles; if either of those fails, the half-created account is **deleted again**, a `USER_PROVISIONING_FAILED` row is written (own transaction, `entity_id` = the account's Keycloak id) and the answer is `502`. Only then is `USER_CREATED` audited, and the invitation email is sent last — a failed email is a warning, not a failure. A failure of the account-creation call itself leaves no audit row; if it was **ambiguous** (a timeout), Keycloak may have created the account anyway — it simply shows up in the Users list, where an admin can use or remove it. This is an accepted residual risk.
 - **Editing a person, changing status or roles (Milestone 6 flows):** each Keycloak change is paired with the call that undoes it (`KeycloakChangeSet`). A failing step reverses the ones already applied and the answer is `502`. The audit row is written only **after** every step succeeded, so a failed action leaves none. Only if a reversal itself fails is a `USER_SYNC_FAILED` row written (own transaction): Keycloak may now differ from what was asked.
 - **Role → permission save (Flow 4):** the `api_permissions` rows and their audit row commit first and are **kept** whether or not the next step succeeds; that step creates the role in Keycloak (`KeycloakRoleProvisioner`, one role, never deleting any other). A Keycloak failure is `502 KEYCLOAK_SYNC_FAILED` with the rows saved, and **Re-sync** retries it. gateway-service is not called; it picks the rows up when it restarts.
 - A role must exist in Keycloak (in the pocket `JWT_ROLES_CLAIM_PATH` names) **before** it can be assigned to a person — checked read-only before anything is changed (`409 ROLE_NOT_SYNCED`), because Keycloak would reject assigning a role that does not exist.
-- There is **no database transaction held open across Keycloak calls** any more (phase 6): the only database writes around them are audit rows.
+- There is **no database transaction held open across Keycloak calls**: the only database writes around them are audit rows.
 
 This is a correctness requirement, not an operational nicety — the PRD frames this as a compliance
 platform, so "who gave this person access, and when" must be answerable from `admin_audit_log` even when a
@@ -206,8 +204,8 @@ Two decisions, confirmed together:
 Verified directly against a live dev `ccedb` instance: `api_permissions` already sits there, in
 `public`, alongside `protocol_definition`, `deviation`, `facility`, `matcher_event_log`, and every
 other service's tables — each with its own `flyway_schema_history_<service>` ledger (e.g.
-`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's six original tables
-(`users`, `roles`, `menus`, `role_menus`, `user_roles`, `admin_audit_log`; `users` and `user_roles` are retired by phase 6) follow the same convention: they
+`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's four tables
+(`roles`, `menus`, `role_menus`, `admin_audit_log`) follow the same convention: they
 go into `ccedb`'s `public` schema, with their own `flyway_schema_history_admin` ledger — **not** a
 new database, and not a dedicated schema either, since no other service in this platform namespaces
 its tables that way.
@@ -227,7 +225,7 @@ the existing table, the same way `gateway-service`'s own seed script treats it
 
 ### 9.2 Role claim path — confirm before Keycloak provisioning
 
-> **Done in phases 3–4 (improve/keycloak-users, not in demo-client):** decided and built — this service reads the same `JWT_ROLES_CLAIM_PATH` as gateway-service and creates/assigns roles in that pocket (realm roles locally, client roles on `gateway-service` in UAT/production). See [design-keycloak-users.md](design-keycloak-users.md).
+> **Decided and built:** this service reads the same `JWT_ROLES_CLAIM_PATH` as gateway-service and creates/assigns roles in that pocket (realm roles locally, client roles on `gateway-service` in UAT/production). See [design-keycloak-users.md](design-keycloak-users.md).
 
 `gateway-service`'s own default (`application.yml`) reads roles from `realm_access.roles` (a realm
 role), matching the PRD's `JWT_ROLES_CLAIM_PATH` default and its whole "Role = realm role" model. The
@@ -253,7 +251,7 @@ directly-granted roles, and decide which persona (if any) absorbs each one.
 
 Two bootstrap problems are listed as risks in the PRD (§12) without an owner:
 
-- **First `SUPER_ADMIN`.** Must exist in Keycloak (phase 6: only there), with `api_permissions` rows covering
+- **First `SUPER_ADMIN`.** Must exist in Keycloak (the only place people live), with `api_permissions` rows covering
   `/admin/v1/**`, before anyone can use `cce-admin-ui` at all. This can't be created through the UI
   it gates — it has to be seeded (Flyway `V2__seed.sql`, per milestone B1/B2) or provisioned by a
   one-off script per environment.
@@ -271,7 +269,7 @@ Two bootstrap problems are listed as risks in the PRD (§12) without an owner:
 - **Per-environment script (`scripts/bootstrap-admin.sh [email]`)** — the first `SUPER_ADMIN`
   *account*: creates the `SUPER_ADMIN` role in Keycloak if it is missing (in the pocket `JWT_ROLES_CLAIM_PATH` names), assigns it to an
   existing Keycloak user, enables the user and sets the Keycloak attribute `cce_system=true` so the console treats it as a read-only system account (Milestone 6: otherwise any other
-  admin could lock the platform's own admin out). **Since phase 6 it only talks to Keycloak** — no database rows (before, it also inserted the local `users` + `user_roles` rows). Needs the realm attributes from `scripts/setup-realm-attributes.py`. Idempotent, so it is also the recovery tool. A named
+  admin could lock the platform's own admin out). It only talks to Keycloak — no database rows. Needs the realm attributes from `scripts/setup-realm-attributes.py`. Idempotent, so it is also the recovery tool. A named
   admin never lives in a migration.
 
 ### 9.5 Deferred for a future release
@@ -290,7 +288,7 @@ they came up during this review:
 
 ### 9.6 Authorization is enforced at the gateway, not in this service
 
-> **Superseded by Milestone 7 (built)** — the service now enforces roles itself (everything but `/me`, `/me/menus` and health needs `SUPER_ADMIN`, on the database roles); see [§9.9](#99-milestones-78--role-aware-console-and-protocol-management). What follows describes the behaviour **before** Milestone 7 and is kept for the reasoning; the gateway rows are still the first layer.
+> **Superseded by Milestone 7 (built)** — the service now enforces roles itself (everything but `/me`, `/me/menus` and health needs `SUPER_ADMIN`, on the roles Keycloak holds for the caller); see [§9.9](#99-milestones-78--role-aware-console-and-protocol-management). What follows describes the behaviour **before** Milestone 7 and is kept for the reasoning; the gateway rows are still the first layer.
 
 Every `/admin/v1/**` endpoint in this service requires a valid JWT and a local `ACTIVE` user — nothing
 more. *Which role may call which endpoint* is enforced by `gateway-service` against `api_permissions`
@@ -305,7 +303,7 @@ more. *Which role may call which endpoint* is enforced by `gateway-service` agai
 
 ### 9.7 gateway-service's sync endpoint is unauthenticated — verified, not assumed
 
-> **Done in phase 4 (improve/keycloak-users, not in demo-client):** this service no longer calls the sync; role definitions are written by this service. gateway-service is not changed: the endpoint stays but is unused, and permission changes apply after a gateway restart. See [design-keycloak-users.md](design-keycloak-users.md).
+> **No longer relevant to this service:** it does not call the sync; role definitions are written by this service. gateway-service is not changed: the endpoint stays but is unused, and permission changes apply after a gateway restart. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `JwtValidationFilter` is attached only to the proxied `/admin/**` route in gateway's configuration;
 `/api/permissions/**` is a controller on the gateway application itself and is **not** behind it.
@@ -373,7 +371,7 @@ service and seeded a `PROTOCOL_MANAGER` role)
 | `/admin/v1/me`, `/admin/v1/me/menus` | any signed-in user enabled in Keycloak |
 | everything else under `/admin/v1/**` (users, roles, menus, permissions) | `SUPER_ADMIN` |
 
-   The check reads the roles **Keycloak holds for the caller** (phase 6; in `demo-client` the database roles in `user_roles`), not the token's role claim. Two reasons:
+   The check reads the roles **Keycloak holds for the caller** (read on every request), not the token's role claim. Two reasons:
    the sidebar uses the same roles, so what a person *sees* and what they *may do* can never
    disagree for the few minutes a token takes to refresh; and it does not depend on which claim path the
    production gateway reads (open question Q3). The gateway still checks the token and its permission rows
@@ -418,7 +416,7 @@ Roles screens:
    `GET /admin/v1/me`, `GET /admin/v1/me/menus` (without these the gateway blocks the sidebar from loading
    for that role in a gateway-fronted environment; the local dev server skips the gateway, so the omission
    only shows up in production) and `GET`, `POST /v1/protocol/protocol-definitions/**` (retire is a
-   `POST`, so it is covered). Saving creates the role in Keycloak; the gateway reads the rows after its next restart (phase 4 — in `demo-client`, saving ran the gateway sync).
+   `POST`, so it is covered). Saving creates the role in Keycloak; the gateway reads the rows after its next restart.
 4. Map the role to users.
 
 A role with the tab but not the protocol rows sees the tab and gets an inline "your role isn't allowed";
@@ -432,14 +430,14 @@ the gateway sync once so the gateway reloads its rules.
 
 ### 9.10 Open questions (recorded, not decided, not built in Milestones 7–8)
 
-> **Done in phases 3–6 (improve/keycloak-users, not in demo-client):** Q3 is answered by following `JWT_ROLES_CLAIM_PATH`; Q4 is gone because people are read from Keycloak (the `users` and `user_roles` tables are no longer used). See [design-keycloak-users.md](design-keycloak-users.md).
+> Q3 is answered by following `JWT_ROLES_CLAIM_PATH`; Q4 is gone because people are read from Keycloak (this service keeps no copy of them). See [design-keycloak-users.md](design-keycloak-users.md).
 
 | # | Question | Notes |
 |---|---|---|
 | Q1 | **Protocol audit** — who uploaded or retired what, and where it is stored: the shared `admin_audit_log` (needs a nullable actor and a start-up-order answer), a table inside `cce-protocol-service`, or elsewhere. | Until decided, only the protocol service's application log records it. The gateway already forwards `X-User-Name` after validating the token. |
 | Q2 | **Token check in the protocol service, and a network policy** so only the gateway can call it. | Today no CCE backend except the gateway and this service checks a token, and any pod in the cluster's namespace can call the protocol service directly. Platform convention for now. |
-| Q3 | **Production role claim path.** The production gateway reads `resource_access.gateway-service.roles` (client roles); in `demo-client` this console assigns *realm* roles and the gateway's sync creates realm roles. *Answered in phases 3–4: this service follows `JWT_ROLES_CLAIM_PATH`.* | Confirmed by the production handover and the Kubernetes config. Resolve before go-live; Milestone 11 (End-to-End) should include a run in client-role mode. Milestone 7's database-role check does not depend on it, but the gateway layer does. **Milestone 11 ran it ([e2e-report.md](e2e-report.md)):** with the deployed claim path a console-created user is refused at the gateway (403) until the same role also exists as a client role on `gateway-service` and is mapped to them; still to be checked on the real UAT/production gateway. |
-| Q4 | **Existing production users.** People onboarded by `onboard-insights-user.sh` exist in Keycloak but not in this service's `users` table. | **Gone in phase 6:** the Users list is Keycloak, so they appear at once (creating one with the same email still answers "already in use", from Keycloak). In `demo-client` they are unknown to the Users list. |
+| Q3 | **Production role claim path.** The production gateway reads `resource_access.gateway-service.roles` (client roles); *Answered: this service creates and assigns roles in the pocket `JWT_ROLES_CLAIM_PATH` names.* | Confirmed by the production handover and the Kubernetes config. Resolve before go-live; Milestone 11 (End-to-End) should include a run in client-role mode. This service's own role check does not depend on it, but the gateway layer does. **Milestone 11 ran it ([e2e-report.md](e2e-report.md)):** with the deployed claim path a console-created user is refused at the gateway (403) until the same role also exists as a client role on `gateway-service` and is mapped to them; still to be checked on the real UAT/production gateway. |
+| Q4 | **Existing production users.** People onboarded by `onboard-insights-user.sh` exist only in Keycloak. | **Gone:** the Users list is Keycloak, so they appear at once (creating one with the same email still answers "already in use", from Keycloak). |
 | Q5 | **Kubernetes.** The deployment files have no admin-service route or ingress, and the gateway's built-in `/admin/**` route may be overwritten by the numbered route environment variables. | Checked in Milestone 11. |
 | Q6 | **Can a retired protocol be un-retired?** The protocol API shows no such call. | Confirm when building the Retire button. |
 
@@ -447,25 +445,26 @@ the gateway sync once so the gateway reloads its rules.
 already configured on the `cce` realm in production and UAT, with 72-hour links — the same as this service
 requests. Only the mailbox credentials need to stay valid.
 
-### 9.11 Planned (Milestone 10) — role-aware Insights sidebar
+### 9.11 Milestone 10 — role-aware Insights sidebar
 
-> **Planned — Milestone 10. Not implemented yet;** this is the agreed design, written first (docs-first). The code is in the `cce-insights-ui` repository; **nothing in this service changes.**
+> **Built.** The code is in the `cce-insights-ui` repository; nothing in this service changed for it.
 
-Today only `cce-admin-ui` builds its sidebar from the menu catalog. `cce-insights-ui`'s sidebar is a fixed list in its own code, so what an admin ticks on a role's Menus tab has no visible effect there. Milestone 10 makes Insights the second consumer:
+`cce-insights-ui` is the second consumer of the menu catalog (after `cce-admin-ui`), so what an admin ticks on a role's Menus tab decides what Insights shows:
 
 1. The user signs in to Insights through Keycloak (the login already exists; it is off only in local development).
 2. Insights calls `GET /admin/v1/me/menus?console=INSIGHTS` with that token, through the gateway (`/admin/**` is routed to this service).
 3. The sidebar is drawn from the answer (labels, saved icons, saved order) and a page the user has no menu for redirects to their first allowed one. This is the *soft* control: the data endpoints behind Insights are still protected by gateway permission rows.
 
 **What this relies on, and where it can go wrong**
-- The caller must be an enabled Keycloak user. In `demo-client` the token's `email` also had to match a `users` row (else `403`, Q4); since phase 6 people onboarded outside this console are fine and simply get the menus of the console roles Keycloak gives them.
+- The caller must be an enabled Keycloak user. People onboarded outside this console are fine: they get the menus of the console roles Keycloak gives them (none → "No access").
+- Roles are read from Keycloak on every call, not from the token, so a role change shows on the next call; the gateway, which guards the data calls, still uses the token's roles until it refreshes.
 - Every role that should use Insights needs the two gateway rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` (the same rows a custom role needs for this console).
 - The deployment must route `/admin/**` from the Insights origin to the gateway (Q5), and the gateway's `ALLOWED_ORIGINS` must list the Insights origin.
 - Menu paths in the catalog are the paths Insights routes on; an `INSIGHTS` menu whose path Insights has no page for is simply not shown there.
 
 ### 9.12 Keycloak is the source of truth for people (improve/keycloak-users)
 
-**Progress: phases 3–6 done (this branch; not in demo-client).** Phase 6 retired the local copy: the `users` / `user_roles` tables, `last_login_at` and the email-based lookup are gone from the code, `scripts/migrate-users-to-keycloak.py` copies `facility_scope` and the system flag into Keycloak attributes and `scripts/sql/drop-users-tables.sql` drops the old tables (a separate, deliberate step). Phase 5 — `facility_scope` and the invite/reset send times are Keycloak attributes (the claim `facility_scope` is on the access token via a realm mapper), the Users screens get `attention` from Keycloak, and audit rows keep an actor snapshot (V6; V7 drops the link to `users`). Phase 4 — role definitions are created/removed in Keycloak by this service (`KeycloakRoleProvisioner`), roles are assigned in the pocket `JWT_ROLES_CLAIM_PATH` names, and the gateway-sync client is gone (gateway-service untouched). Phase 3 — who the caller is, whether they are enabled and their roles are read from Keycloak on every request (`IdentityDirectory`, `RolePocket`); `/me` and `/me/menus` use those roles.
+**Done (phases 3–6, in `demo-client`).** Phase 6 retired the local copy: `last_login_at` and the email-based lookup are gone from the code, and Flyway V8 drops the old `users` / `user_roles` tables. Phase 5 — `facility_scope` and the invite/reset send times are Keycloak attributes (the claim `facility_scope` is on the access token via a realm mapper), the Users screens get `attention` from Keycloak, and audit rows keep an actor snapshot (V6; V7 drops the link to `users`). Phase 4 — role definitions are created/removed in Keycloak by this service (`KeycloakRoleProvisioner`), roles are assigned in the pocket `JWT_ROLES_CLAIM_PATH` names, and the gateway-sync client is gone (gateway-service untouched). Phase 3 — who the caller is, whether they are enabled and their roles are read from Keycloak on every request (`IdentityDirectory`, `RolePocket`); `/me` and `/me/menus` use those roles.
 
 Keycloak holds people, their enabled flag, their role assignments and a few admin-only attributes
 (`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only role details, menus,

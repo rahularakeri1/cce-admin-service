@@ -8,12 +8,11 @@ What it touches (and removes again in `finally`):
   * Keycloak (realm cce): temporary users/roles named e2e-* / E2E_*; cce-admin-ui's "direct access grants"
     switch is turned ON for the run and put back to its original value afterwards.
   * the admin service's database (DB_NAME, default ccedb): the roles, their api_permissions rows and the audit rows they caused.
-    People are only in Keycloak now (improve/keycloak-users), so there are no user rows to create or remove.
+    People live only in Keycloak, so there are no user rows to create or remove.
   * two throw-away gateway instances (ports 8190 default claim path, 8191 client-role claim path). The
-    developer's own gateway on 8090 is only touched by scenario S6 (stopped, then restarted with the same
-    environment) unless --skip-s6 is given.
+    developer's own gateway on 8090 is only asked to reload its permissions at the end (S6 itself is retired).
 
-Usage:  ADMIN=http://localhost:8095 DB_NAME=ccedb_kc GATEWAY_JAR=... python3 -I scripts/e2e/run_e2e.py [--json out.json]
+Usage:  ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=... python3 -I scripts/e2e/run_e2e.py [--json out.json]
 Needs: docker (container cce-local-postgres), the stack already running, gateway jar built.
 """
 import argparse, json, os, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
