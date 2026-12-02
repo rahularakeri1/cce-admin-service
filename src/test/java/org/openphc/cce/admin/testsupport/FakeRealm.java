@@ -101,11 +101,12 @@ public class FakeRealm {
     return roles.computeIfAbsent(name, RealmRole::new);
   }
 
-  /** A console role: flagged so the service lists it. {@code displayName} is the Keycloak role description. */
+  /** A console role: flagged so the service lists it. {@code displayName} is also stored as the Keycloak role description. */
   public synchronized RealmRole addConsoleRole(String name, String displayName, String description, boolean system) {
     RealmRole r = roles.computeIfAbsent(name, RealmRole::new);
-    r.description = displayName;
+    r.description = displayName; // Keycloak's description field, kept equal as the service does on create/update
     r.attributes.put("cce_console_role", "true");
+    r.attributes.put("cce_display_name", displayName);
     r.attributes.put("cce_system", String.valueOf(system));
     if (description != null) {
       r.attributes.put("cce_description", description);

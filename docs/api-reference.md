@@ -314,7 +314,7 @@ A system account that was disabled out of band is restored by re-running `script
 Since improve/keycloak-menus phase 6 **roles live in Keycloak, not in a database table** (see [design-keycloak-menus.md](design-keycloak-menus.md)).
 A console role is a Keycloak role (in the pocket `JWT_ROLES_CLAIM_PATH` names) carrying the attribute `cce_console_role=true`; Keycloak's own
 roles and any role made by hand have no such flag and are not listed (their names still count as taken). The role's **`id` is the Keycloak role
-id**; `displayName` is the Keycloak role description; `description`, `isSystem` and the times are attributes. Every read asks Keycloak, so
+id**; `displayName`, `description`, `isSystem` and the times are attributes of that role (`cce_display_name`, …); Keycloak's own description field is kept equal to the display name but never read. Every read asks Keycloak, so
 **a Keycloak failure on create, update or delete is `502 KEYCLOAK_SYNC_FAILED` and nothing is recorded** (it used to be best effort).
 
 ### `POST /admin/v1/roles`

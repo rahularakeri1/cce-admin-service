@@ -527,6 +527,7 @@ class RoleEndpointIntegrationTest {
         .containsEntry("cce_console_role", "true")
         .containsEntry("cce_system", "false")
         .containsEntry("cce_description", "d")
+        .containsEntry("cce_display_name", "Test " + name)
         .containsKeys("cce_created_at", "cce_updated_at");
   }
 
@@ -565,7 +566,10 @@ class RoleEndpointIntegrationTest {
 
     FakeRealm.RealmRole stored = realm.role(name);
     assertThat(stored.description).isEqualTo("Renamed");
-    assertThat(stored.attributes).containsEntry("cce_description", "longer text").containsEntry("cce_created_at", createdAt);
+    assertThat(stored.attributes)
+        .containsEntry("cce_display_name", "Renamed")
+        .containsEntry("cce_description", "longer text")
+        .containsEntry("cce_created_at", createdAt);
   }
 
   @Test

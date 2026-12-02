@@ -70,7 +70,7 @@ The PRD's `roles` table was created by V1 and seeded by V2. Since improve/keyclo
 |---|---|---|
 | `id` | the Keycloak role id (`RoleRepresentation.id`) | **ids change** — a role copied from the table gets a new id; nothing outside the console stored the old one |
 | `name` | the Keycloak role name | Immutable. Also `api_permissions.permission_name` |
-| `display_name` | the Keycloak role **description** | So it reads well in Keycloak's own console; editable |
+| `display_name` | attribute `cce_display_name` | Editable. Keycloak's own *description* field is also set to it on create/update so the role reads well in Keycloak's console, but it is **never read back**: other tools (gateway-service's permission sync) write their own text there |
 | `description` | attribute `cce_description` | Editable |
 | `is_system` | attribute `cce_system` (`"true"`/`"false"`) | `true` for `SUPER_ADMIN`. Blocks rename/delete — `409 SYSTEM_ROLE_IMMUTABLE` (B-40) |
 | `created_at`, `updated_at` | attributes `cce_created_at`, `cce_updated_at` (ISO-8601) | A role without them reads as 1970-01-01 |

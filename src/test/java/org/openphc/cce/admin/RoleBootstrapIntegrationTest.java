@@ -62,7 +62,7 @@ class RoleBootstrapIntegrationTest {
 
     Role r = directory.findByName("SUPER_ADMIN").orElseThrow();
     assertThat(r.isSystem()).isTrue();
-    assertThat(r.getDisplayName()).isEqualTo("Super admin"); // what was there stays
+    assertThat(realm.role("SUPER_ADMIN").description).isEqualTo("Super admin"); // Keycloak's own field is left as it was
     assertThat(holder.roles).containsExactly("SUPER_ADMIN");
   }
 
