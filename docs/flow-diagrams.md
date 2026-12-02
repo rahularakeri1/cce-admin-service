@@ -9,7 +9,7 @@ a first draft to check against that source, not a replacement for it (PRD §1 go
 
 ## Flow 1 — Authenticated request lifecycle
 
-> **Done in phase 3 (improve/keycloak-users, not in demo-client):** `CurrentUserAuthenticationFilter` resolves the caller by the token's `sub` through `IdentityDirectory` (Keycloak Admin API, read on every request, no cache), refuses a disabled user, and takes the roles from the pocket `JWT_ROLES_CLAIM_PATH` names — only roles that exist in `roles` count (Keycloak's `default-roles-*` are ignored). Since phase 6 there is no local `users` row at all: the id is the Keycloak id, the audit actor snapshot comes from this lookup, and the facility scope from the token's `facility_scope` claim. A person with no console role is still let through (they get empty `/me` and `/me/menus`); only the management endpoints need `SUPER_ADMIN`. A Keycloak failure answers `502 KEYCLOAK_SYNC_FAILED`. See [design-keycloak-users.md](design-keycloak-users.md).
+> `CurrentUserAuthenticationFilter` resolves the caller by the token's `sub` through `IdentityDirectory` (Keycloak Admin API, read on every request, no cache), refuses a disabled user, and takes the roles from the pocket `JWT_ROLES_CLAIM_PATH` names — only roles that exist in `roles` count (Keycloak's `default-roles-*` are ignored). There is no local copy of the person: the id is the Keycloak id, the audit actor snapshot comes from this lookup, and the facility scope from the token's `facility_scope` claim. A person with no console role is still let through (they get empty `/me` and `/me/menus`); only the management endpoints need `SUPER_ADMIN`. A Keycloak failure answers `502 KEYCLOAK_SYNC_FAILED`. See [design-keycloak-users.md](design-keycloak-users.md).
 
 See [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)
 for the gateway → admin-service sequence diagram. Every flow below happens *after* that check passes.
@@ -18,7 +18,7 @@ for the gateway → admin-service sequence diagram. Every flow below happens *af
 
 ## Flow 2 — User creation
 
-> **Done in phases 4 and 6 (improve/keycloak-users, not in demo-client):** Keycloak only — create the account, set its attribute, assign the roles, send the invite; a half-created account is deleted on failure. There is no `users` table and no database transaction around the Keycloak calls. (In `demo-client` creation was local-first with rollback; that flow no longer exists here.) See [design-keycloak-users.md](design-keycloak-users.md).
+> Keycloak only — create the account, set its attribute, assign the roles, send the invite; a half-created account is deleted on failure. No database transaction wraps the Keycloak calls (the only database write is the audit row). See [design-keycloak-users.md](design-keycloak-users.md).
 
 `POST /admin/v1/users` (B-31, B-32). Everything that can be refused is refused **before Keycloak is touched**; then the account, its attribute and roles are created, undone if a step fails; the audit row and the invitation email come last.
 
@@ -54,7 +54,7 @@ Validation and the role checks happen **before any Keycloak change**, so a clien
 
 `PUT /users/:id/roles` (B-35). The request carries the **full desired set**; this service computes the delta against the roles Keycloak holds for the person (only roles this console manages) rather than touching Keycloak role-by-role for the whole set. All changes are made in Keycloak, each paired with its reversal (`KeycloakChangeSet`); the audit row is written only after they succeed.
 
-> **Done in phase 6 (improve/keycloak-users, not in demo-client):** no `user_roles` rows and no database transaction; the current roles are read from Keycloak. (In `demo-client` the flow was local-first with rollback.)
+> No database rows and no database transaction except the audit row; the current roles are read from Keycloak.
 
 ```mermaid
 flowchart TD
@@ -82,7 +82,7 @@ which additionally ends the person's Keycloak sessions. Password reset is a sing
 
 ## Flow 4 — Permission replacement + role creation in Keycloak
 
-> **Done in phase 4 (improve/keycloak-users, not in demo-client):** this replaces the gateway sync call of `demo-client`. gateway-service (unchanged) loads `api_permissions` at startup, so it applies a changed rule after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
+> This service creates the role in Keycloak itself; it does not call gateway-service's sync. gateway-service (unchanged) loads `api_permissions` at startup, so it applies a changed rule after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `PUT /admin/v1/roles/:id/permissions` (B-42, B-43, milestone B4). The database write and the Keycloak step are **not** one atomic operation — the database change is durable even if the Keycloak step fails.
 
@@ -105,7 +105,7 @@ A role that does not exist in Keycloak yet cannot be assigned to a person (`409 
 
 ## Flow 5 — Manual re-sync (scenario S6, retired in the e2e runner)
 
-> **Done in phase 4 (improve/keycloak-users, not in demo-client):** re-sync retries creating the role in Keycloak; it no longer calls gateway-service, so the e2e runner's "gateway down" scenario S6 is retired. See [design-keycloak-users.md](design-keycloak-users.md).
+> Re-sync retries creating the role in Keycloak; it no longer calls gateway-service, so the e2e runner's "gateway down" scenario S6 is retired. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ```mermaid
 sequenceDiagram

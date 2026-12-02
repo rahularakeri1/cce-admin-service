@@ -1,12 +1,13 @@
 # CCE Admin Service — Data Dictionary
 
-> **Phase 6 (improve/keycloak-users, not in demo-client):** people and their role assignments live only in Keycloak, so the `users` and `user_roles` tables below (§1.1, §1.5) are **no longer used by the code** and are dropped by `scripts/sql/drop-users-tables.sql` once `scripts/migrate-users-to-keycloak.py` has copied their data. The service owns **four** tables: `roles`, `menus`, `role_menus`, `admin_audit_log` (plus `api_permissions`, owned by `gateway-service`). Sections 1.1 and 1.5 now only say where each old field lives. See [design-keycloak-users.md](design-keycloak-users.md).
+Reference for the **four** tables this service owns — `roles`, `menus`, `role_menus`, `admin_audit_log` — plus
+`api_permissions` (owned by `gateway-service`; this service reads and writes its rows but does not create it). It
+describes what the migrations V1–V8 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
+Appendix A/B, and every place this differs from the PRD is marked.
 
-Consolidated reference for the six tables this service owned (four since phase 6) plus `api_permissions` (owned by
-`gateway-service`, read/written but not created by this service), sourced from
-`CCE_Admin_Module_PRD.pdf` §4, §7 and Appendix A/B. **Design stage — no migration has been written
-yet.** This document is what `V1__create_admin_service_schema.sql` (milestone B1) should be checked
-against, not a record of what exists.
+**People are not stored here.** People, whether they are enabled, and which roles they hold live only in Keycloak
+(realm `cce`); §1.1 and §1.5 say where each piece of a person's data is kept. The PRD's `users` and `user_roles`
+tables were created by V1 and dropped by V8. See [design-keycloak-users.md](design-keycloak-users.md).
 
 Database/schema: `ccedb`, `public` schema — the same database and schema every other CCE service's
 tables already live in (`protocol_definition`, `deviation`, `facility`, …), confirmed directly against
@@ -26,11 +27,12 @@ for UUID generation (B-01) if not already enabled by another service sharing thi
 
 ## 1. Database Tables
 
-### 1.1 `users` — removed in phase 6 (people live in Keycloak)
+### 1.1 People — in Keycloak, no table
 
-> **Done in phase 6 (improve/keycloak-users, not in demo-client):** the table is no longer read or written. Flyway `V1` still creates it (and `user_roles`), so a **new** database has both, empty; an **existing** one keeps its rows until the deliberate, separate step `scripts/sql/drop-users-tables.sql` (see §3). Where each column lives now:
+A person is a Keycloak user in realm `cce`; this service keeps no copy (the PRD's `users` table was dropped by V8).
+Where each piece of a person's data lives:
 
-| Old `users` column | Now |
+| Data (PRD `users` column) | Where it lives |
 |---|---|
 | `id` | the Keycloak user id (UUID) — the `id` in every API response and URL |
 | `username`, `email`, `first_name`, `last_name` | Keycloak's built-in user fields (username and email are lower-case; the console never looks anyone up by email) |
@@ -69,7 +71,7 @@ between words, starts with a letter) since `name` doubles as the Keycloak role n
 - `UNIQUE`: `name` — violated → `409 DUPLICATE_ROLE_NAME` (B-40)
 
 **Business rule, not a DB constraint:** delete is blocked with `409 ROLE_IN_USE` when Keycloak
-reports people still holding the role (since phase 6; before, `user_roles` rows), or `409 SYSTEM_ROLE_IMMUTABLE` when `is_system = true` — both checked in the
+reports people still holding the role, or `409 SYSTEM_ROLE_IMMUTABLE` when `is_system = true` — both checked in the
 **service layer**, not via a foreign-key violation, so the error code is precise rather than a generic
 constraint-violation 500 (B-40, "checked in service layer, not via FK error").
 
@@ -95,7 +97,7 @@ catalog — no parent/child nesting.
 | `menu_key` | `VARCHAR(100)` | No | — | Stable identifier, unique. Rows come from migrations; the API no longer creates them |
 | `label` | `VARCHAR(150)` | No | — | Display text |
 | `path` | `VARCHAR(255)` | No | — | Route path in the console |
-| `icon` | `VARCHAR(100)` | Yes | — | Icon identifier (console-specific, e.g. a Heroicons outline name such as `ChartBarIcon`). Stored and returned by `GET /me/menus` / `GET /menus` for any console to draw. As of Milestone 9c (the `cce-admin-ui` icons PR) `cce-admin-ui` draws a curated set of Heroicons (sidebar, Menus table and form); `cce-insights-ui` does not read it yet (its sidebar is hardcoded) |
+| `icon` | `VARCHAR(100)` | Yes | — | Icon identifier (console-specific, e.g. a Heroicons outline name such as `ChartBarIcon`). Stored and returned by `GET /me/menus` / `GET /menus` for any console to draw. As of Milestone 9c (the `cce-admin-ui` icons PR) `cce-admin-ui` draws a curated set of Heroicons (sidebar, Menus table and form); since Milestone 10 `cce-insights-ui` draws it in its sidebar too (an unknown name draws a blank of the same size) |
 | `console` | `VARCHAR(20)` | No | `'INSIGHTS'` | Which console shows it: `INSIGHTS` (`cce-insights-ui`) or `ADMIN` (this console's own tabs). `CHECK` constraint `ck_menus_console`. Added by V4 |
 | `sort_order` | `INTEGER` | No | `0` | Position among the menus **of the same `console`**, ascending. `PUT /menus/order` (the Menus screen's drag-and-drop) renumbers a console to `1..n`; Equal values fall back to `label` |
 | `is_active` | `BOOLEAN` | No | `true` | Inactive menus are excluded from `GET /me/menus` (B-21) |
@@ -138,9 +140,9 @@ semantics on write — `PUT /roles/:id/menus` sends the complete set, not a diff
 
 ---
 
-### 1.5 `user_roles` — removed in phase 6
+### 1.5 Role assignments — in Keycloak, no table
 
-> **Done in phase 6 (improve/keycloak-users, not in demo-client):** no longer read or written. Keycloak's role mappings, in the pocket `JWT_ROLES_CLAIM_PATH` names (realm roles, or client roles on one client), are the only record of who holds which role; `PUT /users/:id/roles` diffs the requested set against them and assigns/removes only what changed (B-35). A person's roles that this console manages are the Keycloak roles whose name is a row in `roles`; Keycloak's own (`default-roles-cce`, …) are ignored and never touched. "Who holds role X" (for `ROLE_IN_USE` and the last-`SUPER_ADMIN` guard) is asked of Keycloak. Dropped together with `users` by `scripts/sql/drop-users-tables.sql`.
+Who holds which role is recorded only in Keycloak's role mappings, in the pocket `JWT_ROLES_CLAIM_PATH` names (realm roles, or client roles on one client); the PRD's `user_roles` table was dropped by V8. `PUT /users/:id/roles` diffs the requested set against Keycloak and assigns/removes only what changed (B-35). A person's console roles are the Keycloak roles whose name is a row in `roles`; Keycloak's own (`default-roles-cce`, `offline_access`, …) and the older permission roles (`INSIGHTS_READ`, …) are ignored and never touched. "Who holds role X" (for `ROLE_IN_USE` and the last-`SUPER_ADMIN` guard) is asked of Keycloak.
 
 ---
 
@@ -157,7 +159,7 @@ reads/writes rows into it, same as `gateway-service` does.**
 
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|
-| `id` | `BIGSERIAL` | No | — | Matches `gateway-service`'s existing `Long id` — the one odd one out among the seven tables, kept intentionally rather than migrated to UUID (architecture-overview.md §9.1) |
+| `id` | `BIGSERIAL` | No | — | Matches `gateway-service`'s existing `Long id` — the one odd one out among the tables here, kept intentionally rather than migrated to UUID (architecture-overview.md §9.1) |
 | `permission_name` | `VARCHAR(255)` | No | — | `= roles.name` (architecture-overview.md §3). The Keycloak role of the same name is created by this service |
 | `http_method` | `VARCHAR(10)` | No | — | `GET` \| `POST` \| `PUT` \| `PATCH` \| `DELETE` |
 | `uri_pattern` | `VARCHAR(512)` | No | — | Ant-style path pattern gateway-service matches against. This service requires it to start with `/` and contain no spaces |
@@ -187,7 +189,9 @@ table at startup, so a changed rule reaches it after its next restart.
 
 ### 1.7 `admin_audit_log` — Append-Only Mutation Record
 
-> **Done in phases 5–6 (improve/keycloak-users, not in demo-client):** `V6__audit_actor_snapshot.sql` adds `actor_keycloak_id` and `actor_username` (a snapshot of who acted, written with every row from the signed-in caller; rows that existed then had their username backfilled from `users`). `V7__audit_actor_no_users_link.sql` drops the foreign key from `actor_id` to `users`, so `actor_id` is now the caller's **Keycloak user id** (a UUID), not a row of any table. Old rows keep the old local `users.id` there; their `actor_username` snapshot is what identifies them. See [design-keycloak-users.md](design-keycloak-users.md).
+Who acted is a **snapshot** (V6, V7): the caller's Keycloak id and username are written into the row itself, so it stays true
+when the person is later renamed, deactivated or removed. Rows older than V6 had their username backfilled from the
+former `users` table and keep that table's old id in `actor_id`; their `actor_username` is what identifies them.
 
 Every mutating endpoint writes exactly one row here (B-50). Append-only — no `UPDATE`, no delete, no
 `updated_at` column.
@@ -195,12 +199,12 @@ Every mutating endpoint writes exactly one row here (B-50). Append-only — no `
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|
 | `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
-| `actor_id` | `UUID` | No | — | The caller's Keycloak user id (the token's `sub`, B-12). No foreign key since V7. Rows written before phase 6 hold the old local `users.id` |
+| `actor_id` | `UUID` | No | — | The caller's Keycloak user id (the token's `sub`, B-12). No foreign key (V7). Rows older than V7 hold the id of the former `users` table |
 | `actor_keycloak_id` | `VARCHAR(64)` | Yes | — | Snapshot: the caller's Keycloak id, written when the row is written inside a request (V6). Empty for rows written outside a request (a script) and for older rows |
 | `actor_username` | `VARCHAR(100)` | Yes | — | Snapshot: the caller's username at that moment (V6), so the row stays true if the person is later renamed, deactivated or removed |
 | `action` | `VARCHAR(50)` | No | — | See §2.2 |
 | `entity_type` | `VARCHAR(50)` | No | — | e.g. `USER`, `ROLE`, `MENU` |
-| `entity_id` | `UUID` or `VARCHAR` | No | — | id of the affected row. Typed `VARCHAR` if it must also record a `BIGSERIAL` `api_permissions.id` (see §1.6) without a cross-type column; confirm during B1. For every `USER_*` row since phase 6 it is the person's **Keycloak id**. For `USER_PROVISIONING_FAILED` rows (B-32) it is the id of the half-created Keycloak account (deleted again, so it may no longer exist) — always present, never `NULL`, since this row only exists once Keycloak created the account |
+| `entity_id` | `VARCHAR` | No | — | id of the affected thing: a role or menu UUID, a console name for `MENU_ORDER_UPDATED`, and for every `USER_*` row the person's **Keycloak id**. `VARCHAR` so it can hold any of these without a cross-type column. For `USER_PROVISIONING_FAILED` rows (B-32) it is the id of the half-created Keycloak account (deleted again, so it may no longer exist) — always present, never `NULL`, since this row only exists once Keycloak created the account |
 | `before` | `JSONB` | Yes | — | State before the mutation; `null` on create |
 | `after` | `JSONB` | Yes | — | State after the mutation; `null` on delete/deactivate-only actions |
 | `ip_address` | `VARCHAR(45)` | Yes | — | Caller IP (IPv6-safe width) |
@@ -225,9 +229,9 @@ itself failed, a `USER_SYNC_FAILED` row says so. Both mean "look at this person 
 
 ## 2. Enum Values
 
-### 2.1 User status (was `users.status`)
+### 2.1 User status (API field, from Keycloak)
 
-> **Done in phase 6 (improve/keycloak-users, not in demo-client):** there is no `status` column; the API's `status` is derived from Keycloak's `enabled` flag.
+There is no `status` column: the API's `status` is derived from Keycloak's `enabled` flag.
 
 | Value | Description |
 |---|---|
@@ -268,19 +272,19 @@ exhaustive — any future mutating endpoint needs its own value here.
 
 ## 3. Migrations
 
-The layout below started as the plan per milestone B1 (PRD §10); V1–V7 now exist.
+Applied in order to `ccedb`'s `public` schema, ledger `flyway_schema_history_admin`. A migration that has run is never edited
+(Flyway checks each file's checksum), so older files may mention things a later one removed — the table below is the truth.
 
 | Version | File | Covers |
 |---|---|---|
-| V1 | `V1__create_admin_service_schema.sql` | The **six** tables this service owns (`users`, `roles`, `menus`, `role_menus`, `user_roles`, `admin_audit_log`), straight from §1.1–1.5 and §1.7 of this document, created in `ccedb`'s `public` schema with ledger `flyway_schema_history_admin`. Does **not** touch `api_permissions` — that table already exists (§1.6). Have a reviewer diff the columns against this file before merging (PRD milestone note) |
+| V1 | `V1__create_admin_service_schema.sql` | The PRD's six tables: `roles`, `menus`, `role_menus`, `admin_audit_log` (§1.2–1.4, §1.7) and `users`, `user_roles` (removed again by V8). Does **not** touch `api_permissions` — that table already exists (§1.6) |
 | V2 | `V2__seed.sql` | The **7** real `cce-insights-ui` sidebar menus (§1.3 — Dashboard, Facilities, Compliance, Deviations, Patients, Events, Ingestion, matching `Sidebar.tsx`; the PRD's 12-menu NAV/DETAIL model is not used), the `SUPER_ADMIN` system role (§1.2) linked to all 7, and 7 bootstrap `api_permissions` rows (`permission_name = 'SUPER_ADMIN'`, category `Admin`: `GET /admin/v1/me`, `GET /admin/v1/me/menus`, and `GET/POST/PUT/PATCH/DELETE /admin/v1/**`) — inserted as rows into the existing table, not a schema change. Idempotent (`ON CONFLICT` / `WHERE NOT EXISTS`). Seeds **no named admin account** — the first `SUPER_ADMIN` is provisioned per environment by `scripts/bootstrap-admin.sh` (see [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet)) |
-| V3 | `V3__users_system_flag.sql` | Adds `users.is_system` (`BOOLEAN NOT NULL DEFAULT false`). Superseded in phase 6 by the Keycloak attribute `cce_system`; the column stays only until the `users` table is dropped. |
+| V3 | `V3__users_system_flag.sql` | Added `users.is_system`. Gone with the table (V8); a system account is now the Keycloak attribute `cce_system` (§1.1) |
 | V4 | `V4__console_menus.sql` | Adds `menus.console` (`VARCHAR(20) NOT NULL DEFAULT 'INSIGHTS'`, `CHECK` in `INSIGHTS`/`ADMIN`, indexed), seeds the four `ADMIN` menu entries and links them to `SUPER_ADMIN` (§1.3). The 7 existing menus take the default. Idempotent. |
-| V5 | `V5__seed_super_admin_protocol_rows.sql` | `api_permissions` rows for `SUPER_ADMIN`: `GET` and `POST /v1/protocol/protocol-definitions/**` (category `Protocol`) — inserted into gateway's existing table, idempotent. Nothing else is seeded: **no `PROTOCOL_MANAGER` role** — other roles are made by a `SUPER_ADMIN`. Run the gateway sync afterwards so gateway reloads its rules. `PUT`/`PATCH`/`DELETE` are deliberately not granted (this release has no edit or delete). |
-
-| V6 | `V6__audit_actor_snapshot.sql` | (phase 5) `admin_audit_log.actor_keycloak_id`, `actor_username`; backfills `actor_username` from `users`. |
-| V7 | `V7__audit_actor_no_users_link.sql` | (phase 6) drops the foreign key `admin_audit_log_actor_id_fkey`, so an audit row's actor is no longer a row of `users`. Does **not** drop `users` / `user_roles`. |
-| *(not Flyway)* | `scripts/migrate-users-to-keycloak.py`, then `scripts/sql/drop-users-tables.sql` | (phase 6) the deliberate, separate end of the old tables: the script copies `facility_scope` and the system flag into Keycloak attributes (matching by username) and reports unmatched users and role differences; once it exits `0`, the SQL drops `user_roles` and `users` (refuses to run unless Flyway V7 is applied). Dropping data is a decision someone takes, not a side effect of a deploy — take a backup first. |
+| V5 | `V5__seed_super_admin_protocol_rows.sql` | `api_permissions` rows for `SUPER_ADMIN`: `GET` and `POST /v1/protocol/protocol-definitions/**` (category `Protocol`) — inserted into gateway's existing table, idempotent. Nothing else is seeded: **no `PROTOCOL_MANAGER` role** — other roles are made by a `SUPER_ADMIN`. Restart the gateway afterwards so it reloads its rules. `PUT`/`PATCH`/`DELETE` are deliberately not granted (this release has no edit or delete). |
+| V6 | `V6__audit_actor_snapshot.sql` | `admin_audit_log.actor_keycloak_id`, `actor_username` (§1.7); backfilled `actor_username` from `users` |
+| V7 | `V7__audit_actor_no_users_link.sql` | Drops the foreign key `admin_audit_log_actor_id_fkey`, so an audit row's actor is a Keycloak id, not a row of `users` |
+| V8 | `V8__drop_users_tables.sql` | Drops `user_roles` and `users` (`IF EXISTS`): people and role assignments live only in Keycloak (§1.1, §1.5). On a new database V1 creates them and V8 removes them straight away |
 
 `pgcrypto` must be enabled in V1 before any `gen_random_uuid()` default is used — check first whether
 another service sharing `ccedb` has already enabled it.

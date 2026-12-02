@@ -2,8 +2,7 @@
 
 Base path: `/admin/v1`. Content type: `application/json` on request and response.
 
-**Design stage — no controller exists yet.** This is the hand-written contract the service should be
-built against, derived from `CCE_Admin_Module_PRD.pdf` §7, §8 and Appendices A/B. It exists alongside
+This is the hand-written contract the service implements, derived from `CCE_Admin_Module_PRD.pdf` §7, §8 and Appendices A/B. It exists alongside
 the generated OpenAPI/Swagger UI (B-06) rather than instead of it: Swagger gives integrating engineers
 a live, explorable spec; this document gives the "why" behind each shape and error code, matching how
 every other service in this platform documents itself (`api-reference.md` as the authoritative
@@ -65,13 +64,13 @@ No pagination. `id` is the caller's **Keycloak user id**. `roles` is role **name
 
 The caller is looked up in Keycloak **by the token's `sub`**, on every request. A token whose subject is no Keycloak user, or whose user is **disabled**, is rejected with `403` before this endpoint runs. A person created directly in Keycloak and holding no console role is **not** rejected: `/me` answers `200` with `roles: []` (and `/me/menus` answers `[]`); only the management endpoints are `403` for them.
 
-> **Done in phase 6 (improve/keycloak-users, not in demo-client):** `lastLoginAt` / the `last_login_at` side effect are gone — the console no longer records logins (Keycloak owns sign-ins; "needs attention" replaces the old never-logged-in signal). The `auth_time` claim is no longer used. See [design-keycloak-users.md](design-keycloak-users.md).
+> The console records no logins (Keycloak owns sign-ins; the Users list's "needs attention" replaces the PRD's last-login signal), so there is no `lastLoginAt` and the `auth_time` claim is not used. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ### `GET /me/menus`
 
 > **Milestone 7.** Accepts `?console=INSIGHTS|ADMIN` (default `INSIGHTS`, so callers that predate the parameter are unchanged; any other value is `400 VALIDATION_ERROR`). `cce-admin-ui` calls it with `console=ADMIN` to build its own sidebar — see [architecture-overview.md §9.9](architecture-overview.md#99-milestones-78--role-aware-console-and-protocol-management). `?console=ADMIN` returns the caller's own admin tabs (Users, Roles, Menus, Protocols — whichever their roles carry); a role without them gets `[]`. Roles are read from Keycloak and menus from the database on every call, so a role or tab change shows on the next request without a token refresh.
 
-> **Planned — Milestone 10. Not implemented yet;** this is the agreed design, written first (docs-first). `cce-insights-ui` will become a second consumer of this endpoint: it will call `GET /me/menus?console=INSIGHTS` with the signed-in user's own token to build its sidebar and decide which pages that user may open. **This endpoint does not change.** What the caller needs: a valid Keycloak token for an enabled user (since phase 6 a person who exists only in Keycloak is fine — open question Q4 in [architecture-overview.md §9.10](architecture-overview.md#910-open-questions-recorded-not-decided-not-built-in-milestones-78) is gone; they simply get the menus of the console roles Keycloak gives them, none if they hold none), and, behind the gateway, the two permission rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` on every role that should use Insights. See [architecture-overview.md §9.11](architecture-overview.md#911-planned-milestone-10--role-aware-insights-sidebar).
+> **Milestone 10 (built).** `cce-insights-ui` is the second consumer: it calls `GET /me/menus?console=INSIGHTS` with the signed-in user's own token to build its sidebar and decide which pages that user may open. What the caller needs: a valid Keycloak token for an enabled user (anyone in Keycloak; they get the menus of the console roles Keycloak gives them, none if they hold none), and, behind the gateway, the two permission rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` on every role that should use Insights. See [architecture-overview.md §9.11](architecture-overview.md#911-milestone-10--role-aware-insights-sidebar).
 
 A flat list of menus for every role the caller holds — a **union** across roles, not per-role. Only
 `is_active` menus are included, ordered by `sort_order` (B-21).
@@ -99,7 +98,7 @@ console — see the bootstrap note in
 
 ## Users
 
-> **Done in phase 6 (improve/keycloak-users, not in demo-client):** people are read from and written to **Keycloak only** — there is no local users table. A user's `id` is their **Keycloak id**; `lastLoginAt` is gone; `isSystem` is the Keycloak attribute `cce_system` (`"true"`); `facilityScope` is the attribute `facility_scope`; `attention` (`INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING`, `EMAIL_UNVERIFIED` or null) is worked out from Keycloak. Anyone created directly in Keycloak appears in the list with no import step. The realm must first be prepared with `scripts/setup-realm-attributes.py`. See [design-keycloak-users.md](design-keycloak-users.md).
+> People are read from and written to **Keycloak only** — this service stores no copy of them. A user's `id` is their **Keycloak id**; `lastLoginAt` is gone; `isSystem` is the Keycloak attribute `cce_system` (`"true"`); `facilityScope` is the attribute `facility_scope`; `attention` (`INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING`, `EMAIL_UNVERIFIED` or null) is worked out from Keycloak. Anyone created directly in Keycloak appears in the list with no import step. The realm must first be prepared with `scripts/setup-realm-attributes.py`. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `/admin/v1/users`
 
