@@ -500,6 +500,8 @@ Today only `cce-admin-ui` builds its sidebar from the menu catalog. `cce-insight
 
 ### 9.12 Planned — Keycloak is the source of truth for people (improve/keycloak-users)
 
+**Progress:** phase 3 done — who the caller is, whether they are enabled and their roles are read from Keycloak on every request (`IdentityDirectory`, `RolePocket`); `/me` and `/me/menus` use those roles.
+
 **Not in demo-client.** Keycloak holds people, their enabled flag, their role assignments and a few admin-only attributes
 (`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only role details, menus,
 role → menus, `api_permissions` and the audit log (actor stored as a snapshot), and is the only writer to both. Every check reads
