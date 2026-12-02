@@ -7,8 +7,8 @@ cce-insights-service). No mocks.
 What it touches (and removes again in `finally`):
   * Keycloak (realm cce): temporary users/roles named e2e-* / E2E_*; cce-admin-ui's "direct access grants"
     switch is turned ON for the run and put back to its original value afterwards.
-  * the admin service's database (DB_NAME, default ccedb): the roles, their api_permissions rows and the audit rows they caused.
-    People live only in Keycloak, so there are no user rows to create or remove.
+  * the admin service's database (DB_NAME, default ccedb): the roles' api_permissions rows and the audit rows they caused.
+    People, roles and menus live only in Keycloak (phase 6), so there are no user or role rows to create or remove.
   * two throw-away gateway instances (ports 8190 default claim path, 8191 client-role claim path). The
     developer's own gateway on 8090 is only asked to reload its permissions at the end (S6 itself is retired).
 
@@ -259,7 +259,9 @@ def create_role(name, menus=(), perms=()):
 
 
 def role_id(name):
-    return psql(f"select id from roles where name='{name}'")[0]
+    """A console role's id is its Keycloak role id (roles live in Keycloak); None if there is no such role."""
+    s, b = kc.call("GET", f"/roles/{urllib.parse.quote(name)}")
+    return b["id"] if s == 200 else None
 
 
 ME_ROWS = [("GET", "/admin/v1/me")]  # /me/menus is gone: menus come from the login token
@@ -370,7 +372,7 @@ def phase5():
     if not {"facility_scope", "cce_invite_sent_at", "cce_reset_sent_at"} <= declared:
         note("P5", "skipped", "realm user profile lacks the attributes: run scripts/setup-realm-attributes.py")
         return
-    rid = role_id(f"E2E_A_{RUN.upper()}") if psql(f"select count(*) from roles where name='E2E_A_{RUN.upper()}'")[0] != "0" else None
+    rid = role_id(f"E2E_A_{RUN.upper()}")
     uname = f"e2e-p5-{RUN}"
     email = f"{uname}@example.org"
     s, b = api("POST", "/admin/v1/users", sup(), {"username": uname, "email": email, "firstName": "P", "lastName": "Five",
@@ -550,7 +552,6 @@ def cleanup():
         names = ",".join(f"'{n}'" for n in kc.created_roles)
         if names:
             psql(f"delete from api_permissions where permission_name in ({names})")
-            psql(f"delete from roles where name in ({names})")
     except Exception as e:
         print("  db cleanup problem:", e)
     for uid in kc.created_users:
@@ -563,8 +564,10 @@ def cleanup():
     s, cl = kc.call("GET", "/clients?clientId=cce-admin-ui")
     print("  direct access grants on cce-admin-ui restored to:", cl[0].get("directAccessGrantsEnabled"))
     http("POST", f"{GW_MAIN}/api/permissions/sync-to-keycloak", timeout=60)  # reload the main gateway without the e2e rows
-    left = psql("select (select count(*) from roles where name like 'E2E_%'), (select count(*) from api_permissions where permission_name like 'E2E_%')")
-    print("  leftovers (roles|permission rows):", left)
+    s, kr = kc.call("GET", "/roles?search=E2E_&max=100")
+    left_roles = sum(1 for x in kr if x["name"].startswith("E2E_")) if s == 200 else "?"
+    left_rows = psql("select count(*) from api_permissions where permission_name like 'E2E_%'")[0]
+    print("  leftovers (Keycloak roles|permission rows):", f"{left_roles}|{left_rows}")
     s, u = kc.call("GET", "/users?search=e2e-&max=100")
     print("  leftover Keycloak users named e2e-*:", sum(1 for x in u if x["username"].startswith("e2e-")) if s == 200 else "?")
 

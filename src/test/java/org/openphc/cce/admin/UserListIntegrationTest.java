@@ -11,7 +11,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
@@ -31,7 +30,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class UserListIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private RoleRepository roleRepository;
   @Autowired private FakeRealm realm;
   @Autowired private FakeKeycloak keycloak;
 
@@ -54,17 +52,11 @@ class UserListIntegrationTest {
 
   @AfterEach
   void cleanUp() {
-    roleRepository.deleteById(roleA.getId());
-    roleRepository.deleteById(roleB.getId());
     realm.clear();
   }
 
   private Role newRole(String prefix) {
-    Role r = new Role();
-    r.setId(UUID.randomUUID());
-    r.setName(prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase());
-    r.setDisplayName("List test");
-    return roleRepository.save(r);
+    return accounts.consoleRole(prefix, "List test");
   }
 
   private FakeRealm.Person tagged(String name, boolean enabled, String first, String last, Role... roles) {

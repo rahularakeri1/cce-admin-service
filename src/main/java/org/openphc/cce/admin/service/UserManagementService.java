@@ -26,7 +26,6 @@ import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.exception.ValidationException;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -41,7 +40,7 @@ public class UserManagementService {
 
   private static final Logger log = LoggerFactory.getLogger(UserManagementService.class);
 
-  private final RoleRepository roleRepository;
+  private final RoleDirectory roleDirectory;
   private final AuditLogWriter auditLogWriter;
   private final KeycloakGateway keycloak;
   private final KeycloakProperties keycloakProperties;
@@ -49,13 +48,13 @@ public class UserManagementService {
   private final UserQueryService queryService;
 
   public UserManagementService(
-      RoleRepository roleRepository,
+      RoleDirectory roleDirectory,
       AuditLogWriter auditLogWriter,
       KeycloakGateway keycloak,
       KeycloakProperties keycloakProperties,
       AdminLockoutGuard lockoutGuard,
       UserQueryService queryService) {
-    this.roleRepository = roleRepository;
+    this.roleDirectory = roleDirectory;
     this.auditLogWriter = auditLogWriter;
     this.keycloak = keycloak;
     this.keycloakProperties = keycloakProperties;
@@ -163,7 +162,7 @@ public class UserManagementService {
     KeycloakUser current = find(id);
     assertNotSystem(current);
     Set<UUID> requested = new LinkedHashSet<>(request.roleIds());
-    Map<UUID, Role> known = roleRepository.findAllById(requested).stream().collect(Collectors.toMap(Role::getId, r -> r));
+    Map<UUID, Role> known = roleDirectory.findAllById(requested).stream().collect(Collectors.toMap(Role::getId, r -> r));
     for (UUID roleId : requested) {
       if (!known.containsKey(roleId)) {
         throw new ValidationException("Unknown roleId: " + roleId);
@@ -178,11 +177,6 @@ public class UserManagementService {
       return queryService.get(id); // nothing changed: no Keycloak change, no audit row
     }
 
-    // Read-only Keycloak check before anything is changed (same rule as creation).
-    List<String> missing = added.isEmpty() ? List.of() : keycloak.missingRoles(added);
-    if (!missing.isEmpty()) {
-      throw ConflictException.roleNotSynced(missing);
-    }
     if (removed.contains(AdminLockoutGuard.SUPER_ADMIN) && current.enabled()) {
       lockoutGuard.assertNotLastSuperAdmin(current.id());
     }

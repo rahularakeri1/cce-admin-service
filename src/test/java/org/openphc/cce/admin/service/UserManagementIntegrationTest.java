@@ -22,7 +22,6 @@ import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
@@ -44,7 +43,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class UserManagementIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private RoleRepository roleRepository;
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @Autowired private FakeRealm realm;
   @Autowired private FakeKeycloak keycloak;
@@ -62,12 +60,7 @@ class UserManagementIntegrationTest {
     actor = accounts.superAdmin("mgmt-actor");
     target = newPerson("target", true);
     for (int i = 0; i < 6; i++) {
-      Role r = new Role();
-      r.setId(UUID.randomUUID());
-      r.setName("TEST_MGMT_" + i + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase());
-      r.setDisplayName("Mgmt test");
-      roles.add(roleRepository.save(r));
-      realm.addRole(r.getName()); // each role definition already exists in Keycloak
+      roles.add(accounts.consoleRole("TEST_MGMT_" + i + "_", "Mgmt test"));
     }
     keycloak.reset(); // forget the calls made while staging
   }
@@ -75,7 +68,6 @@ class UserManagementIntegrationTest {
   @AfterEach
   void cleanUp() {
     auditLogRepository.deleteAllByActorId(actor.getId());
-    roles.forEach(r -> roleRepository.deleteById(r.getId()));
     realm.clear();
     keycloak.reset();
   }
@@ -384,13 +376,11 @@ class UserManagementIntegrationTest {
   }
 
   @Test
-  void addingARoleKeycloakDoesNotKnowYetIs409AndChangesNothing() throws Exception {
+  void addingARoleDeletedFromKeycloakIs400AndChangesNothing() throws Exception {
     give(target, roles.get(0));
-    realm.removeRole(roles.get(1).getName()); // defined in the console, not (yet) in Keycloak
+    realm.removeRole(roles.get(1).getName()); // roles live in Keycloak: gone there means unknown here
 
-    callPut(path(target) + "/roles", roleIds(roles.get(0), roles.get(1)))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.error.code").value("ROLE_NOT_SYNCED"));
+    callPut(path(target) + "/roles", roleIds(roles.get(0), roles.get(1))).andExpect(status().isBadRequest());
 
     assertThat(target.roles).containsExactly(roles.get(0).getName());
     assertThat(keycloak.count("assignRoles")).isZero();

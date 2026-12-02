@@ -17,7 +17,6 @@ import org.openphc.cce.admin.dto.UserResponse;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.exception.ValidationException;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.springframework.stereotype.Service;
 
 /**
@@ -32,12 +31,12 @@ public class UserQueryService {
   static final int MAX_PAGE_SIZE = 100;
 
   private final KeycloakGateway keycloak;
-  private final RoleRepository roleRepository;
+  private final RoleDirectory roleDirectory;
   private final UserAttentionService attentionService;
 
-  public UserQueryService(KeycloakGateway keycloak, RoleRepository roleRepository, UserAttentionService attentionService) {
+  public UserQueryService(KeycloakGateway keycloak, RoleDirectory roleDirectory, UserAttentionService attentionService) {
     this.keycloak = keycloak;
-    this.roleRepository = roleRepository;
+    this.roleDirectory = roleDirectory;
     this.attentionService = attentionService;
   }
 
@@ -62,7 +61,7 @@ public class UserQueryService {
     }
     Role roleFilter = null;
     if (roleId != null) {
-      roleFilter = roleRepository.findById(roleId).orElse(null);
+      roleFilter = roleDirectory.findById(roleId).orElse(null);
       if (roleFilter == null) {
         return new Result(List.of(), new PageMeta(pageNo, size, 0));
       }
@@ -102,14 +101,14 @@ public class UserQueryService {
   /** A person's roles that this console manages (Keycloak also maps built-ins such as default-roles-*, which are ignored). */
   public List<String> rolesOf(String keycloakUserId) {
     Set<String> managed = new HashSet<>();
-    roleRepository.findAll().forEach(r -> managed.add(r.getName()));
+    roleDirectory.findAll().forEach(r -> managed.add(r.getName()));
     return keycloak.rolesOf(keycloakUserId).stream().filter(managed::contains).sorted().toList();
   }
 
   /** user id → managed role names, built from "who holds this role" for each role (one call per role, not per person). */
   private Map<String, List<String>> rolesByUser() {
     Map<String, List<String>> byUser = new HashMap<>();
-    for (Role role : roleRepository.findAll()) {
+    for (Role role : roleDirectory.findAll()) {
       for (String userId : keycloak.usersInRole(role.getName())) {
         byUser.computeIfAbsent(userId, k -> new ArrayList<>()).add(role.getName());
       }

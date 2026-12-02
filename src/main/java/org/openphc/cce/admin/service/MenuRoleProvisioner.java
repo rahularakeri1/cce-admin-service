@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -31,7 +32,9 @@ public class MenuRoleProvisioner {
     this.menuRoles = menuRoles;
   }
 
+  /** {@code @Order} on the method: Spring orders event listeners by it, not by the class. */
   @EventListener(ApplicationReadyEvent.class)
+  @Order(2)
   public void onStartup() {
     try {
       run();

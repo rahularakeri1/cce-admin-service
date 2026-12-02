@@ -1,7 +1,7 @@
 # CCE Admin Service — Data Dictionary
 
-Reference for the **two** tables this service owns — `roles`, `admin_audit_log` — plus
-`api_permissions` (owned by `gateway-service`; this service reads and writes its rows but does not create it). It
+Reference for the tables this service uses: `admin_audit_log` (its own) and `api_permissions` (owned by `gateway-service`; this
+service reads and writes its rows but does not create it). The `roles` table of V1 is no longer used (§1.2, dropped by the next migration). It
 describes what the migrations V1–V9 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
 Appendix A/B, and every place this differs from the PRD is marked.
 
@@ -54,31 +54,38 @@ Deactivation is still not a delete: the account is disabled and its role mapping
 
 ---
 
-### 1.2 `roles` — Named Access Bundles
+### 1.2 Roles — in Keycloak, no longer a table
 
 A named grouping of access, e.g. `FACILITY_ADMIN`. `UPPER_SNAKE_CASE` by convention, enforced
 client-side (F-12) **and server-side** (`^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`, max 100 — single underscores
 between words, starts with a letter) since `name` doubles as the Keycloak role name (a realm role, or a client role on `gateway-service`, per `JWT_ROLES_CLAIM_PATH`) and
 `api_permissions.permission_name` (architecture-overview.md §3).
 
-| Column | Type | Nullable | Default | Description |
-|---|---|---|---|---|
-| `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
-| `name` | `VARCHAR(100)` | No | — | Immutable after creation. Also the Keycloak realm role name and `api_permissions.permission_name` |
-| `display_name` | `VARCHAR(150)` | No | — | Editable |
-| `description` | `TEXT` | Yes | — | Editable |
-| `is_system` | `BOOLEAN` | No | `false` | `true` for seeded roles (`SUPER_ADMIN`). Blocks rename/delete — `409 SYSTEM_ROLE_IMMUTABLE` (B-40) |
-| `created_at` | `TIMESTAMPTZ` | No | `now()` | — |
-| `updated_at` | `TIMESTAMPTZ` | No | `now()` | — |
+The PRD's `roles` table was created by V1 and seeded by V2. Since improve/keycloak-menus phase 6 **the console's roles are Keycloak roles**
+(`RoleDirectory`); the table is not read or written any more, except **once at startup** (`RoleBootstrap`), which copies every row into Keycloak
+so no role is lost, and it is dropped by the next migration (see §3). Where each old column went:
 
-**Constraints:**
-- `PK`: `id`
-- `UNIQUE`: `name` — violated → `409 DUPLICATE_ROLE_NAME` (B-40)
+| Old column | Now | Notes |
+|---|---|---|
+| `id` | the Keycloak role id (`RoleRepresentation.id`) | **ids change** — a role copied from the table gets a new id; nothing outside the console stored the old one |
+| `name` | the Keycloak role name | Immutable. Also `api_permissions.permission_name` |
+| `display_name` | the Keycloak role **description** | So it reads well in Keycloak's own console; editable |
+| `description` | attribute `cce_description` | Editable |
+| `is_system` | attribute `cce_system` (`"true"`/`"false"`) | `true` for `SUPER_ADMIN`. Blocks rename/delete — `409 SYSTEM_ROLE_IMMUTABLE` (B-40) |
+| `created_at`, `updated_at` | attributes `cce_created_at`, `cce_updated_at` (ISO-8601) | A role without them reads as 1970-01-01 |
+| — | attribute `cce_console_role` = `"true"` | **Marks a console role.** Keycloak's own roles (`default-roles-cce`, `offline_access`, …) and roles made by hand have no flag: they are not listed and cannot be given to people from the console, but their names still count as taken |
 
-**Business rule, not a DB constraint:** delete is blocked with `409 ROLE_IN_USE` when Keycloak
-reports people still holding the role, or `409 SYSTEM_ROLE_IMMUTABLE` when `is_system = true` — both checked in the
-**service layer**, not via a foreign-key violation, so the error code is precise rather than a generic
-constraint-violation 500 (B-40, "checked in service layer, not via FK error").
+**Constraints** (no database any more, so by the service): the name is unique in Keycloak — a duplicate is `409 DUPLICATE_ROLE_NAME` (B-40; a
+role made by hand with that name also counts, and `ROLE_NAME_RESERVED` covers names `api_permissions` already uses).
+
+**Business rule:** delete is blocked with `409 ROLE_IN_USE` when Keycloak
+reports people still holding the role, or `409 SYSTEM_ROLE_IMMUTABLE` when it is a system role — both checked in the
+**service layer** so the error code is precise. The Keycloak role is deleted **last**, in the same transaction as the audit row and the
+role's `api_permissions` rows, so a Keycloak failure (`502`) rolls the whole delete back.
+
+**Startup:** `RoleBootstrap` makes sure `SUPER_ADMIN` exists and is flagged as a console + system role (the old script made it with no
+flags), and does the one-time copy of the old table without overwriting anything already set in Keycloak. `scripts/bootstrap-admin.sh`
+creates `SUPER_ADMIN` with the flags on a new environment.
 
 ---
 
@@ -107,7 +114,7 @@ role and with it its menus.
 
 ### 1.5 Role assignments — in Keycloak, no table
 
-Who holds which role is recorded only in Keycloak's role mappings, in the pocket `JWT_ROLES_CLAIM_PATH` names (realm roles, or client roles on one client); the PRD's `user_roles` table was dropped by V8. `PUT /users/:id/roles` diffs the requested set against Keycloak and assigns/removes only what changed (B-35). A person's console roles are the Keycloak roles whose name is a row in `roles`; Keycloak's own (`default-roles-cce`, `offline_access`, …) and the older permission roles (`INSIGHTS_READ`, …) are ignored and never touched. "Who holds role X" (for `ROLE_IN_USE` and the last-`SUPER_ADMIN` guard) is asked of Keycloak.
+Who holds which role is recorded only in Keycloak's role mappings, in the pocket `JWT_ROLES_CLAIM_PATH` names (realm roles, or client roles on one client); the PRD's `user_roles` table was dropped by V8. `PUT /users/:id/roles` diffs the requested set against Keycloak and assigns/removes only what changed (B-35). A person's console roles are the Keycloak roles flagged `cce_console_role` (§1.2); Keycloak's own (`default-roles-cce`, `offline_access`, …) and the older permission roles (`INSIGHTS_READ`, …) are ignored and never touched. "Who holds role X" (for `ROLE_IN_USE` and the last-`SUPER_ADMIN` guard) is asked of Keycloak.
 
 ---
 
@@ -251,6 +258,8 @@ Applied in order to `ccedb`'s `public` schema, ledger `flyway_schema_history_adm
 | V7 | `V7__audit_actor_no_users_link.sql` | Drops the foreign key `admin_audit_log_actor_id_fkey`, so an audit row's actor is a Keycloak id, not a row of `users` |
 | V8 | `V8__drop_users_tables.sql` | Drops `user_roles` and `users` (`IF EXISTS`): people and role assignments live only in Keycloak (§1.1, §1.5). On a new database V1 creates them and V8 removes them straight away |
 | V9 | `V9__drop_menu_tables.sql` | Drops `role_menus` and `menus` (`IF EXISTS`): the menus live in Keycloak and in code (§1.3). **Run the phase-3 version, which copies `role_menus` into Keycloak at startup, once before this one** — see [deployment-guide.md](deployment-guide.md#moving-the-menus-into-keycloak-improvekeycloak-menus) |
+
+The `roles` table is still in the database after V9 but nothing uses it (§1.2); a later migration drops it, after the build that copies it into Keycloak has run once.
 
 `pgcrypto` must be enabled in V1 before any `gen_random_uuid()` default is used — check first whether
 another service sharing `ccedb` has already enabled it.

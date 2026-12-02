@@ -180,8 +180,8 @@ People and their roles live in one place, Keycloak, so there is nothing to recon
 
 - **Creating a person (Flow 2):** the account is created, then its `facility_scope` attribute (when given) and roles; if either of those fails, the half-created account is **deleted again**, a `USER_PROVISIONING_FAILED` row is written (own transaction, `entity_id` = the account's Keycloak id) and the answer is `502`. Only then is `USER_CREATED` audited, and the invitation email is sent last — a failed email is a warning, not a failure. A failure of the account-creation call itself leaves no audit row; if it was **ambiguous** (a timeout), Keycloak may have created the account anyway — it simply shows up in the Users list, where an admin can use or remove it. This is an accepted residual risk.
 - **Editing a person, changing status or roles (Milestone 6 flows):** each Keycloak change is paired with the call that undoes it (`KeycloakChangeSet`). A failing step reverses the ones already applied and the answer is `502`. The audit row is written only **after** every step succeeded, so a failed action leaves none. Only if a reversal itself fails is a `USER_SYNC_FAILED` row written (own transaction): Keycloak may now differ from what was asked.
-- **Role → permission save (Flow 4):** the `api_permissions` rows and their audit row commit first and are **kept** whether or not the next step succeeds; that step creates the role in Keycloak (`KeycloakRoleProvisioner`, one role, never deleting any other). A Keycloak failure is `502 KEYCLOAK_SYNC_FAILED` with the rows saved, and **Re-sync** retries it. gateway-service is not called; it picks the rows up when it restarts.
-- A role must exist in Keycloak (in the pocket `JWT_ROLES_CLAIM_PATH` names) **before** it can be assigned to a person — checked read-only before anything is changed (`409 ROLE_NOT_SYNCED`), because Keycloak would reject assigning a role that does not exist.
+- **Role → permission save (Flow 4):** the `api_permissions` rows and their audit row commit first and are **kept** whether or not the next step succeeds; that step re-saves the role's definition in Keycloak (`KeycloakRoleProvisioner`, one role, never deleting any other; the role already lives there since §9.14). A Keycloak failure is `502 KEYCLOAK_SYNC_FAILED` with the rows saved, and **Re-sync** retries it. gateway-service is not called; it picks the rows up when it restarts.
+- **Role create / update / delete (§9.14):** roles are Keycloak roles, so Keycloak is the first or last step, never a best-effort one. Create: Keycloak, then the audit row (removing the Keycloak role again if the audit write fails). Delete: `api_permissions` rows and the audit row, then the Keycloak role **last**, all in one transaction, so a Keycloak failure (`502`) rolls the rest back. A role is always a Keycloak role, so there is no "role not in Keycloak yet" state any more (`ROLE_NOT_SYNCED` is gone).
 - There is **no database transaction held open across Keycloak calls**: the only database writes around them are audit rows.
 
 This is a correctness requirement, not an operational nicety — the PRD frames this as a compliance
@@ -205,8 +205,8 @@ Two decisions, confirmed together:
 Verified directly against a live dev `ccedb` instance: `api_permissions` already sits there, in
 `public`, alongside `protocol_definition`, `deviation`, `facility`, `matcher_event_log`, and every
 other service's tables — each with its own `flyway_schema_history_<service>` ledger (e.g.
-`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's two tables
-(`roles`, `admin_audit_log`) follow the same convention: they
+`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's tables
+(`admin_audit_log`, and the legacy `roles` that phase 6 stops using) follow the same convention: they
 go into `ccedb`'s `public` schema, with their own `flyway_schema_history_admin` ledger — **not** a
 new database, and not a dedicated schema either, since no other service in this platform namespaces
 its tables that way.
@@ -465,8 +465,8 @@ requests. Only the mailbox credentials need to stay valid.
 **Done (phases 3–6, in `demo-client`).** Phase 6 retired the local copy: `last_login_at` and the email-based lookup are gone from the code, and Flyway V8 drops the old `users` / `user_roles` tables. Phase 5 — `facility_scope` and the invite/reset send times are Keycloak attributes (the claim `facility_scope` is on the access token via a realm mapper), the Users screens get `attention` from Keycloak, and audit rows keep an actor snapshot (V6; V7 drops the link to `users`). Phase 4 — role definitions are created/removed in Keycloak by this service (`KeycloakRoleProvisioner`), roles are assigned in the pocket `JWT_ROLES_CLAIM_PATH` names, and the gateway-sync client is gone (gateway-service untouched). Phase 3 — who the caller is, whether they are enabled and their roles are read from Keycloak on every request (`IdentityDirectory`, `RolePocket`); `/me` and `/me/menus` use those roles.
 
 Keycloak holds people, their enabled flag, their role assignments and a few admin-only attributes
-(`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only role details, menus,
-role → menus, `api_permissions` and the audit log (actor stored as a snapshot), and is the only writer to both. Every check reads
+(`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only `api_permissions` rows and the audit log (actor stored as a snapshot); role details and menus moved
+to Keycloak too (§9.13, §9.14). Every check reads
 Keycloak directly on each request, so changes apply on the next click. gateway-service itself is unchanged (permission changes apply after a gateway restart). Full design, field mapping, phases and the PRD deviation:
 [design-keycloak-users.md](design-keycloak-users.md).
 
@@ -481,3 +481,15 @@ Keycloak directly on each request, so changes apply on the next click. gateway-s
 - `PUT /roles/:id/menus` (menu keys) adds/removes those composites, each paired with its reversal (`MenuRoles`); `GET /roles/:id/menus` reads them. There is no `GET /me/menus` any more.
 - At startup `MenuRoleProvisioner` creates missing menu roles and gives `SUPER_ADMIN` every page (best effort; a failure is logged and retried at the next start). The one-time copy of `role_menus` into Keycloak was done by the phase-3 version, which must run once before V9 ([deployment-guide.md](deployment-guide.md#moving-the-menus-into-keycloak-improvekeycloak-menus)).
 - The realm's access token lifespan is 300 s (was 12 h), so a change reaches a token within about 5 minutes and the gateway stops trusting a removed role or disabled account just as fast.
+
+### 9.14 Roles live in Keycloak (improve/keycloak-menus phase 6)
+
+**Built on the stacked branch `improve/keycloak-menus-06-roles-in-keycloak` (not merged).** The console's roles moved out of the `roles`
+table into Keycloak itself; the table is no longer read except for a one-time copy at startup. Design and decisions:
+[design-keycloak-menus.md](design-keycloak-menus.md); field mapping: [data-dictionary.md §1.2](data-dictionary.md).
+
+- A console role is a Keycloak role (in the pocket `JWT_ROLES_CLAIM_PATH` names) with the attribute `cce_console_role=true`. Its id is the Keycloak role id; the display name is the Keycloak description; `cce_description`, `cce_system`, `cce_created_at` and `cce_updated_at` are attributes. Keycloak's own roles and roles made by hand carry no flag and are ignored (but their names count as taken).
+- `RoleDirectory` is the only code that reads and writes them (through `KeycloakGateway.listRoles/findRole/saveRole`). There is no cache: every read asks Keycloak, like the other per-request checks, so a role changed in Keycloak shows up on the next click.
+- At startup `RoleBootstrap` makes sure `SUPER_ADMIN` exists as a flagged system role, then copies the old table's rows into Keycloak (once in effect: nothing already set in Keycloak is overwritten, and the table is only read). It runs before `MenuRoleProvisioner`, which needs `SUPER_ADMIN`. Both are best effort and retried at the next start. `scripts/bootstrap-admin.sh` creates `SUPER_ADMIN` with the flags.
+- Cost: the role list and the per-request role checks are Keycloak calls instead of database reads — about one more call per request (one Keycloak admin call measured ~5 ms locally; the role-listing call itself and a deployed Keycloak were not measured) — and a Keycloak outage now stops role create/update/delete (`502`) as it already stopped user changes. The `api_permissions` rows stay in the database: gateway-service reads them.
+- With this, only `admin_audit_log` and `api_permissions` remain as database tables.

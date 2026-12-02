@@ -10,7 +10,7 @@ import java.util.UUID;
 import org.openphc.cce.admin.client.IdentityDirectory;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.SyncFailedException;
-import org.openphc.cce.admin.repository.RoleRepository;
+import org.openphc.cce.admin.service.RoleDirectory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -27,11 +27,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
 
-  private final RoleRepository roleRepository;
+  private final RoleDirectory roleDirectory;
   private final IdentityDirectory identityDirectory;
 
-  public CurrentUserAuthenticationFilter(RoleRepository roleRepository, IdentityDirectory identityDirectory) {
-    this.roleRepository = roleRepository;
+  public CurrentUserAuthenticationFilter(RoleDirectory roleDirectory, IdentityDirectory identityDirectory) {
+    this.roleDirectory = roleDirectory;
     this.identityDirectory = identityDirectory;
   }
 
@@ -68,7 +68,7 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
 
     // Only the roles this service manages count (Keycloak also maps e.g. default-roles-cce to everyone).
     List<String> roles =
-        roleRepository.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
+        roleDirectory.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
 
     // Facility scope comes from the token (the 'facility_scope' claim a realm mapper puts there from the Keycloak attribute).
     List<String> scopeClaim = jwt.getClaimAsStringList("facility_scope");

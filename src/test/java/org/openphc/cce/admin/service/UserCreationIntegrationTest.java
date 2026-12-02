@@ -16,7 +16,6 @@ import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
@@ -37,7 +36,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class UserCreationIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private RoleRepository roleRepository;
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @Autowired private FakeRealm realm;
   @Autowired private FakeKeycloak keycloak;
@@ -53,18 +51,12 @@ class UserCreationIntegrationTest {
     actor = new TestAccounts(realm).superAdmin("create-actor");
     keycloak.reset(); // forget the calls made while staging the actor
 
-    role = new Role();
-    role.setId(UUID.randomUUID());
-    role.setName("TEST_CREATE_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase());
-    role.setDisplayName("Create test");
-    roleRepository.save(role);
-    realm.addRole(role.getName()); // the role definition already exists in Keycloak
+    role = new TestAccounts(realm).consoleRole("TEST_CREATE_", "Create test");
   }
 
   @AfterEach
   void cleanUp() {
     auditLogRepository.deleteAllByActorId(actor.getId());
-    roleRepository.deleteById(role.getId());
     realm.clear();
     keycloak.reset();
   }
@@ -120,7 +112,7 @@ class UserCreationIntegrationTest {
     assertThat(auditRows()).filteredOn(r -> "USER_CREATED".equals(r.getAction()) && saved.keycloakId.equals(r.getEntityId())).hasSize(1);
 
     assertThat(keycloak.calls())
-        .containsSubsequence("missingRoles", "createUser:fay.admin", "setAttributes", "assignRoles:" + role.getName(), "sendActionsEmail:VERIFY_EMAIL,UPDATE_PASSWORD");
+        .containsSubsequence("createUser:fay.admin", "setAttributes", "assignRoles:" + role.getName(), "sendActionsEmail:VERIFY_EMAIL,UPDATE_PASSWORD");
     assertThat(keycloak.count("sendActionsEmail")).isEqualTo(1); // both actions, exactly once
   }
 
@@ -172,7 +164,7 @@ class UserCreationIntegrationTest {
     postUser(body("ghost.role", freshEmail(), UUID.randomUUID()))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
-    assertThat(keycloak.calls()).isEmpty();
+    assertThat(keycloak.calls()).allMatch("listRoles"::equals); // only the read of the roles; nothing is changed
   }
 
   @Test
@@ -187,23 +179,34 @@ class UserCreationIntegrationTest {
             "{not json")) {
       postUser(bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
-    assertThat(keycloak.calls()).isEmpty();
+    assertThat(keycloak.calls()).allMatch("listRoles"::equals); // at most a read of the roles; nothing is changed
     assertThat(auditRows()).isEmpty();
   }
 
   @Test
-  void aRoleNotYetInKeycloakIs409AndNothingIsCreated() throws Exception {
-    realm.removeRole(role.getName());
+  void aRoleDeletedFromKeycloakIsUnknownAndNothingIsCreated() throws Exception {
+    realm.removeRole(role.getName()); // roles live in Keycloak: gone there means gone here
     String email = freshEmail();
 
-    postUser(body("unsynced", email, role.getId()))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.error.code").value("ROLE_NOT_SYNCED"))
-        .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("Permissions tab")));
+    postUser(body("gone", email, role.getId()))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+        .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("Unknown roleId")));
 
     assertThat(keycloak.count("createUser")).isZero();
     assertThat(personWithEmail(email)).isNull();
     assertThat(auditRows()).isEmpty();
+  }
+
+  @Test
+  void aKeycloakRoleThatIsNotAConsoleRoleCannotBeChosen() throws Exception {
+    FakeRealm.RealmRole plain = realm.addRole("some-keycloak-role"); // made by hand: no console flag
+    String email = freshEmail();
+
+    postUser(body("plain", email, UUID.fromString(plain.id))).andExpect(status().isBadRequest());
+
+    assertThat(keycloak.count("createUser")).isZero();
+    assertThat(personWithEmail(email)).isNull();
   }
 
   // ---- failure points -------------------------------------------------------------------------

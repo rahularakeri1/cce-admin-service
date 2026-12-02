@@ -20,7 +20,6 @@ import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.exception.ValidationException;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -36,14 +35,14 @@ public class UserCreationService {
   private static final Logger log = LoggerFactory.getLogger(UserCreationService.class);
   static final List<String> INVITE_ACTIONS = List.of("VERIFY_EMAIL", "UPDATE_PASSWORD");
 
-  private final RoleRepository roleRepository;
+  private final RoleDirectory roleDirectory;
   private final AuditLogWriter auditLogWriter;
   private final KeycloakGateway keycloak;
   private final KeycloakProperties keycloakProperties;
 
   public UserCreationService(
-      RoleRepository roleRepository, AuditLogWriter auditLogWriter, KeycloakGateway keycloak, KeycloakProperties keycloakProperties) {
-    this.roleRepository = roleRepository;
+      RoleDirectory roleDirectory, AuditLogWriter auditLogWriter, KeycloakGateway keycloak, KeycloakProperties keycloakProperties) {
+    this.roleDirectory = roleDirectory;
     this.auditLogWriter = auditLogWriter;
     this.keycloak = keycloak;
     this.keycloakProperties = keycloakProperties;
@@ -60,19 +59,13 @@ public class UserCreationService {
     String facilityScope = request.facilityScope() == null || request.facilityScope().isBlank() ? null : request.facilityScope().trim();
 
     List<UUID> roleIds = new ArrayList<>(new LinkedHashSet<>(request.roleIds()));
-    List<Role> roles = roleRepository.findAllById(roleIds);
+    List<Role> roles = roleDirectory.findAllById(roleIds);
     if (roles.size() != roleIds.size()) {
       List<UUID> known = roles.stream().map(Role::getId).toList();
       UUID unknown = roleIds.stream().filter(id -> !known.contains(id)).findFirst().orElseThrow();
       throw new ValidationException("Unknown roleId: " + unknown);
     }
     List<String> roleNames = roles.stream().map(Role::getName).sorted().toList();
-
-    // Read-only check: assigning a role Keycloak doesn't have yet would fail half-way.
-    List<String> missing = keycloak.missingRoles(roleNames);
-    if (!missing.isEmpty()) {
-      throw ConflictException.roleNotSynced(missing);
-    }
 
     // ---- 2. Keycloak: account, attributes, roles — undone if any step fails ----
     String keycloakId;

@@ -22,7 +22,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -34,13 +33,13 @@ import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
-import org.openphc.cce.admin.repository.RoleRepository;
+import org.openphc.cce.admin.service.RoleDirectory;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
@@ -55,15 +54,14 @@ import org.springframework.test.web.servlet.MockMvc;
 class RolePermissionEndpointIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private RoleRepository roleRepository;
+  @Autowired private RoleDirectory roleDirectory;
   @Autowired private ApiPermissionRepository permissionRepository;
   @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @MockBean private KeycloakGateway keycloak; // never talk to a real Keycloak from these tests
+  @SpyBean private KeycloakGateway keycloak; // the in-memory fake, watched: tests count calls and make some of them fail
 
   private FakeRealm.Person actor;
-  private final List<UUID> roleIds = new ArrayList<>();
-  private final List<String> roleNames = new ArrayList<>();
+  private final List<String> roleNames = new java.util.ArrayList<>();
 
   @BeforeEach
   void setUp() {
@@ -75,7 +73,6 @@ class RolePermissionEndpointIntegrationTest {
   @AfterEach
   void cleanUp() {
     roleNames.forEach(permissionRepository::deleteAllByPermissionName);
-    roleIds.forEach(id -> roleRepository.findById(id).ifPresent(roleRepository::delete));
     auditLogRepository.deleteAllByActorId(actor.getId());
     realm.clear();
   }
@@ -102,7 +99,6 @@ class RolePermissionEndpointIntegrationTest {
             .getResponse()
             .getContentAsString();
     UUID id = UUID.fromString(JsonPath.read(body, "$.data.id"));
-    roleIds.add(id);
     roleNames.add(name);
     org.mockito.Mockito.clearInvocations(keycloak); // creating a role also creates it in Keycloak; tests count what they do next
     return id;
@@ -123,7 +119,7 @@ class RolePermissionEndpointIntegrationTest {
   }
 
   private String nameOf(UUID roleId) {
-    return roleRepository.findById(roleId).map(Role::getName).orElseThrow();
+    return roleDirectory.findById(roleId).map(Role::getName).orElseThrow();
   }
 
   private List<String> auditActions() {
@@ -149,7 +145,8 @@ class RolePermissionEndpointIntegrationTest {
     assertThat(rows).hasSize(2);
     assertThat(rows).extracting(ApiPermission::getHttpMethod).containsExactlyInAnyOrder("GET", "POST");
     assertThat(rows.get(0).getCreatedAt()).isNotNull();
-    verify(keycloak, times(1)).ensureRole(nameOf(id), "Perm test"); // the role exists in Keycloak
+    String roleName = nameOf(id); // not inside verify(): nameOf itself calls Keycloak
+    verify(keycloak, times(1)).ensureRole(roleName, "Perm test"); // the role exists in Keycloak
     assertThat(auditActions()).contains("ROLE_PERMISSIONS_UPDATED");
   }
 
@@ -265,7 +262,7 @@ class RolePermissionEndpointIntegrationTest {
 
   @Test
   void aSystemRolesPermissionsCannotBeEdited() throws Exception {
-    UUID superAdmin = roleRepository.findByName("SUPER_ADMIN").orElseThrow().getId();
+    UUID superAdmin = roleDirectory.findByName("SUPER_ADMIN").orElseThrow().getId();
     long before = permissionRepository.findAllByPermissionName("SUPER_ADMIN").size();
 
     putPermissions(superAdmin, perm("GET", "/x/**", null, null))
@@ -280,14 +277,15 @@ class RolePermissionEndpointIntegrationTest {
   void emptyingAHeldRolesPermissionsIs409ButEmptyingAnUnheldOneIsAllowed() throws Exception {
     UUID id = createRole();
     putPermissions(id, perm("GET", "/v1/held/**", null, null)).andExpect(status().isOk());
-    when(keycloak.usersInRole(nameOf(id))).thenReturn(List.of(UUID.randomUUID().toString())); // someone holds it in Keycloak
+    FakeRealm.Person holder = accounts().activeUser("perm-holder");
+    accounts().grant(holder, nameOf(id)); // someone holds it in Keycloak
 
     putPermissions(id)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("ROLE_IN_USE"));
     assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).hasSize(1);
 
-    when(keycloak.usersInRole(nameOf(id))).thenReturn(List.of()); // nobody holds it any more
+    holder.roles.remove(nameOf(id)); // nobody holds it any more
     putPermissions(id).andExpect(status().isOk());
     assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).isEmpty();
   }
@@ -316,14 +314,20 @@ class RolePermissionEndpointIntegrationTest {
   }
 
   @Test
-  void aKeycloakFailureAfterDeleteDoesNotFailTheDelete() throws Exception {
+  void aKeycloakFailureOnDeleteIs502AndNothingIsDeleted() throws Exception {
     UUID id = createRole();
-    putPermissions(id, perm("GET", "/v1/gone/**", null, null)).andExpect(status().isOk());
+    String name = nameOf(id);
+    putPermissions(id, perm("GET", "/v1/stay/**", null, null)).andExpect(status().isOk());
     doThrow(new SyncFailedException("down")).when(keycloak).deleteRole(anyString());
 
     mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/admin/v1/roles/" + id).with(token()))
-        .andExpect(status().isNoContent());
-    assertThat(roleRepository.existsById(id)).isFalse();
+        .andExpect(status().isBadGateway())
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+
+    // Keycloak is the last step, so its failure rolls the whole delete back: the role, its permission rows and the audit trail
+    assertThat(roleDirectory.findById(id)).isPresent();
+    assertThat(permissionRepository.findAllByPermissionName(name)).hasSize(1);
+    assertThat(auditActions()).doesNotContain("ROLE_DELETED");
   }
 
   @Test
@@ -348,7 +352,7 @@ class RolePermissionEndpointIntegrationTest {
                   .content("{\"name\":\"" + reserved + "\",\"displayName\":\"x\"}"))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.error.code").value("ROLE_NAME_RESERVED"));
-      assertThat(roleRepository.existsByName(reserved)).isFalse();
+      assertThat(roleDirectory.existsByName(reserved)).isFalse();
     }
   }
 

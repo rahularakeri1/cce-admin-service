@@ -134,9 +134,8 @@ empty — a user with no roles is allowed; duplicates in it are collapsed.
 
 No separate "send invite" step is exposed — creation handles it automatically.
 
-**Checks that run first — nothing is created.** In this order: body validation → every `roleId` exists in this service's `roles` table
-(`400`) → **every role already exists in Keycloak, in the configured pocket** (a read-only Keycloak call, `409 ROLE_NOT_SYNCED`; a role created
-in the Roles screen is created in Keycloak when it is saved or its permissions are saved, or by Re-sync). Username and email duplicates are
+**Checks that run first — nothing is created.** In this order: body validation → every `roleId` is a console role (`400 Unknown roleId`;
+roles live in Keycloak, so a role deleted there is simply unknown here). Username and email duplicates are
 decided by **Keycloak** when it is asked to create the account (`409 USERNAME_IN_USE` / `EMAIL_IN_USE`, any letter case).
 
 **Invitation email.** One action-token email covering both `VERIFY_EMAIL` and `UPDATE_PASSWORD` in
@@ -174,7 +173,6 @@ No email is sent in either `502` case: nobody gets a link to an account that is 
 | `400` | `VALIDATION_ERROR` — missing/invalid fields, malformed JSON, or an unknown `roleId` |
 | `409` | `EMAIL_IN_USE` — already in Keycloak (any letter case) |
 | `409` | `USERNAME_IN_USE` — already in Keycloak (any letter case) |
-| `409` | `ROLE_NOT_SYNCED` — a chosen role is not in Keycloak yet; open its Permissions tab and Save or Re-sync first |
 | `502` | `KEYCLOAK_SYNC_FAILED` — nothing was left behind (or, for the confirmed-account shape, only the reconciliation audit row) |
 
 All the endpoints below change Keycloak **only**, in an ordered list of steps (`KeycloakChangeSet`): if a step fails, the ones already
@@ -251,7 +249,6 @@ is a no-op (`200`, no Keycloak change, no audit row). Audits `USER_ROLES_UPDATED
 |---|---|
 | `400` | unknown `roleId` |
 | `409` | `SYSTEM_USER_IMMUTABLE` — the target is a system account |
-| `409` | `ROLE_NOT_SYNCED` — a role being **added** is not a Keycloak role (in the configured pocket) yet (checked before anything is changed); open its Permissions tab and Save or Re-sync first |
 | `409` | `LAST_SUPER_ADMIN` — removing `SUPER_ADMIN` from the only active holder |
 | `502` | `KEYCLOAK_SYNC_FAILED` — any Keycloak change already made was reversed (if that fails, `USER_SYNC_FAILED` is audited) |
 
@@ -312,7 +309,13 @@ A system account that was disabled out of band is restored by re-running `script
 | `DELETE` | `/:id` | Delete — guarded |
 | `GET` / `PUT` | `/:id/menus` | Read / replace the role's menu set |
 | `GET` / `PUT` | `/:id/permissions` | Read / replace the role's permission set |
-| `POST` | `/:id/sync` | Manually retry creating the role in Keycloak ("Re-sync") |
+| `POST` | `/:id/sync` | Re-save the role's definition in Keycloak ("Re-sync") |
+
+Since improve/keycloak-menus phase 6 **roles live in Keycloak, not in a database table** (see [design-keycloak-menus.md](design-keycloak-menus.md)).
+A console role is a Keycloak role (in the pocket `JWT_ROLES_CLAIM_PATH` names) carrying the attribute `cce_console_role=true`; Keycloak's own
+roles and any role made by hand have no such flag and are not listed (their names still count as taken). The role's **`id` is the Keycloak role
+id**; `displayName` is the Keycloak role description; `description`, `isSystem` and the times are attributes. Every read asks Keycloak, so
+**a Keycloak failure on create, update or delete is `502 KEYCLOAK_SYNC_FAILED` and nothing is recorded** (it used to be best effort).
 
 ### `POST /admin/v1/roles`
 
@@ -338,7 +341,9 @@ small). A malformed JSON body or a non-UUID `:id` in any path is also `400 VALID
 | Status | Cause |
 |---|---|
 | `400` | `VALIDATION_ERROR` — `name` not `UPPER_SNAKE_CASE` |
-| `409` | `DUPLICATE_ROLE_NAME` |
+| `409` | `DUPLICATE_ROLE_NAME` — a Keycloak role of that name exists (console role or not) |
+| `409` | `ROLE_NAME_RESERVED` — `api_permissions` already holds rows under that name |
+| `502` | `KEYCLOAK_SYNC_FAILED` — Keycloak could not create the role; nothing was created or audited (if only the audit write fails, the new Keycloak role is removed again) |
 
 ### `PUT /admin/v1/roles/:id`
 
@@ -346,17 +351,19 @@ Only `displayName` and `description` are accepted; a `name` field in the body, i
 ignored rather than rejected — keep the client from needing special-case handling for an otherwise
 uniform "replace this resource" shape. **Decided (Milestone 3):** ignore, not `400`. `displayName` is
 required; a blank `description` is stored as `null`. A system role (`is_system`) cannot be modified at
-all → `409 SYSTEM_ROLE_IMMUTABLE`.
+all → `409 SYSTEM_ROLE_IMMUTABLE`. `502 KEYCLOAK_SYNC_FAILED` if Keycloak cannot be updated (the role stays as it was).
 
 ### `DELETE /admin/v1/roles/:id`
 
-`204` with no body on success; its menus go with the role when the role is then deleted from Keycloak. Audits `ROLE_DELETED`.
+`204` with no body on success: the role's `api_permissions` rows and the audit row are written first, and the Keycloak role (its menus and
+assignments with it) is deleted **last**, in the same transaction — so if Keycloak fails the whole delete rolls back (`502`). Audits `ROLE_DELETED`.
 The system-role check runs first, then the in-use check.
 
 | Status | Cause |
 |---|---|
 | `409` | `ROLE_IN_USE` — one or more people still hold this role (Keycloak is asked who holds it) |
-| `409` | `SYSTEM_ROLE_IMMUTABLE` — `is_system = true` (e.g. `SUPER_ADMIN`) |
+| `409` | `SYSTEM_ROLE_IMMUTABLE` — `isSystem` is true (e.g. `SUPER_ADMIN`) |
+| `502` | `KEYCLOAK_SYNC_FAILED` — Keycloak could not delete the role; nothing was deleted |
 
 ### `GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`
 
@@ -367,8 +374,7 @@ A role's menus are kept **in Keycloak** (improve/keycloak-menus phase 3, see
 puts them in the login token of everyone holding the role.
 
 `GET` returns the role's menu keys, in catalog order (cross-reference against `GET /menus` for labels —
-`cce-admin-ui`'s Role Detail → Menus tab does exactly this, F-13). A role not (yet) created in Keycloak holds none.
-`PUT` replaces the full set.
+`cce-admin-ui`'s Role Detail → Menus tab does exactly this, F-13). `PUT` replaces the full set.
 
 ```json
 { "menuKeys": ["dashboard", "facilities"] }
@@ -440,11 +446,11 @@ then method:
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE` — `SUPER_ADMIN`'s permissions cannot be edited (removing `/admin/v1/**` would lock every admin out) |
 | `409` | `ROLE_IN_USE` — an **empty** set while people still hold the role (asked of Keycloak): they would lose all gateway access. An empty set is allowed once nobody holds the role |
-| `502` | `KEYCLOAK_SYNC_FAILED` — rows saved, the Keycloak role could not be created (Re-sync retries it) |
+| `502` | `KEYCLOAK_SYNC_FAILED` — rows saved, the Keycloak role definition could not be re-saved (Re-sync retries it) |
 
 ### `POST /admin/v1/roles/:id/sync`
 
-Retries creating this role in Keycloak (in the pocket `JWT_ROLES_CLAIM_PATH` names), without changing any row — the manual "Re-sync" action `cce-admin-ui` shows after a `KEYCLOAK_SYNC_FAILED` (F-14). `200` on success with the same `{ permissions, syncStatus: "SYNCED" }` shape as `PUT`, `502 KEYCLOAK_SYNC_FAILED` if it fails again. Changes no data, so it writes no audit row. Creating a role also creates it in Keycloak (best effort); deleting a role removes exactly that role from Keycloak (best effort); no other Keycloak role is ever deleted. gateway-service is not called (see [design-keycloak-users.md](design-keycloak-users.md)); the service account needs `manage-realm` (realm roles) or `manage-clients` (client roles) for this.
+Re-saves this role's definition (its description = display name) in Keycloak, without changing any row — the manual "Re-sync" action `cce-admin-ui` shows after a `KEYCLOAK_SYNC_FAILED` (F-14). Since the role already lives in Keycloak this is now a safety net rather than a repair. `200` on success with the same `{ permissions, syncStatus: "SYNCED" }` shape as `PUT`, `502 KEYCLOAK_SYNC_FAILED` if it fails. Changes no data, so it writes no audit row. Creating a role creates it in Keycloak, deleting a role removes exactly that role from Keycloak; no other Keycloak role is ever deleted. gateway-service is not called (see [design-keycloak-users.md](design-keycloak-users.md)); the service account needs `manage-realm` (realm roles) or `manage-clients` (client roles) for this.
 
 **There is no stored sync status.** The API does not keep one: `syncStatus` appears only on a response that follows a successful sync, and
 `cce-admin-ui` shows "status unknown" until the first Save or Re-sync in a session.

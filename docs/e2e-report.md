@@ -32,7 +32,7 @@ A browser click-through checklist is at the end of this page.
 2. **The same deployed file says the permission sync is off** ("CCE does not call it"). The console's role flow depends on it:
    saving a role's permissions calls the sync (a failed sync is `502 KEYCLOAK_SYNC_FAILED`), and creating a user with a role
    refuses a role that is not yet a Keycloak realm role (`409 ROLE_NOT_SYNCED`). Locally both work because the sync is on. **Not
-   verified against the real UAT or production gateway**; it must be checked there before relying on custom roles.
+   verified against the real UAT or production gateway**; it must be checked there before relying on custom roles. *(Later change: since improve/keycloak-menus phase 6 roles live in Keycloak, so `ROLE_NOT_SYNCED` no longer exists; this report keeps the wording of the run it describes.)*
 3. **The `/me` permission rows are what makes the sidebar load through the gateway** (F2). A role without
    `GET /admin/v1/me` and `GET /admin/v1/me/menus` is refused at the gateway, while the same calls straight to the admin
    service work — which is why the local setup (the Insights dev server bypasses the gateway) never shows it.

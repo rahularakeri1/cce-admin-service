@@ -2,6 +2,7 @@ package org.openphc.cce.admin.client;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Everything this service needs from Keycloak's Admin API. An interface so the service layer can be
@@ -10,9 +11,6 @@ import java.util.List;
  * out, or answers unexpectedly — a timeout is AMBIGUOUS (Keycloak may have acted anyway).
  */
 public interface KeycloakGateway {
-
-  /** @return the given names that do NOT exist as roles in the configured pocket (empty when all do) */
-  List<String> missingRoles(Collection<String> roleNames);
 
   /** Creates the role in the configured pocket if it is missing, or updates its description. Never deletes anything else. */
   void ensureRole(String roleName, String description);
@@ -77,6 +75,18 @@ public interface KeycloakGateway {
 
   // Menus (docs/design-keycloak-menus.md): a page is a client role on its console's client; a console role (in the configured
   // pocket) CONTAINS the menu roles it may see, so Keycloak adds them to the token by itself.
+
+  /** Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). */
+  List<KeycloakRole> listRoles();
+
+  /** One role of the pocket with its description and attributes, or empty if there is none by that name. */
+  java.util.Optional<KeycloakRole> findRole(String roleName);
+
+  /**
+   * Creates the role, or updates the existing one: description set, and attributes merged (a null value removes that
+   * attribute, any other attribute of the role is left alone). Returns the role as saved.
+   */
+  KeycloakRole saveRole(String roleName, String description, Map<String, String> attributes);
 
   /** Creates this client role on {@code clientId} if it is missing (its description is set on creation only). */
   void ensureClientRole(String clientId, String roleName, String description);

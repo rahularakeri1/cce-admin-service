@@ -23,8 +23,8 @@ The admin module serves tens of users. One source of truth for people beats a se
 | Which roles a person holds | **Keycloak** (role mappings, in the pocket named by `JWT_ROLES_CLAIM_PATH`) |
 | Extra facts about a person: facility scope, system user, invite/reset dates | **Keycloak user attributes** (admin-only, declared in the realm's User profile) |
 | Role definitions (the role exists) | **Keycloak**, written by this service — no gateway sync |
-| Role details: display name, description, system flag | `roles` table (this service) |
-| Role → menus | `menus`, `role_menus` (this service) |
+| Role details: display name, description, system flag | **Keycloak** role description + attributes (`cce_*`) since improve/keycloak-menus phase 6 — before that, the `roles` table |
+| Role → menus | **Keycloak** composite roles (improve/keycloak-menus phase 3) — before that, `menus`, `role_menus` |
 | Role → API rules | `api_permissions` (owned by gateway-service, written by this service) |
 | What happened | `admin_audit_log` (this service), actor stored as a snapshot |
 
