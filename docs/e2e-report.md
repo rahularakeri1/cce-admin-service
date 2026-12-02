@@ -178,12 +178,32 @@ A browser click-through checklist is at the end of this page.
 | info | after adding the client role, token has: `{'roles': ['E2E_S1_73F659']}` |
 | PASS | gateway B: with the client role on gateway-service the user is allowed |
 
+## Phase 6 re-run (improve/keycloak-users, Keycloak-only people)
+
+The sections above record the Milestone 11 run on `demo-client` (2026-11-27) and are kept as history. On the branch where people live only in
+Keycloak the runner was changed and run again (2026-12-01): **68 checks passed, 0 failed, 5 informational**, about 41 seconds, against the
+branch service on port 8095 and its own database `ccedb_kc` (the old `users` / `user_roles` tables were already dropped there, so the service demonstrably
+does not need them). Run it with `ADMIN=http://localhost:8095 DB_NAME=ccedb_kc GATEWAY_JAR=… python3 -I scripts/e2e/run_e2e.py` (see
+[developer-setup.md](developer-setup.md#end-to-end-run-milestone-11)). Per scenario: setup 4, S1 5, S2 6, S3 5, S4 4, S5 6, P5 14 (attributes, token claim,
+attention, audit snapshot — added in phase 5), S7 4, S8 6, S9 4, F1 3, F2 2, F4 2, Q3 3 passed; F3 (2), Q3 (2) and S6 (1) are informational.
+
+What changed in the runner:
+
+- **Bootstrap:** the driving `SUPER_ADMIN` is a Keycloak user holding the role — no database rows. The console's id for a person is their Keycloak id (checked in S2).
+- **S2 / S5:** "local users row + user_roles row exist" and "role assignments kept" now check Keycloak (the person holds the role, and still does after deactivation).
+- **F1 (was "Keycloak-only user is refused by `/me`, Q4"):** a person created directly in Keycloak with no role now gets `/me` `200` with no roles, is refused the management endpoints (`403`), and **is listed** in `GET /users` — no import step.
+- **S6 retired:** it stopped the gateway and expected `502` on saving permissions because the console called the gateway sync. This version never calls it, so the scenario is now an informational note.
+- **Cleanup:** it deletes the audit rows of the driving admin, the `E2E_*` roles and their rows, and **every Keycloak user the console created** (earlier runs left some behind because users created through the API were not tracked; those leftovers were removed by hand). The run ends with 0 leftover roles, permission rows and `e2e-*` Keycloak users.
+- **Service account:** the run needs `cce-admin-service` to hold `manage-realm` (roles are realm roles locally); without it S1/S3 fail with `HTTP 403` creating the role. The same applies after granting it: restart the service (cached token).
+
+The Q3 claim-path checks still pass unchanged: with the production claim path (client roles on `gateway-service`) a user holding only the realm role is refused by the gateway; the fix in this branch is that the service itself follows `JWT_ROLES_CLAIM_PATH` — shown in the phase 4 client-mode test, not by this runner, which runs the service in realm mode.
+
 ## How the run protects your data
 
 The runner creates only `e2e-*` users, `E2E_*` roles and their permission rows, removes them (and the audit rows they caused) at the end,
 turns `cce-admin-ui`'s direct-access-grants switch on for the run and puts it back to its original value, and finishes with
 a gateway reload so no test rows remain loaded. After the final run the leftover counts were 0 users, 0 roles and 0 permission rows.
-Scenario S6 stops the gateway on port 8090 for about a minute and restarts it with the same environment; use `--skip-s6` to leave it alone.
+Scenario S6 (Milestone 11 run) stopped the gateway on port 8090 for about a minute and restarted it with the same environment; it is retired in the phase 6 runner (see above).
 
 ## Browser click-through (manual)
 

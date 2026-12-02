@@ -11,8 +11,14 @@ import java.util.List;
  */
 public interface KeycloakGateway {
 
-  /** @return the given names that do NOT exist as realm roles (empty when all do) */
-  List<String> missingRealmRoles(Collection<String> roleNames);
+  /** @return the given names that do NOT exist as roles in the configured pocket (empty when all do) */
+  List<String> missingRoles(Collection<String> roleNames);
+
+  /** Creates the role in the configured pocket if it is missing, or updates its description. Never deletes anything else. */
+  void ensureRole(String roleName, String description);
+
+  /** Deletes this one role from the configured pocket (a missing role is ignored). */
+  void deleteRole(String roleName);
 
   /**
    * @return the new Keycloak user id
@@ -20,7 +26,8 @@ public interface KeycloakGateway {
    */
   String createUser(KeycloakUserSpec spec);
 
-  void assignRealmRoles(String keycloakUserId, Collection<String> roleNames);
+  /** Assigns these roles, in the configured pocket. */
+  void assignRoles(String keycloakUserId, Collection<String> roleNames);
 
   /**
    * Looks a user up by USERNAME — the one identifier that never changes (no keycloak_id is stored
@@ -38,8 +45,29 @@ public interface KeycloakGateway {
   /** Enables or disables the account (a disabled account cannot log in or refresh). */
   void setEnabled(String keycloakUserId, boolean enabled);
 
-  /** Removes exactly these realm roles (a name the user doesn't hold is ignored). */
-  void removeRealmRoles(String keycloakUserId, Collection<String> roleNames);
+  /** Removes exactly these roles, in the configured pocket (a name the user doesn't hold is ignored). */
+  void removeRoles(String keycloakUserId, Collection<String> roleNames);
+
+  /** Merges these attributes into the user (a null value removes that attribute); every other attribute is kept. */
+  void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes);
+
+  /** One person by Keycloak id, or empty. */
+  java.util.Optional<KeycloakUser> getUser(String keycloakUserId);
+
+  /** Everyone in the realm (up to 1000), in one call. */
+  List<KeycloakUser> listUsers();
+
+  /** The roles this person holds in the configured pocket. */
+  List<String> rolesOf(String keycloakUserId);
+
+  /** The Keycloak ids of everyone holding this role in the configured pocket (empty if the role does not exist). */
+  List<String> usersInRole(String roleName);
+
+  /** Deletes the account — used to undo a half-created user. */
+  void deleteUser(String keycloakUserId);
+
+  /** When the user's current password was set, if they have one. */
+  java.util.Optional<java.time.Instant> passwordCreatedAt(String keycloakUserId);
 
   /** Ends every session of the user, so already-issued refresh tokens stop working at once. */
   void logoutUser(String keycloakUserId);

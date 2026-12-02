@@ -14,9 +14,13 @@ import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.Keycloak;
 import org.keycloak.admin.client.KeycloakBuilder;
 import org.keycloak.admin.client.resource.RealmResource;
+import org.keycloak.admin.client.resource.RoleScopeResource;
+import org.keycloak.admin.client.resource.RolesResource;
+import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.openphc.cce.admin.config.KeycloakProperties;
+import org.openphc.cce.admin.config.RolePocket;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.springframework.stereotype.Component;
 
@@ -25,10 +29,13 @@ import org.springframework.stereotype.Component;
 public class AdminClientKeycloakGateway implements KeycloakGateway {
 
   private final KeycloakProperties props;
+  private final RolePocket pocket;
+  private volatile String roleClientUuid;
   private volatile Keycloak client;
 
-  public AdminClientKeycloakGateway(KeycloakProperties props) {
+  public AdminClientKeycloakGateway(KeycloakProperties props, RolePocket pocket) {
     this.props = props;
+    this.pocket = pocket;
   }
 
   private RealmResource realm() {
@@ -36,7 +43,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     if (k == null) {
       synchronized (this) {
         if (client == null) {
-          client = build();
+          client = buildClient(props);
         }
         k = client;
       }
@@ -44,7 +51,8 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     return k.realm(props.realm());
   }
 
-  private Keycloak build() {
+  /** Builds the Admin API client (also used by {@link KeycloakIdentityDirectory}). */
+  static Keycloak buildClient(KeycloakProperties props) {
     // Explicit timeouts: a hung Keycloak must become a 502, not a hung request holding a DB
     // transaction open (user creation keeps one open across the Keycloak calls).
     var http =
@@ -71,21 +79,114 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
         .build();
   }
 
+
+  /** The roles of the configured pocket: realm roles, or the roles of one client (JWT_ROLES_CLAIM_PATH). */
+  private RolesResource rolesResource(RealmResource realm) {
+    return pocket.kind() == RolePocket.Kind.REALM ? realm.roles() : realm.clients().get(roleClientUuid(realm)).roles();
+  }
+
+  private RoleScopeResource userScope(RealmResource realm, String keycloakUserId) {
+    var mappings = realm.users().get(keycloakUserId).roles();
+    return pocket.kind() == RolePocket.Kind.REALM ? mappings.realmLevel() : mappings.clientLevel(roleClientUuid(realm));
+  }
+
+  private String roleClientUuid(RealmResource realm) {
+    String uuid = roleClientUuid;
+    if (uuid == null) {
+      List<ClientRepresentation> found = realm.clients().findByClientId(pocket.clientId());
+      if (found.isEmpty()) {
+        throw new IllegalStateException("JWT_ROLES_CLAIM_PATH names client '" + pocket.clientId() + "', which does not exist");
+      }
+      uuid = found.get(0).getId();
+      roleClientUuid = uuid;
+    }
+    return uuid;
+  }
+
   @Override
-  public List<String> missingRealmRoles(Collection<String> roleNames) {
+  public List<String> missingRoles(Collection<String> roleNames) {
     List<String> missing = new ArrayList<>();
     try {
+      RolesResource roles = rolesResource(realm());
       for (String name : roleNames) {
         try {
-          realm().roles().get(name).toRepresentation();
+          roles.get(name).toRepresentation();
         } catch (NotFoundException e) {
           missing.add(name);
         }
       }
     } catch (RuntimeException e) {
-      throw failure("checking realm roles", e);
+      throw failure("checking roles (" + pocket + ")", e);
     }
     return missing;
+  }
+
+  @Override
+  public void ensureRole(String roleName, String description) {
+    try {
+      RolesResource roles = rolesResource(realm());
+      try {
+        RoleRepresentation existing = roles.get(roleName).toRepresentation();
+        if (description != null && !description.equals(existing.getDescription())) {
+          existing.setDescription(description);
+          roles.get(roleName).update(existing);
+        }
+      } catch (NotFoundException e) {
+        RoleRepresentation role = new RoleRepresentation();
+        role.setName(roleName);
+        role.setDescription(description);
+        roles.create(role);
+      }
+    } catch (RuntimeException e) {
+      throw failure("creating role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void deleteRole(String roleName) {
+    try {
+      rolesResource(realm()).deleteRole(roleName);
+    } catch (NotFoundException e) {
+      // already gone
+    } catch (RuntimeException e) {
+      throw failure("deleting role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void assignRoles(String keycloakUserId, Collection<String> roleNames) {
+    if (roleNames.isEmpty()) {
+      return;
+    }
+    try {
+      RealmResource realm = realm();
+      RolesResource roles = rolesResource(realm);
+      List<RoleRepresentation> reps = new ArrayList<>();
+      for (String name : roleNames) {
+        reps.add(roles.get(name).toRepresentation());
+      }
+      userScope(realm, keycloakUserId).add(reps);
+    } catch (RuntimeException e) {
+      throw failure("assigning roles (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void removeRoles(String keycloakUserId, Collection<String> roleNames) {
+    if (roleNames.isEmpty()) {
+      return;
+    }
+    try {
+      RealmResource realm = realm();
+      RolesResource roles = rolesResource(realm);
+      List<RoleRepresentation> reps = new ArrayList<>();
+      for (String name : roleNames) {
+        reps.add(roles.get(name).toRepresentation());
+      }
+      userScope(realm, keycloakUserId).remove(reps);
+    } catch (RuntimeException e) {
+      throw failure("removing roles (" + pocket + ")", e);
+    }
   }
 
   @Override
@@ -118,22 +219,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
-  @Override
-  public void assignRealmRoles(String keycloakUserId, Collection<String> roleNames) {
-    if (roleNames.isEmpty()) {
-      return;
-    }
-    try {
-      RealmResource realm = realm();
-      List<RoleRepresentation> roles = new ArrayList<>();
-      for (String name : roleNames) {
-        roles.add(realm.roles().get(name).toRepresentation());
-      }
-      realm.users().get(keycloakUserId).roles().realmLevel().add(roles);
-    } catch (RuntimeException e) {
-      throw failure("assigning realm roles", e);
-    }
-  }
 
   @Override
   public String findUserId(String username) {
@@ -182,21 +267,114 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
+
   @Override
-  public void removeRealmRoles(String keycloakUserId, Collection<String> roleNames) {
-    if (roleNames.isEmpty()) {
-      return;
+  public void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes) {
+    try {
+      var resource = realm().users().get(keycloakUserId);
+      UserRepresentation user = resource.toRepresentation();
+      java.util.Map<String, List<String>> merged =
+          user.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(user.getAttributes());
+      attributes.forEach(
+          (name, value) -> {
+            if (value == null) {
+              merged.remove(name);
+            } else {
+              merged.put(name, List.of(value));
+            }
+          });
+      user.setAttributes(merged);
+      resource.update(user);
+    } catch (RuntimeException e) {
+      throw failure("setting user attributes", e);
     }
+  }
+
+  @Override
+  public java.util.Optional<KeycloakUser> getUser(String keycloakUserId) {
+    try {
+      return java.util.Optional.of(toUser(realm().users().get(keycloakUserId).toRepresentation()));
+    } catch (NotFoundException e) {
+      return java.util.Optional.empty();
+    } catch (RuntimeException e) {
+      throw failure("reading the user", e);
+    }
+  }
+
+  @Override
+  public List<KeycloakUser> listUsers() {
+    try {
+      return realm().users().search("*", 0, 1000, false).stream().map(AdminClientKeycloakGateway::toUser).toList();
+    } catch (RuntimeException e) {
+      throw failure("reading users", e);
+    }
+  }
+
+  @Override
+  public List<String> rolesOf(String keycloakUserId) {
     try {
       RealmResource realm = realm();
-      List<RoleRepresentation> roles = new ArrayList<>();
-      for (String name : roleNames) {
-        roles.add(realm.roles().get(name).toRepresentation());
-      }
-      realm.users().get(keycloakUserId).roles().realmLevel().remove(roles);
+      return userScope(realm, keycloakUserId).listAll().stream().map(RoleRepresentation::getName).sorted().toList();
     } catch (RuntimeException e) {
-      throw failure("removing realm roles", e);
+      throw failure("reading the user's roles (" + pocket + ")", e);
     }
+  }
+
+  @Override
+  public List<String> usersInRole(String roleName) {
+    try {
+      return rolesResource(realm()).get(roleName).getUserMembers(0, 1000).stream().map(UserRepresentation::getId).toList();
+    } catch (NotFoundException e) {
+      return List.of();
+    } catch (RuntimeException e) {
+      throw failure("listing the holders of role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void deleteUser(String keycloakUserId) {
+    try (Response response = realm().users().delete(keycloakUserId)) {
+      if (response.getStatus() >= 300 && response.getStatus() != 404) {
+        throw new SyncFailedException("Keycloak refused to delete the user (HTTP " + response.getStatus() + ")");
+      }
+    } catch (SyncFailedException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw failure("deleting the user", e);
+    }
+  }
+
+  @Override
+  public java.util.Optional<java.time.Instant> passwordCreatedAt(String keycloakUserId) {
+    try {
+      return realm().users().get(keycloakUserId).credentials().stream()
+          .filter(c -> "password".equals(c.getType()) && c.getCreatedDate() != null)
+          .map(c -> java.time.Instant.ofEpochMilli(c.getCreatedDate()))
+          .max(java.util.Comparator.naturalOrder());
+    } catch (RuntimeException e) {
+      throw failure("reading the user's credentials", e);
+    }
+  }
+
+  private static KeycloakUser toUser(UserRepresentation u) {
+    java.util.Map<String, String> attributes = new java.util.HashMap<>();
+    if (u.getAttributes() != null) {
+      u.getAttributes().forEach((k, v) -> {
+        if (v != null && !v.isEmpty()) {
+          attributes.put(k, v.get(0));
+        }
+      });
+    }
+    return new KeycloakUser(
+        u.getId(),
+        u.getUsername(),
+        u.getEmail(),
+        u.getFirstName(),
+        u.getLastName(),
+        Boolean.TRUE.equals(u.isEnabled()),
+        Boolean.TRUE.equals(u.isEmailVerified()),
+        u.getCreatedTimestamp() == null ? null : java.time.Instant.ofEpochMilli(u.getCreatedTimestamp()),
+        attributes);
   }
 
   @Override

@@ -34,9 +34,10 @@ default:
 
 1. A **public** Keycloak client `cce-admin-ui` in the `cce` realm, redirect URI
    `http://localhost:3002/*`.
-2. A **confidential** service-account client for the backend (used by the Keycloak Admin REST client
-   in `client/`), with the Keycloak `manage-users` and `manage-realm` (or narrower, once scoped)
-   roles needed to create users and assign realm roles.
+2. A **confidential** service-account client `cce-admin-service` for the backend (used by the Keycloak Admin REST client
+   in `client/`), with these `realm-management` roles: `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus **`manage-realm`**
+   when roles are realm roles (the local default) — it is what lets the service create role definitions. Restart the service after changing them.
+3. The realm's user attributes and the `cce-profile` client scope: `python3 -I scripts/setup-realm-attributes.py` (idempotent). Required since phase 6: Keycloak refuses undeclared attributes.
 
 Neither exists in `k8s/seeds/cce-realm.json` yet — create both in the Keycloak admin console
 (`http://localhost:8081`) until someone adds them to that seed file.
@@ -46,8 +47,7 @@ Exit check for M0: log in to the Keycloak account console as a test admin user, 
 `api_permissions`) before writing this service's own migration against the same database.
 
 Locally, `cce-admin-ui` can proxy `/admin/v1/*` straight to `localhost:8085` via the Vite dev proxy.
-Stub the gateway sync call behind the `client/` interface so it can be a no-op or a mock server
-locally — there is no need to run `gateway-service` to develop this service end to end.
+This service no longer calls `gateway-service` (phase 4), so there is no need to run it to develop this service end to end; it is only needed to try gateway-level permissions.
 
 ## 2. Backend — `cce-admin-service`
 
@@ -66,13 +66,15 @@ port `8085`.
 | `JWT_AUDIENCE` | — | Must match `gateway-service` for the same realm |
 | `JWT_ROLES_CLAIM_PATH` | `realm_access.roles` | Confirm against the actually-configured realm — see [architecture-overview.md §9.2](architecture-overview.md#92-role-claim-path--confirm-before-keycloak-provisioning) before assuming the default is correct |
 | `KEYCLOAK_*` | — | Admin REST API credentials (service-account client) |
+
+> **Use your own database for this branch.** `DATABASE_URL` defaults to the shared demo `ccedb`, and **Flyway V7 migrates whatever it connects to** — for the Keycloak-only branch work on a copy (e.g. `createdb -T ccedb ccedb_kc`) and set `DATABASE_URL=jdbc:postgresql://localhost:5432/ccedb_kc` for the service **and for `mvn test`**.
 | `SPRING_PROFILES_ACTIVE` | — | With `prod` the service refuses to start unless `KEYCLOAK_ADMIN_CLIENT_SECRET` is set (Milestone 7); leave it unset locally |
 
-**Who may call what (Milestone 7).** The service decides on the caller's *database* roles (`user_roles`), so a
-local user with no role gets `403` on `/admin/v1/users`, `/roles` and `/menus` even though you call the service
-directly and the gateway is bypassed. Only `/me`, `/me/menus` and `/health` are open to any signed-in user. In
-integration tests make the caller with `testsupport/TestAccounts` (`superAdmin(...)` + `tokenFor(...)`): a token
-with just an `email` claim is a roleless user.
+**Who may call what (Milestone 7).** The service decides on the roles **Keycloak holds for the caller** (read on every request by the token's `sub`, in the pocket `JWT_ROLES_CLAIM_PATH` names; `user_roles` before phase 6), so a
+person with no console role gets `403` on `/admin/v1/users`, `/roles` and `/menus` even though you call the service
+directly and the gateway is bypassed. Only `/me`, `/me/menus` and `/health` are open to any signed-in, enabled user. In
+integration tests make the caller with `testsupport/TestAccounts` (`superAdmin(...)` + `tokenFor(...)`) over the in-memory Keycloak
+(`FakeRealm` / `FakeKeycloak` / `FakeIdentityDirectory`): a token's subject is a person's Keycloak id, and a person with no role is roleless. The real Keycloak path is covered by the end-to-end runner (below).
 
 Package layout, build order and testing approach: see
 [architecture-overview.md §6 and §8](architecture-overview.md#6-package-layout).
@@ -85,29 +87,25 @@ Suggested build order (PRD milestone notes):
    reviewer diff the columns against the data dictionary.
 3. Add a `@RestControllerAdvice` mapping domain exceptions to the error codes table in
    [api-reference.md](api-reference.md#error-codes) early — every later milestone depends on it.
-4. Add the JWT re-validation filter/converter that resolves the token's `email` claim to a local user
-   and enforces `ACTIVE` status (B-12) — see
-   [data-dictionary.md §1.1](data-dictionary.md#11-users--console-accounts) for why this is `email`
-   rather than `keycloak_id`/`sub`.
+4. Add the JWT re-validation filter/converter that resolves the token's `sub` to a Keycloak user
+   (via `IdentityDirectory`) and enforces `enabled` (B-12) — see
+   [data-dictionary.md §1.1](data-dictionary.md#11-users--removed-in-phase-6-people-live-in-keycloak) for where the old `users` fields live now.
 5. Wrap `keycloak-admin-client` behind a `KeycloakGateway` interface in `client/` so service tests
    can mock it without a running Keycloak.
 
 ### First admin (once per environment)
 
-After the service has started once (so Flyway has applied `V2__seed.sql`), create a user in the `cce`
+After `python3 -I scripts/setup-realm-attributes.py` has run (so the `cce_system` attribute is declared), create a user in the `cce`
 realm in Keycloak, then:
 
 ```bash
 scripts/bootstrap-admin.sh testadmin@example.com
 ```
 
-It creates the realm role `SUPER_ADMIN` if missing, assigns it to that Keycloak user, **enables** the
-Keycloak account, and inserts the matching local `users` / `user_roles` rows, flagging the user as a
-**system account** (`is_system`, read-only in the console — nobody can deactivate or edit it). Safe to
-re-run, which makes it the **recovery tool** too: if that admin is ever disabled out of band, run it again.
-Run it after the service has started once, so Flyway V3 has added the flag. Env overrides: `KC_URL`, `KC_REALM`,
-`KC_ADMIN`, `KC_ADMIN_PASSWORD`, `PSQL` (see the script header). Without the local row, every
-`/admin/v1/**` call returns `403` even though the Keycloak login succeeds.
+It creates the role `SUPER_ADMIN` if missing (in the pocket `JWT_ROLES_CLAIM_PATH` names: realm roles by default, client roles on the client for `resource_access.<client>.roles`), assigns it to that Keycloak user, **enables** the
+Keycloak account, and sets the Keycloak attribute `cce_system=true`, making it a **system account** (read-only in the console — nobody can deactivate or edit it). It only talks to Keycloak: there are no database rows (phase 6; before, it also inserted `users` / `user_roles` rows and needed `PSQL`). Safe to
+re-run, which makes it the **recovery tool** too: if that admin is ever disabled out of band, run it again. Env overrides: `KC_URL`, `KC_REALM`,
+`KC_ADMIN`, `KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH` (see the script header). The `SUPER_ADMIN` row in `roles` and its permission rows come from the Flyway seed, so start the service once as well.
 
 ## 3. Frontend — `cce-admin-ui`
 
@@ -163,7 +161,9 @@ SMTP_FROM=you@gmail.com scripts/setup-realm-smtp.sh        # Gmail needs an APP 
 From then on every user you create gets a real email, so only use addresses you own while testing. Switch
 back with `scripts/setup-local-mail.sh`. Details and other providers are in the script's header.
 
-### Running the gateway locally (needed for Permissions → sync)
+### Running the gateway locally (needed to try gateway-level permissions)
+
+Since phase 4 this service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway reads `api_permissions` **at startup** — restart it (or call its own `POST /api/permissions/sync-to-keycloak` by hand, which also deletes realm roles that have no permission rows) to apply a change. The notes below about the gateway sync describe `demo-client`.
 
 `gateway-service` is not in the compose stack, and its defaults point at another database and Keycloak.
 Build it once (`cd ../gateway-service && ./gradlew bootJar`), then:
@@ -204,17 +204,20 @@ or gateway-sync stub immediately visible as a stuck "pending" button rather than
 correct and isn't.
 
 Integration check (milestone E2E): run scenarios S1–S6 from the PRD §3 against the real local service
-— not against MSW — before considering the module done.
+— not against MSW — before considering the module done. Unit/integration tests: `DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn -o test` (stop any service you started on the same port first); the suite uses the in-memory Keycloak fake, so no Keycloak is needed (193 tests, phase 6).
 
 ### End-to-end run (Milestone 11)
 
 `scripts/e2e/run_e2e.py` runs S1–S9, the failure paths and the Q3 claim-path check against the real local stack and
 removes everything it creates. Python 3 standard library only; the gateway jar must be built and the stack running
-(Keycloak, Postgres, this service on 8085, the protocol service on 8091, the insights service on 8093):
+(Keycloak, Postgres, this service, the protocol service on 8091, the insights service on 8093):
 
 ```bash
-python3 -I scripts/e2e/run_e2e.py --json /tmp/e2e.json   # add --skip-s6 to leave the gateway on 8090 alone
+ADMIN=http://localhost:8095 DB_NAME=ccedb_kc GATEWAY_JAR=<path to gateway-service-0.0.1-SNAPSHOT.jar> \
+  python3 -I scripts/e2e/run_e2e.py --json /tmp/e2e.json
 ```
+
+`ADMIN` is the service under test (default `http://localhost:8085`) and `DB_NAME` the database that service uses (default `ccedb`; it is used for the runner's own cleanup and for the throw-away gateways). The runner needs `psql` access through the docker container `cce-local-postgres`. Scenario S6 (gateway sync failure) is retired: this service no longer calls the gateway sync. `--skip-s6` is still accepted and does nothing.
 
 It starts two throw-away gateways on 8190 and 8191, signs in test users through the `cce-admin-ui` client (the
 "direct access grants" switch is turned on for the run and restored), and exits non-zero on any failed check. The last

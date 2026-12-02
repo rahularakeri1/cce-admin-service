@@ -51,11 +51,6 @@ keycloak:
   invite-client-id: ${KEYCLOAK_INVITE_CLIENT_ID:cce-admin-ui}
   invite-redirect-uri: ${KEYCLOAK_INVITE_REDIRECT_URI:http://localhost:3002/}
 
-gateway:
-  # gateway-service's sync endpoint — see client/GatewaySyncClient. Local: scripts/run-gateway-local.sh
-  url: ${GATEWAY_URL:http://localhost:8090}
-  sync-timeout-seconds: ${GATEWAY_SYNC_TIMEOUT_SECONDS:20}
-
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
