@@ -14,9 +14,13 @@ import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.Keycloak;
 import org.keycloak.admin.client.KeycloakBuilder;
 import org.keycloak.admin.client.resource.RealmResource;
+import org.keycloak.admin.client.resource.RoleScopeResource;
+import org.keycloak.admin.client.resource.RolesResource;
+import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.openphc.cce.admin.config.KeycloakProperties;
+import org.openphc.cce.admin.config.RolePocket;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.springframework.stereotype.Component;
 
@@ -25,10 +29,13 @@ import org.springframework.stereotype.Component;
 public class AdminClientKeycloakGateway implements KeycloakGateway {
 
   private final KeycloakProperties props;
+  private final RolePocket pocket;
+  private volatile String roleClientUuid;
   private volatile Keycloak client;
 
-  public AdminClientKeycloakGateway(KeycloakProperties props) {
+  public AdminClientKeycloakGateway(KeycloakProperties props, RolePocket pocket) {
     this.props = props;
+    this.pocket = pocket;
   }
 
   private RealmResource realm() {
@@ -72,21 +79,114 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
         .build();
   }
 
+
+  /** The roles of the configured pocket: realm roles, or the roles of one client (JWT_ROLES_CLAIM_PATH). */
+  private RolesResource rolesResource(RealmResource realm) {
+    return pocket.kind() == RolePocket.Kind.REALM ? realm.roles() : realm.clients().get(roleClientUuid(realm)).roles();
+  }
+
+  private RoleScopeResource userScope(RealmResource realm, String keycloakUserId) {
+    var mappings = realm.users().get(keycloakUserId).roles();
+    return pocket.kind() == RolePocket.Kind.REALM ? mappings.realmLevel() : mappings.clientLevel(roleClientUuid(realm));
+  }
+
+  private String roleClientUuid(RealmResource realm) {
+    String uuid = roleClientUuid;
+    if (uuid == null) {
+      List<ClientRepresentation> found = realm.clients().findByClientId(pocket.clientId());
+      if (found.isEmpty()) {
+        throw new IllegalStateException("JWT_ROLES_CLAIM_PATH names client '" + pocket.clientId() + "', which does not exist");
+      }
+      uuid = found.get(0).getId();
+      roleClientUuid = uuid;
+    }
+    return uuid;
+  }
+
   @Override
-  public List<String> missingRealmRoles(Collection<String> roleNames) {
+  public List<String> missingRoles(Collection<String> roleNames) {
     List<String> missing = new ArrayList<>();
     try {
+      RolesResource roles = rolesResource(realm());
       for (String name : roleNames) {
         try {
-          realm().roles().get(name).toRepresentation();
+          roles.get(name).toRepresentation();
         } catch (NotFoundException e) {
           missing.add(name);
         }
       }
     } catch (RuntimeException e) {
-      throw failure("checking realm roles", e);
+      throw failure("checking roles (" + pocket + ")", e);
     }
     return missing;
+  }
+
+  @Override
+  public void ensureRole(String roleName, String description) {
+    try {
+      RolesResource roles = rolesResource(realm());
+      try {
+        RoleRepresentation existing = roles.get(roleName).toRepresentation();
+        if (description != null && !description.equals(existing.getDescription())) {
+          existing.setDescription(description);
+          roles.get(roleName).update(existing);
+        }
+      } catch (NotFoundException e) {
+        RoleRepresentation role = new RoleRepresentation();
+        role.setName(roleName);
+        role.setDescription(description);
+        roles.create(role);
+      }
+    } catch (RuntimeException e) {
+      throw failure("creating role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void deleteRole(String roleName) {
+    try {
+      rolesResource(realm()).deleteRole(roleName);
+    } catch (NotFoundException e) {
+      // already gone
+    } catch (RuntimeException e) {
+      throw failure("deleting role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void assignRoles(String keycloakUserId, Collection<String> roleNames) {
+    if (roleNames.isEmpty()) {
+      return;
+    }
+    try {
+      RealmResource realm = realm();
+      RolesResource roles = rolesResource(realm);
+      List<RoleRepresentation> reps = new ArrayList<>();
+      for (String name : roleNames) {
+        reps.add(roles.get(name).toRepresentation());
+      }
+      userScope(realm, keycloakUserId).add(reps);
+    } catch (RuntimeException e) {
+      throw failure("assigning roles (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public void removeRoles(String keycloakUserId, Collection<String> roleNames) {
+    if (roleNames.isEmpty()) {
+      return;
+    }
+    try {
+      RealmResource realm = realm();
+      RolesResource roles = rolesResource(realm);
+      List<RoleRepresentation> reps = new ArrayList<>();
+      for (String name : roleNames) {
+        reps.add(roles.get(name).toRepresentation());
+      }
+      userScope(realm, keycloakUserId).remove(reps);
+    } catch (RuntimeException e) {
+      throw failure("removing roles (" + pocket + ")", e);
+    }
   }
 
   @Override
@@ -119,22 +219,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
-  @Override
-  public void assignRealmRoles(String keycloakUserId, Collection<String> roleNames) {
-    if (roleNames.isEmpty()) {
-      return;
-    }
-    try {
-      RealmResource realm = realm();
-      List<RoleRepresentation> roles = new ArrayList<>();
-      for (String name : roleNames) {
-        roles.add(realm.roles().get(name).toRepresentation());
-      }
-      realm.users().get(keycloakUserId).roles().realmLevel().add(roles);
-    } catch (RuntimeException e) {
-      throw failure("assigning realm roles", e);
-    }
-  }
 
   @Override
   public String findUserId(String username) {
@@ -183,22 +267,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
-  @Override
-  public void removeRealmRoles(String keycloakUserId, Collection<String> roleNames) {
-    if (roleNames.isEmpty()) {
-      return;
-    }
-    try {
-      RealmResource realm = realm();
-      List<RoleRepresentation> roles = new ArrayList<>();
-      for (String name : roleNames) {
-        roles.add(realm.roles().get(name).toRepresentation());
-      }
-      realm.users().get(keycloakUserId).roles().realmLevel().remove(roles);
-    } catch (RuntimeException e) {
-      throw failure("removing realm roles", e);
-    }
-  }
 
   @Override
   public void logoutUser(String keycloakUserId) {

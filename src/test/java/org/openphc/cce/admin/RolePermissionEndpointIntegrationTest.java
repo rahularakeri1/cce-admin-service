@@ -1,5 +1,11 @@
 package org.openphc.cce.admin;
 
+import static org.mockito.Mockito.doNothing;
+
+import static org.mockito.Mockito.doThrow;
+
+import static org.mockito.ArgumentMatchers.anyString;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,8 +28,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.client.GatewaySyncClient;
-import org.openphc.cce.admin.client.GatewaySyncResult;
+import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.entity.ApiPermission;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.entity.User;
@@ -53,15 +58,13 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class RolePermissionEndpointIntegrationTest {
 
-  private static final GatewaySyncResult OK = new GatewaySyncResult(8, 0, 0, List.of(), "ok");
-
   @Autowired private MockMvc mockMvc;
   @Autowired private RoleRepository roleRepository;
   @Autowired private ApiPermissionRepository permissionRepository;
   @Autowired private UserRepository userRepository;
   @Autowired private UserRoleRepository userRoleRepository;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @MockBean private GatewaySyncClient gateway;
+  @MockBean private KeycloakGateway keycloak; // never talk to a real Keycloak from these tests
 
   private User actor;
   private final List<UUID> roleIds = new ArrayList<>();
@@ -70,8 +73,7 @@ class RolePermissionEndpointIntegrationTest {
 
   @BeforeEach
   void setUp() {
-    reset(gateway);
-    when(gateway.sync()).thenReturn(OK);
+    reset(keycloak);
     actor = accounts().superAdmin("perm-test-actor");
   }
 
@@ -119,6 +121,7 @@ class RolePermissionEndpointIntegrationTest {
     UUID id = UUID.fromString(JsonPath.read(body, "$.data.id"));
     roleIds.add(id);
     roleNames.add(name);
+    org.mockito.Mockito.clearInvocations(keycloak); // creating a role also creates it in Keycloak; tests count what they do next
     return id;
   }
 
@@ -163,7 +166,7 @@ class RolePermissionEndpointIntegrationTest {
     assertThat(rows).hasSize(2);
     assertThat(rows).extracting(ApiPermission::getHttpMethod).containsExactlyInAnyOrder("GET", "POST");
     assertThat(rows.get(0).getCreatedAt()).isNotNull();
-    verify(gateway, times(1)).sync();
+    verify(keycloak, times(1)).ensureRole(nameOf(id), "Perm test"); // the role exists in Keycloak
     assertThat(auditActions()).contains("ROLE_PERMISSIONS_UPDATED");
   }
 
@@ -186,7 +189,7 @@ class RolePermissionEndpointIntegrationTest {
   @Test
   void aSyncFailureReturns502ButTheRowsAndAuditStayCommitted() throws Exception {
     UUID id = createRole();
-    when(gateway.sync()).thenThrow(new SyncFailedException("gateway down"));
+    doThrow(new SyncFailedException("gateway down")).when(keycloak).ensureRole(anyString(), any());
 
     putPermissions(id, perm("GET", "/v1/keep/**", null, null))
         .andExpect(status().isBadGateway())
@@ -202,12 +205,12 @@ class RolePermissionEndpointIntegrationTest {
   @Test
   void reSyncRunsTheSyncWithoutTouchingRowsAndRecoversFromAFailure() throws Exception {
     UUID id = createRole();
-    when(gateway.sync()).thenThrow(new SyncFailedException("down"));
+    doThrow(new SyncFailedException("down")).when(keycloak).ensureRole(anyString(), any());
     putPermissions(id, perm("GET", "/v1/x/**", null, null)).andExpect(status().isBadGateway());
     long rowsBefore = permissionRepository.findAllByPermissionName(nameOf(id)).size();
     int auditBefore = auditActions().size();
 
-    doReturn(OK).when(gateway).sync(); // gateway is back (when(...) would re-throw the old stub)
+    doNothing().when(keycloak).ensureRole(anyString(), any()); // Keycloak is back
     mockMvc
         .perform(post("/admin/v1/roles/" + id + "/sync").with(token()))
         .andExpect(status().isOk())
@@ -220,26 +223,12 @@ class RolePermissionEndpointIntegrationTest {
   @Test
   void reSyncThatFailsAgainIs502() throws Exception {
     UUID id = createRole();
-    when(gateway.sync()).thenThrow(new SyncFailedException("still down"));
+    doThrow(new SyncFailedException("still down")).when(keycloak).ensureRole(anyString(), any());
 
     mockMvc
         .perform(post("/admin/v1/roles/" + id + "/sync").with(token()))
         .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
-  }
-
-  @Test
-  void aPartialSyncNamingThisRoleIsA502ButNamingOnlyOthersIsFine() throws Exception {
-    UUID id = createRole();
-    String name = nameOf(id);
-
-    when(gateway.sync()).thenReturn(new GatewaySyncResult(7, 1, 0, List.of(name), "partial"));
-    putPermissions(id, perm("GET", "/v1/p/**", null, null)).andExpect(status().isBadGateway());
-
-    when(gateway.sync()).thenReturn(new GatewaySyncResult(7, 1, 0, List.of("SOME_OTHER_ROLE"), "partial"));
-    putPermissions(id, perm("GET", "/v1/p/**", null, null))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.syncStatus").value("SYNCED"));
   }
 
   @Test
@@ -273,7 +262,7 @@ class RolePermissionEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
     assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).isEmpty();
-    verify(gateway, never()).sync();
+    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -288,7 +277,7 @@ class RolePermissionEndpointIntegrationTest {
             perm("GET", "", null, null))) {
       putPermissions(id, bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
-    verify(gateway, never()).sync();
+    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -301,7 +290,7 @@ class RolePermissionEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("SYSTEM_ROLE_IMMUTABLE"));
 
     assertThat(permissionRepository.findAllByPermissionName("SUPER_ADMIN")).hasSize((int) before);
-    verify(gateway, never()).sync();
+    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -328,28 +317,28 @@ class RolePermissionEndpointIntegrationTest {
     mockMvc.perform(get("/admin/v1/roles/" + nobody + "/permissions").with(token())).andExpect(status().isNotFound());
     putPermissions(nobody, perm("GET", "/a", null, null)).andExpect(status().isNotFound());
     mockMvc.perform(post("/admin/v1/roles/" + nobody + "/sync").with(token())).andExpect(status().isNotFound());
-    verify(gateway, never()).sync();
+    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
-  void deletingARoleAlsoRemovesItsPermissionRowsAndTriggersASync() throws Exception {
+  void deletingARoleAlsoRemovesItsPermissionRowsAndItsKeycloakRole() throws Exception {
     UUID id = createRole();
     String name = nameOf(id);
     putPermissions(id, perm("GET", "/v1/gone/**", null, null)).andExpect(status().isOk());
-    org.mockito.Mockito.clearInvocations(gateway);
+    org.mockito.Mockito.clearInvocations(keycloak);
 
     mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/admin/v1/roles/" + id).with(token()))
         .andExpect(status().isNoContent());
 
     assertThat(permissionRepository.findAllByPermissionName(name)).isEmpty();
-    verify(gateway, times(1)).sync();
+    verify(keycloak, times(1)).deleteRole(name); // exactly this role, nothing else
   }
 
   @Test
-  void aFailedSyncAfterDeleteDoesNotFailTheDelete() throws Exception {
+  void aKeycloakFailureAfterDeleteDoesNotFailTheDelete() throws Exception {
     UUID id = createRole();
     putPermissions(id, perm("GET", "/v1/gone/**", null, null)).andExpect(status().isOk());
-    when(gateway.sync()).thenThrow(new SyncFailedException("down"));
+    doThrow(new SyncFailedException("down")).when(keycloak).deleteRole(anyString());
 
     mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/admin/v1/roles/" + id).with(token()))
         .andExpect(status().isNoContent());
@@ -357,13 +346,14 @@ class RolePermissionEndpointIntegrationTest {
   }
 
   @Test
-  void deletingARoleWithNoPermissionRowsDoesNotBotherGateway() throws Exception {
+  void deletingARoleWithNoPermissionRowsStillRemovesExactlyThatRoleFromKeycloak() throws Exception {
     UUID id = createRole();
-    org.mockito.Mockito.clearInvocations(gateway);
+    String name = nameOf(id); // before the delete: afterwards the role is gone
+    org.mockito.Mockito.clearInvocations(keycloak);
 
     mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/admin/v1/roles/" + id).with(token()))
         .andExpect(status().isNoContent());
-    verify(gateway, never()).sync();
+    verify(keycloak, times(1)).deleteRole(name);
   }
 
   @Test

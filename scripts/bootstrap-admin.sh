@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Provisions the FIRST SUPER_ADMIN for an environment. Idempotent — safe to re-run.
 #
-#   1. Ensures the Keycloak realm role SUPER_ADMIN exists (gateway-service's
-#      /api/permissions/sync-to-keycloak normally creates it; this covers environments where
-#      gateway isn't running yet — it's the chicken-and-egg case in architecture-overview.md §9.4).
+#   1. Ensures the Keycloak role SUPER_ADMIN exists (in the pocket JWT_ROLES_CLAIM_PATH names). This service
+#      creates roles itself since improve/keycloak-users phase 4; gateway-service's sync is no longer used. It is
+#      the chicken-and-egg case in architecture-overview.md §9.4: the first admin must exist before the console can run.
 #   2. Assigns that realm role to an EXISTING Keycloak user (create the user in Keycloak first).
 #   3. Inserts the matching local users row (status ACTIVE) and the user_roles link, so the
 #      admin-service filter lets that person in.

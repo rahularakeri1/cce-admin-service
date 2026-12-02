@@ -9,7 +9,7 @@ import org.openphc.cce.admin.dto.PermissionResponse;
 import org.openphc.cce.admin.dto.PermissionsResponse;
 import org.openphc.cce.admin.dto.ReplacePermissionsRequest;
 import org.openphc.cce.admin.security.CurrentUserProvider;
-import org.openphc.cce.admin.service.GatewaySyncService;
+import org.openphc.cce.admin.service.KeycloakRoleProvisioner;
 import org.openphc.cce.admin.service.RolePermissionService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,13 +29,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class RolePermissionController {
 
   private final RolePermissionService permissionService;
-  private final GatewaySyncService syncService;
+  private final KeycloakRoleProvisioner provisioner;
   private final CurrentUserProvider currentUser;
 
   public RolePermissionController(
-      RolePermissionService permissionService, GatewaySyncService syncService, CurrentUserProvider currentUser) {
+      RolePermissionService permissionService, KeycloakRoleProvisioner provisioner, CurrentUserProvider currentUser) {
     this.permissionService = permissionService;
-    this.syncService = syncService;
+    this.provisioner = provisioner;
     this.currentUser = currentUser;
   }
 
@@ -50,15 +50,15 @@ public class RolePermissionController {
       @PathVariable UUID id, @Valid @RequestBody ReplacePermissionsRequest body, HttpServletRequest request) {
     RolePermissionService.Saved saved =
         permissionService.replace(id, body.permissions(), currentUser.get().id(), request.getRemoteAddr());
-    syncService.syncFor(saved.roleName()); // throws SyncFailedException -> 502, rows already committed
+    provisioner.ensure(saved.roleName()); // the role exists in Keycloak; SyncFailedException -> 502, rows already committed
     return ApiResponse.of(PermissionsResponse.of(saved.permissions()).synced());
   }
 
-  /** Re-runs the sync without touching any row — the manual "Re-sync" (scenario S6). */
+  /** Retries creating the role in Keycloak without touching any row — the manual "Re-sync" (scenario S6). */
   @PostMapping("/sync")
   public ApiResponse<PermissionsResponse> resync(@PathVariable UUID id) {
     String roleName = permissionService.roleName(id);
-    syncService.syncFor(roleName);
+    provisioner.ensure(roleName);
     return ApiResponse.of(PermissionsResponse.of(permissionService.get(id)).synced());
   }
 }

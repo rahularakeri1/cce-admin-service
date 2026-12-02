@@ -227,7 +227,7 @@ public class UserManagementService {
     List<String> removed = removedIds.stream().map(names::get).sorted().toList();
 
     // Read-only Keycloak check before anything is written (same rule as creation).
-    List<String> missing = added.isEmpty() ? List.of() : keycloak.missingRealmRoles(added);
+    List<String> missing = added.isEmpty() ? List.of() : keycloak.missingRoles(added);
     if (!missing.isEmpty()) {
       throw ConflictException.roleNotSynced(missing);
     }
@@ -259,10 +259,10 @@ public class UserManagementService {
           KeycloakChangeSet changes = new KeycloakChangeSet();
           // ONLY the delta is touched in Keycloak — a sixth role is one assign call, not six.
           if (!added.isEmpty()) {
-            changes.add("assign " + added, () -> keycloak.assignRealmRoles(kcId, added), () -> keycloak.removeRealmRoles(kcId, added));
+            changes.add("assign " + added, () -> keycloak.assignRoles(kcId, added), () -> keycloak.removeRoles(kcId, added));
           }
           if (!removed.isEmpty()) {
-            changes.add("remove " + removed, () -> keycloak.removeRealmRoles(kcId, removed), () -> keycloak.assignRealmRoles(kcId, removed));
+            changes.add("remove " + removed, () -> keycloak.removeRoles(kcId, removed), () -> keycloak.assignRoles(kcId, removed));
           }
           return changes;
         });
