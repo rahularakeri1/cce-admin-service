@@ -75,7 +75,7 @@ class RoleBootstrapIntegrationTest {
 
     Role r = directory.findByName("SUPER_ADMIN").orElseThrow();
     assertThat(r.isSystem()).isTrue();
-    assertThat(r.getDisplayName()).isEqualTo("Super admin"); // what was there stays
+    assertThat(realm.role("SUPER_ADMIN").description).isEqualTo("Super admin"); // Keycloak's own field is left as it was
     assertThat(holder.roles).containsExactly("SUPER_ADMIN");
   }
 
@@ -94,6 +94,18 @@ class RoleBootstrapIntegrationTest {
     assertThat(a.getUpdatedAt().toInstant()).isEqualTo(java.time.Instant.parse("2026-02-03T04:05:06Z"));
     Role b = directory.findByName(tag + "_B").orElseThrow();
     assertThat(b.getDescription()).isNull();
+  }
+
+  @Test
+  void theOldRowsDisplayNameWinsOverTextAnotherToolWroteIntoKeycloaksDescription() {
+    // like the local realm: the gateway's permission sync had put "Allows N operations: ..." into the role's description
+    realm.addRole(tag + "_G").description = "Allows 2 operations: GET /x, POST /y";
+    insertOldRow(tag + "_G", "Role G", "about G", false);
+
+    bootstrap.run();
+
+    assertThat(directory.findByName(tag + "_G")).get().extracting(Role::getDisplayName).isEqualTo("Role G");
+    assertThat(realm.role(tag + "_G").description).isEqualTo("Allows 2 operations: GET /x, POST /y");
   }
 
   @Test

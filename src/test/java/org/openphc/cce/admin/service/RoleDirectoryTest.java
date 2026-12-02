@@ -39,8 +39,11 @@ class RoleDirectoryTest {
     assertThat(created.getCreatedAt()).isAfter(OffsetDateTime.now().minusMinutes(1));
 
     FakeRealm.RealmRole stored = realm.role("FACILITY_ADMIN");
-    assertThat(stored.description).isEqualTo("Facility Admin"); // the display name is the Keycloak description
-    assertThat(stored.attributes).containsEntry("cce_console_role", "true").containsEntry("cce_system", "false");
+    assertThat(stored.description).isEqualTo("Facility Admin"); // Keycloak's description kept equal, for its own console
+    assertThat(stored.attributes)
+        .containsEntry("cce_console_role", "true")
+        .containsEntry("cce_system", "false")
+        .containsEntry("cce_display_name", "Facility Admin");
     assertThat(directory.findByName("FACILITY_ADMIN")).get().extracting(Role::getId).isEqualTo(created.getId());
     assertThat(directory.findById(created.getId())).isPresent();
   }
@@ -121,13 +124,47 @@ class RoleDirectoryTest {
   }
 
   @Test
-  void ensureFlagsAPlainRoleKeepingItsDescriptionAsTheDisplayName() {
-    realm.addRole("HAND_MADE").description = "Made in Keycloak";
+  void ensureFlagsAPlainRoleWithTheCallersDisplayNameAndLeavesKeycloaksDescriptionAlone() {
+    realm.addRole("HAND_MADE").description = "Allows 3 operations: GET /x, ..."; // text another tool (the gateway sync) wrote
 
-    boolean changed = directory.ensureConsoleRole("HAND_MADE", "Other name", "text", false, null, null);
+    boolean changed = directory.ensureConsoleRole("HAND_MADE", "Hand Made", "text", false, null, null);
 
     assertThat(changed).isTrue();
-    assertThat(directory.findByName("HAND_MADE")).get().extracting(Role::getDisplayName).isEqualTo("Made in Keycloak");
+    assertThat(directory.findByName("HAND_MADE")).get().extracting(Role::getDisplayName).isEqualTo("Hand Made");
+    assertThat(realm.role("HAND_MADE").description).isEqualTo("Allows 3 operations: GET /x, ...");
+  }
+
+  @Test
+  void aTextWrittenIntoKeycloaksDescriptionLaterNeverBecomesTheDisplayName() {
+    directory.create("STABLE", "Stable Name", null);
+    realm.role("STABLE").description = "Allows 9 operations: DELETE /admin/v1/**, ..."; // e.g. the gateway's permission sync
+
+    assertThat(directory.findByName("STABLE")).get().extracting(Role::getDisplayName).isEqualTo("Stable Name");
+  }
+
+  @Test
+  void aRoleFlaggedByHandWithoutADisplayNameFallsBackToKeycloaksDescription() {
+    FakeRealm.RealmRole r = realm.addRole("BY_HAND");
+    r.description = "Described in Keycloak";
+    r.attributes.put("cce_console_role", "true");
+
+    assertThat(directory.findByName("BY_HAND")).get().extracting(Role::getDisplayName).isEqualTo("Described in Keycloak");
+  }
+
+  @Test
+  void ensureFillsAMissingDisplayNameOnAnAlreadyFlaggedRoleAndThenSettles() {
+    FakeRealm.RealmRole r = realm.addRole("HALF");
+    r.description = "Allows 2 operations";
+    r.attributes.put("cce_console_role", "true");
+    r.attributes.put("cce_system", "false");
+    r.attributes.put("cce_description", "long text");
+    r.attributes.put("cce_created_at", "2026-01-02T03:04:05Z");
+
+    assertThat(directory.ensureConsoleRole("HALF", "Half Done", "other text", false, null, null)).isTrue();
+
+    assertThat(r.attributes).containsEntry("cce_display_name", "Half Done").containsEntry("cce_description", "long text");
+    assertThat(r.description).isEqualTo("Allows 2 operations");
+    assertThat(directory.ensureConsoleRole("HALF", "Half Done", "other text", false, null, null)).isFalse();
   }
 
   @Test

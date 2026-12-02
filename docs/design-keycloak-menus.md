@@ -95,8 +95,8 @@ Both consoles already renew silently (`updateToken(70)` every 60 s), so a renewa
 | `roles` | **moved to Keycloak (step 2, phase 6, built)**, table dropped by V10 in phase 7 — see below |
 
 **Step 2 — `roles` into Keycloak** (optional, decided separately after step 1; **built in phase 6** on the stacked branch, not merged).
-Its columns became: name → the Keycloak role name; display name → the role **description**; long description, `is_system`
-(`cce_system=true`, as for system users), created / updated → role attributes (`cce_description`, `cce_system`, `cce_created_at`,
+Its columns became: name → the Keycloak role name; display name, long description, `is_system`
+(`cce_system=true`, as for system users), created / updated → role attributes (`cce_display_name`, `cce_description`, `cce_system`, `cce_created_at`,
 `cce_updated_at` — kept as attributes rather than moved to the audit log, so the role screens look the same); "this is a console role" →
 attribute `cce_console_role=true`, so Keycloak's own roles (`default-roles-cce`, `offline_access`, `INSIGHTS_READ`, …) stay ignored; `id` →
 the Keycloak role id (ids of copied roles change). Cost: every Roles screen reads Keycloak (about one more Keycloak call per request; one

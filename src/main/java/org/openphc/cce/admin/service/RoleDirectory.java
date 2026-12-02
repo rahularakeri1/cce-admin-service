@@ -20,8 +20,10 @@ import org.springframework.stereotype.Component;
  * Keycloak role of the configured pocket that carries the attribute {@code cce_console_role=true}; Keycloak's own roles
  * ({@code default-roles-cce}, {@code offline_access}, …) and any role made by hand have no such flag and are ignored.
  *
- * <p>Where each field lives: the display name is the Keycloak role's description (so it reads well in Keycloak's console too);
- * the longer description, the system flag and the created/updated times are attributes. A Keycloak failure is a
+ * <p>Where each field lives: all of it in attributes of the console's own ({@code cce_display_name}, {@code cce_description},
+ * {@code cce_system}, {@code cce_created_at}, {@code cce_updated_at}). Keycloak's own description field is only kept equal to the
+ * display name on create/update so the role reads well in Keycloak's console — it is never read back, because other tools (the
+ * gateway's permission sync) write their own text there. A Keycloak failure is a
  * {@code SyncFailedException} (502). Reads call Keycloak every time, like the other per-request checks.
  */
 @Component
@@ -29,6 +31,7 @@ public class RoleDirectory {
 
   public static final String ATTR_CONSOLE_ROLE = "cce_console_role";
   public static final String ATTR_SYSTEM = "cce_system";
+  public static final String ATTR_DISPLAY_NAME = "cce_display_name";
   public static final String ATTR_DESCRIPTION = "cce_description";
   public static final String ATTR_CREATED_AT = "cce_created_at";
   public static final String ATTR_UPDATED_AT = "cce_updated_at";
@@ -79,6 +82,7 @@ public class RoleDirectory {
     Map<String, String> attrs = new LinkedHashMap<>();
     attrs.put(ATTR_CONSOLE_ROLE, "true");
     attrs.put(ATTR_SYSTEM, "false");
+    attrs.put(ATTR_DISPLAY_NAME, displayName);
     attrs.put(ATTR_DESCRIPTION, description);
     attrs.put(ATTR_CREATED_AT, now);
     attrs.put(ATTR_UPDATED_AT, now);
@@ -88,39 +92,56 @@ public class RoleDirectory {
   /** Changes display name and description of an existing console role (name, system flag and created time stay). */
   public Role update(String name, String displayName, String description) {
     Map<String, String> attrs = new HashMap<>();
+    attrs.put(ATTR_DISPLAY_NAME, displayName);
     attrs.put(ATTR_DESCRIPTION, description);
     attrs.put(ATTR_UPDATED_AT, OffsetDateTime.now().toString());
     return toRole(keycloak.saveRole(name, displayName, attrs));
   }
 
   /**
-   * Makes sure a role exists and is flagged as a console role, without overwriting what is already set (startup: SUPER_ADMIN,
-   * and the one-time copy of the old roles table). Returns true if it had to change anything.
+   * Makes sure a role exists, is flagged as a console role with the given system flag, and has its display name, description and
+   * times set — filling in only what is missing, never overwriting what is already set (startup: SUPER_ADMIN, and the one-time copy
+   * of the old roles table, whose display names must not be replaced by whatever text Keycloak's description field holds).
+   * Returns true if it had to change anything.
    */
   public boolean ensureConsoleRole(
       String name, String displayName, String description, boolean system, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
     Optional<KeycloakRole> existing = keycloak.findRole(name);
-    if (existing.isPresent() && isConsoleRole(existing.get()) && system == "true".equals(existing.get().attribute(ATTR_SYSTEM))) {
-      return false;
-    }
     Map<String, String> attrs = new LinkedHashMap<>();
-    attrs.put(ATTR_CONSOLE_ROLE, "true");
-    attrs.put(ATTR_SYSTEM, String.valueOf(system));
-    if (existing.isEmpty() || existing.get().attribute(ATTR_DESCRIPTION) == null) {
+    if (existing.isEmpty() || !isConsoleRole(existing.get())) {
+      attrs.put(ATTR_CONSOLE_ROLE, "true");
+    }
+    if (existing.isEmpty() || system != "true".equals(existing.get().attribute(ATTR_SYSTEM))) {
+      attrs.put(ATTR_SYSTEM, String.valueOf(system));
+    }
+    if (existing.isEmpty() || isMissing(existing.get(), ATTR_DISPLAY_NAME)) {
+      attrs.put(ATTR_DISPLAY_NAME, displayName);
+    }
+    if (description != null && (existing.isEmpty() || isMissing(existing.get(), ATTR_DESCRIPTION))) {
       attrs.put(ATTR_DESCRIPTION, description);
     }
-    if (existing.isEmpty() || existing.get().attribute(ATTR_CREATED_AT) == null) {
+    if (existing.isEmpty() || isMissing(existing.get(), ATTR_CREATED_AT)) {
       attrs.put(ATTR_CREATED_AT, (createdAt == null ? OffsetDateTime.now() : createdAt).toString());
       attrs.put(ATTR_UPDATED_AT, (updatedAt == null ? OffsetDateTime.now() : updatedAt).toString());
     }
-    String shownName = existing.map(KeycloakRole::description).filter(d -> d != null && !d.isBlank()).orElse(displayName);
-    keycloak.saveRole(name, shownName, attrs);
+    if (attrs.isEmpty()) {
+      return false;
+    }
+    // Keycloak's own description field is left as it is on an existing role (the gateway's sync writes its text there).
+    String keycloakDescription =
+        existing.map(KeycloakRole::description).filter(d -> d != null && !d.isBlank()).orElse(displayName);
+    keycloak.saveRole(name, keycloakDescription, attrs);
     return true;
   }
 
   /** Deletes the Keycloak role (and with it its menus and its holders' assignments). */
   public void delete(String name) {
     keycloak.deleteRole(name);
+  }
+
+  private static boolean isMissing(KeycloakRole r, String attribute) {
+    String v = r.attribute(attribute);
+    return v == null || v.isBlank();
   }
 
   private static boolean isConsoleRole(KeycloakRole r) {
@@ -131,11 +152,19 @@ public class RoleDirectory {
     return new Role(
         UUID.fromString(r.id()),
         r.name(),
-        r.description() == null || r.description().isBlank() ? r.name() : r.description(),
+        displayNameOf(r),
         r.attribute(ATTR_DESCRIPTION),
         "true".equals(r.attribute(ATTR_SYSTEM)),
         time(r.attribute(ATTR_CREATED_AT)),
         time(r.attribute(ATTR_UPDATED_AT)));
+  }
+
+  /** The console's own display name; a role flagged by hand without one falls back to its Keycloak description, then its name. */
+  private static String displayNameOf(KeycloakRole r) {
+    if (!isMissing(r, ATTR_DISPLAY_NAME)) {
+      return r.attribute(ATTR_DISPLAY_NAME);
+    }
+    return r.description() == null || r.description().isBlank() ? r.name() : r.description();
   }
 
   private static OffsetDateTime time(String value) {
