@@ -515,8 +515,8 @@ one, then the admin console's Protocols tab. Each entry:
 ```json
 { "data": [ { "key": "compliance", "group": "INSIGHTS", "label": "Compliance",
     "description": "Compliance overview and protocol analytics", "menuKey": "compliance",
-    "rows": [ { "httpMethod": "GET", "uriPattern": "/v1/insights/facilities/**",
-                "description": "Facility analytics, adoption, activity and compliance summaries", "category": "Insights" } ] } ] }
+    "rows": [ { "httpMethod": "GET", "uriPattern": "/v1/insights/facilities/*/compliance-summary",
+                "description": "Compliance summary of one facility", "category": "Insights" } ] } ] }
 ```
 
 `key` is the screen's menu key where it has a menu (`menuKey` is then the same value; `null` for a page without a menu: `practitioners`,

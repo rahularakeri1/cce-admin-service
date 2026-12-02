@@ -39,6 +39,13 @@ public final class PermissionCatalog {
   private static final Row EVENTS = insights("events", "Event volume, trends and KPIs");
   private static final Row EXPORTS = insights("exports", "Compliance report export (JSON or CSV)");
   private static final Row FACILITIES = insights("facilities", "Facility analytics, adoption, activity and compliance summaries");
+  /**
+   * Narrower than an area, on purpose: Compliance and Patients call only this one facilities endpoint (one facility's compliance
+   * summary), so they get that and not the rest of {@code /facilities}. The gateway matches rules with Spring's AntPathMatcher, in which
+   * {@code *} stands for exactly one path segment, here the facility id.
+   */
+  private static final Row FACILITY_COMPLIANCE_SUMMARY =
+      new Row("GET", "/v1/insights/facilities/*/compliance-summary", "Compliance summary of one facility", INSIGHTS);
   private static final Row INGESTION = insights("ingestion", "Ingestion funnel, rejections, source quality and pipeline loss");
   private static final Row INTELLIGENCE = insights("intelligence", "Intelligence deliveries summary");
   private static final Row LOOKUPS = insights("lookups", "Filter lists: protocols, facilities, districts, practitioners, sources, patients");
@@ -51,9 +58,9 @@ public final class PermissionCatalog {
           // Insights pages that have a menu: key = menu key, in sidebar order.
           new Entry("dashboard", GROUP_INSIGHTS, "Dashboard", "The Insights dashboard", "dashboard", List.of(DASHBOARD, DEVIATIONS, FACILITIES)),
           new Entry("facilities", GROUP_INSIGHTS, "Facilities", "Facility analytics and adoption", "facilities", List.of(DASHBOARD, FACILITIES)),
-          new Entry("compliance", GROUP_INSIGHTS, "Compliance", "Compliance overview and protocol analytics", "compliance", List.of(FACILITIES, LOOKUPS, PROTOCOLS)),
+          new Entry("compliance", GROUP_INSIGHTS, "Compliance", "Compliance overview and protocol analytics", "compliance", List.of(FACILITY_COMPLIANCE_SUMMARY, LOOKUPS, PROTOCOLS)),
           new Entry("deviations", GROUP_INSIGHTS, "Deviations", "Deviation analytics", "deviations", List.of(DEVIATIONS, LOOKUPS, PROTOCOLS)),
-          new Entry("patients", GROUP_INSIGHTS, "Patients", "Patient list and patient detail", "patients", List.of(FACILITIES, LOOKUPS, PATIENTS, PROTOCOLS)),
+          new Entry("patients", GROUP_INSIGHTS, "Patients", "Patient list and patient detail", "patients", List.of(FACILITY_COMPLIANCE_SUMMARY, LOOKUPS, PATIENTS, PROTOCOLS)),
           new Entry("events", GROUP_INSIGHTS, "Events", "Event volume", "events", List.of(EVENTS, LOOKUPS)),
           new Entry("ingestion", GROUP_INSIGHTS, "Ingestion", "Ingestion pipeline", "ingestion", List.of(INGESTION)),
           // Insights pages without a menu: open in the UI, but their data calls are guarded by the gateway like any other.

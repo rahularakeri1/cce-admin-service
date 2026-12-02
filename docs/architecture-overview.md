@@ -500,4 +500,5 @@ moved out of the `roles` table into Keycloak itself; phase 6 copied the table at
 `GET /admin/v1/permission-catalog` and shown as ticks on a role's Permissions tab. It **suggests, never derives**: menus (soft control) and
 permission rows (hard control, `api_permissions`, read by the gateway at startup) stay independent; ticking a screen only fills the rows in the
 tab and Save is still an explicit step. The list is code in this service (`PermissionCatalog`), traced from what each console's pages call,
-and guarded by tests. Details, the full mapping and the open decisions for Shashank: [design-permission-catalog.md](design-permission-catalog.md).
+and guarded by tests. Rows are whole Insights areas (`/v1/insights/<area>/**`) except one deliberately narrow row for Compliance and Patients
+(`/v1/insights/facilities/*/compliance-summary`). Details, the full mapping and the open decisions for Shashank: [design-permission-catalog.md](design-permission-catalog.md).

@@ -37,16 +37,18 @@ excluded (menus are the soft control, permission rows the hard one: "wrong confi
 
 ## 3. The list (traced from the code, 2026-12-02)
 
-Each entry is a screen; its key is the screen's menu key where it has a menu. Every Insights row is `GET /v1/insights/<area>/**`; the areas
-are what each page's code really calls, including its components (`cce-insights-ui` `src/api/*`), found by following each page's imports.
+Each entry is a screen; its key is the screen's menu key where it has a menu. Every Insights row is `GET /v1/insights/<area>/**` (a whole area),
+except one narrow row (see the notes); the areas are what each page's code really calls, including its components (`cce-insights-ui`
+`src/api/*`), found by following each page's imports. The senior's table (the screenshots reviewed on 2026-12-02) was compared against this
+one: where they differ, this one follows the code (Dashboard calls facilities, not events; no screen calls the hotspots endpoint yet).
 
 | Entry (key) | Menu? | Rows |
 |---|---|---|
 | `dashboard` | yes | `dashboard`, `deviations`, `facilities` |
 | `facilities` | yes | `dashboard`, `facilities` |
-| `compliance` | yes | `facilities`, `lookups`, `protocols` |
+| `compliance` | yes | `facilities/*/compliance-summary` (narrow), `lookups`, `protocols` |
 | `deviations` | yes | `deviations`, `lookups`, `protocols` |
-| `patients` | yes | `facilities`, `lookups`, `patients`, `protocols` |
+| `patients` | yes | `facilities/*/compliance-summary` (narrow), `lookups`, `patients`, `protocols` |
 | `events` | yes | `events`, `lookups` |
 | `ingestion` | yes | `ingestion` |
 | `practitioners` | no (open page) | `dashboard`, `lookups`, `practitioners` |
@@ -57,6 +59,16 @@ are what each page's code really calls, including its components (`cce-insights-
 Notes on the choices:
 - **Shared areas repeat.** `lookups` (the filter lists), `protocols`, `facilities` and `dashboard` appear under several screens. A row is
   matched by method + pattern, so a shared row is one row however many ticked screens need it.
+- **One narrow row, on purpose.** Compliance and Patients call a single facilities endpoint (one facility's compliance summary), so they get
+  `GET /v1/insights/facilities/*/compliance-summary`, not the whole `facilities` area: a role given only Compliance no longer reaches the
+  Facilities screen's data (ranking, adoption, activity). It follows the senior's proposal of exact URL patterns. The gateway matches with
+  Spring's `AntPathMatcher` (`*` = one path segment, the facility id); a unit test checks the pattern with that same class. The other rows stay
+  whole areas, because exact patterns per endpoint would break whenever an endpoint is added.
+- **What still ticks together.** The panel shows a screen as ticked when all its rows are present, so a screen whose rows are a subset of
+  another's is ticked by ticking that one. There are exactly two such pairs, and a test pins them: **Facilities in Dashboard** (Dashboard takes
+  the whole `facilities` area, which covers everything Facilities uses) and **Compliance in Patients** (Patients needs everything Compliance
+  does). It is true to the access: granting Dashboard really does open Facilities' data. Making them independent would need exact patterns per
+  endpoint (the open decision "exact endpoints" below).
 - **Open pages have entries too.** Practitioners, Intelligence and Exports have no menu (the UI leaves them open to every signed-in user), but
   their data calls are still checked by the gateway, so a role that should use them needs their rows.
 - **Not offered, on purpose:** the admin console's Users, Roles and Menus tabs (SUPER_ADMIN's alone; this service refuses them to every other
@@ -80,3 +92,6 @@ Notes on the choices:
 3. **Open pages:** **offered as entries without a menu** (as built), or left to a role's "general read" rows?
 4. **PRD:** this is a deliberate, small step into the PRD's "auto-suggesting permissions" future enhancement (§2); record it as such.
 5. Whether ticking a menu should *offer* its permission (still not derive it). **Not built.**
+6. **Exact endpoints:** **whole areas, plus one narrow row** (as built), or an exact URL pattern per endpoint everywhere, as the senior's
+   proposal suggests? Exact is stricter (least access) and would also stop Facilities being ticked by Dashboard and Compliance by Patients,
+   but every new endpoint then needs a catalog change or the screen's call is refused.

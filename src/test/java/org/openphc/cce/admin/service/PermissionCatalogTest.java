@@ -76,7 +76,8 @@ class PermissionCatalogTest {
       for (PermissionCatalog.Row r : e.rows()) {
         if (r.uriPattern().startsWith("/v1/insights/")) {
           assertThat(r.httpMethod()).as(r.uriPattern()).isEqualTo("GET");
-          assertThat(r.uriPattern()).matches("/v1/insights/[a-z]+/\\*\\*");
+          // a whole area, except the one deliberately narrow row (see theNarrowFacilityRow...)
+          assertThat(r.uriPattern()).matches("/v1/insights/[a-z]+/\\*\\*|/v1/insights/facilities/\\*/compliance-summary");
         } else if (r.uriPattern().startsWith("/v1/protocol/")) {
           assertThat(List.of("GET", "POST")).contains(r.httpMethod()); // no edit or delete in this release
         } else {
@@ -100,14 +101,54 @@ class PermissionCatalogTest {
     // From the code of cce-insights-ui (each page's API calls, components included); see docs/design-permission-catalog.md.
     assertThat(areas("dashboard")).containsExactly("dashboard", "deviations", "facilities");
     assertThat(areas("facilities")).containsExactly("dashboard", "facilities");
-    assertThat(areas("compliance")).containsExactly("facilities", "lookups", "protocols");
+    assertThat(areas("compliance")).containsExactly("facilities/*/compliance-summary", "lookups", "protocols");
     assertThat(areas("deviations")).containsExactly("deviations", "lookups", "protocols");
-    assertThat(areas("patients")).containsExactly("facilities", "lookups", "patients", "protocols");
+    assertThat(areas("patients")).containsExactly("facilities/*/compliance-summary", "lookups", "patients", "protocols");
     assertThat(areas("events")).containsExactly("events", "lookups");
     assertThat(areas("ingestion")).containsExactly("ingestion");
     assertThat(areas("practitioners")).containsExactly("dashboard", "lookups", "practitioners");
     assertThat(areas("intelligence")).containsExactly("intelligence", "lookups", "protocols");
     assertThat(areas("exports")).containsExactly("exports");
+  }
+
+  @Test
+  void theNarrowFacilityRowMatchesOneFacilitysComplianceSummaryAndNothingElseOfFacilities() {
+    // The gateway matches with AntPathMatcher (gateway-service AuthorizationService), so test with the same class.
+    org.springframework.util.AntPathMatcher gateway = new org.springframework.util.AntPathMatcher();
+    String rule = "/v1/insights/facilities/*/compliance-summary";
+
+    assertThat(gateway.match(rule, "/v1/insights/facilities/3f2c9a/compliance-summary")).isTrue();
+    assertThat(gateway.match(rule, "/v1/insights/facilities/ranking")).isFalse();
+    assertThat(gateway.match(rule, "/v1/insights/facilities/activity-summary")).isFalse();
+    assertThat(gateway.match(rule, "/v1/insights/facilities/adoption")).isFalse();
+    assertThat(gateway.match(rule, "/v1/insights/facilities/3f2c9a/compliance-summary/extra")).isFalse();
+    assertThat(PermissionCatalog.byKey("compliance").orElseThrow().rows()).extracting(PermissionCatalog.Row::uriPattern).contains(rule);
+  }
+
+  @Test
+  void compliance_andPatients_doNotCarryTheWholeFacilitiesArea() {
+    for (String key : List.of("compliance", "patients")) {
+      assertThat(PermissionCatalog.byKey(key).orElseThrow().rows())
+          .extracting(PermissionCatalog.Row::uriPattern)
+          .as(key)
+          .doesNotContain("/v1/insights/facilities/**");
+    }
+  }
+
+  @Test
+  void whichScreensContainAnother_soTickingOneTicksTheOther_isPinned() {
+    // The panel shows a screen as ticked when all its rows are present. So a screen whose rows are a subset of another's is ticked
+    // by ticking that other one. These are the only such pairs; a new one must be a deliberate choice (see the design doc, section 3).
+    Set<String> contained = new java.util.TreeSet<>();
+    for (PermissionCatalog.Entry inner : PermissionCatalog.all()) {
+      for (PermissionCatalog.Entry outer : PermissionCatalog.all()) {
+        if (!inner.key().equals(outer.key()) && outer.rows().containsAll(inner.rows())) {
+          contained.add(inner.key() + " in " + outer.key());
+        }
+      }
+    }
+
+    assertThat(contained).containsExactly("compliance in patients", "facilities in dashboard");
   }
 
   private static List<String> areas(String key) {
