@@ -1,27 +1,22 @@
 package org.openphc.cce.admin.service;
 
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.openphc.cce.admin.audit.AuditAction;
 import org.openphc.cce.admin.audit.AuditLogWriter;
 import org.openphc.cce.admin.dto.CreateRoleRequest;
 import org.openphc.cce.admin.dto.RoleMenusResponse;
 import org.openphc.cce.admin.dto.RoleResponse;
 import org.openphc.cce.admin.dto.UpdateRoleRequest;
-import org.openphc.cce.admin.entity.Menu;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.RoleMenu;
 import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
-import org.openphc.cce.admin.repository.MenuRepository;
-import org.openphc.cce.admin.repository.RoleMenuRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -30,8 +25,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Roles CRUD (B-40) and role→menu assignment (B-41). Every mutation writes exactly one audit row
- * in the same transaction — including a menu save that changes nothing.
+ * Roles CRUD (B-40) and the menus a role holds (B-41). Every mutation writes exactly one audit row in the same transaction —
+ * including a menu save that changes nothing. A role's menus live in Keycloak: the role contains the {@code menu-<key>} client
+ * roles of its pages (docs/design-keycloak-menus.md), so the login token carries them.
  */
 @Service
 public class RoleService {
@@ -39,7 +35,7 @@ public class RoleService {
   private static final String ENTITY_TYPE = "ROLE";
   private static final String SUPER_ADMIN = "SUPER_ADMIN";
 
-  /** The four admin console tabs seeded by V4; SUPER_ADMIN must hold all of them. */
+  /** The four admin console tabs; SUPER_ADMIN must hold all of them. */
   static final Set<String> ADMIN_TABS = Set.of("admin-users", "admin-roles", "admin-menus", "admin-protocols");
 
   /** The tabs only SUPER_ADMIN may hold. Protocols is deliberately assignable to other roles. */
@@ -47,22 +43,19 @@ public class RoleService {
 
   private final RoleRepository roleRepository;
   private final KeycloakGateway keycloak;
-  private final RoleMenuRepository roleMenuRepository;
-  private final MenuRepository menuRepository;
+  private final MenuRoles menuRoles;
   private final ApiPermissionRepository permissionRepository;
   private final AuditLogWriter auditLogWriter;
 
   public RoleService(
       RoleRepository roleRepository,
       KeycloakGateway keycloak,
-      RoleMenuRepository roleMenuRepository,
-      MenuRepository menuRepository,
+      MenuRoles menuRoles,
       ApiPermissionRepository permissionRepository,
       AuditLogWriter auditLogWriter) {
     this.roleRepository = roleRepository;
     this.keycloak = keycloak;
-    this.roleMenuRepository = roleMenuRepository;
-    this.menuRepository = menuRepository;
+    this.menuRoles = menuRoles;
     this.permissionRepository = permissionRepository;
     this.auditLogWriter = auditLogWriter;
   }
@@ -142,93 +135,83 @@ public class RoleService {
     if (hadPermissionRows) {
       permissionRepository.deleteAllByPermissionName(role.getName());
     }
-    roleRepository.delete(role); // role_menus rows go with it (ON DELETE CASCADE)
+    roleRepository.delete(role); // its menus go with the Keycloak role (the controller deletes it after this commits)
     roleRepository.flush();
     auditLogWriter.write(actorId, AuditAction.ROLE_DELETED, ENTITY_TYPE, id.toString(), before, null, ip);
     return hadPermissionRows;
   }
 
+  /** The role's menu keys, read from Keycloak. A role not (yet) created in Keycloak holds none. */
   @Transactional(readOnly = true)
   public RoleMenusResponse menus(UUID roleId) {
-    find(roleId);
-    return new RoleMenusResponse(currentMenuIds(roleId));
+    return new RoleMenusResponse(menuRoles.keysOf(find(roleId).getName()));
   }
 
   /**
-   * Replaces the role's menu set with exactly {@code requested}. Applied as a diff (delete the
-   * removed, insert the added) rather than delete-all-then-insert: Hibernate flushes inserts before
-   * deletes, which would collide on the composite key for menus that stay assigned.
+   * Makes the role hold exactly {@code requested} (menu keys from GET /menus). The audit row is written first, inside the
+   * transaction, and Keycloak changed last: if Keycloak fails, its changes are undone and the audit row rolls back with the
+   * transaction, so nothing is recorded that did not happen. (As for user changes, a failure of the database commit itself,
+   * after Keycloak succeeded, would keep the Keycloak change without its audit row.)
    */
   @Transactional
-  public RoleMenusResponse replaceMenus(UUID roleId, Collection<UUID> requested, UUID actorId, String ip) {
+  public RoleMenusResponse replaceMenus(UUID roleId, Collection<String> requested, UUID actorId, String ip) {
     Role role = find(roleId);
-    Set<UUID> wanted = new LinkedHashSet<>(requested);
-    Map<UUID, Menu> known =
-        menuRepository.findAllById(wanted).stream().collect(Collectors.toMap(Menu::getId, m -> m));
-    for (UUID menuId : wanted) {
-      if (!known.containsKey(menuId)) {
-        throw NotFoundException.menu(menuId);
+    Set<String> wanted = new LinkedHashSet<>(requested);
+    for (String key : wanted) {
+      if (MenuCatalog.byKey(key).isEmpty()) {
+        throw NotFoundException.menu(key);
       }
     }
+    enforceAdminTabRules(role, wanted);
 
-    enforceAdminTabRules(role, wanted, known);
-
-    List<UUID> before = currentMenuIds(roleId);
-    Set<UUID> existing = new LinkedHashSet<>(before);
-
-    List<RoleMenu> toRemove =
-        roleMenuRepository.findAllByRoleId(roleId).stream().filter(rm -> !wanted.contains(rm.getMenuId())).toList();
-    roleMenuRepository.deleteAll(toRemove);
-    roleMenuRepository.saveAll(
-        wanted.stream().filter(id -> !existing.contains(id)).map(id -> new RoleMenu(roleId, id)).toList());
-    roleMenuRepository.flush();
-
-    List<UUID> after = currentMenuIds(roleId);
+    List<String> before = menuRoles.keysOf(role.getName());
+    List<String> after = MenuCatalog.all().stream().map(MenuCatalog.Entry::key).filter(wanted::contains).toList();
     Map<String, Object> beforePayload = new LinkedHashMap<>();
-    beforePayload.put("menuIds", before);
+    beforePayload.put("menuKeys", before);
     Map<String, Object> afterPayload = new LinkedHashMap<>();
-    afterPayload.put("menuIds", after);
+    afterPayload.put("menuKeys", after);
     auditLogWriter.write(
         actorId, AuditAction.ROLE_MENUS_UPDATED, ENTITY_TYPE, roleId.toString(), beforePayload, afterPayload, ip);
+
+    // A role created while Keycloak was unreachable may not exist there yet, nor the menu roles on a fresh realm.
+    keycloak.ensureRole(role.getName(), role.getDisplayName());
+    menuRoles.ensureMenuRolesExist();
+    menuRoles.replace(role.getName(), after);
     return new RoleMenusResponse(after);
   }
 
   /**
-   * The admin console's own tabs are menu entries, so the menus screen could lock people out of it:
-   * SUPER_ADMIN must keep all four (and, as the role that sees everything, every other menu too), and the three management tabs (Users, Roles, Menus) belong to
-   * SUPER_ADMIN alone — the service refuses those endpoints to any other role anyway (docs/api-reference.md).
+   * The admin console's own tabs are menus too, so the menus screen could lock people out of it: SUPER_ADMIN must keep all
+   * four (and, as the role that sees everything, every other menu too), and the three management tabs (Users, Roles, Menus)
+   * belong to SUPER_ADMIN alone — the service refuses those endpoints to any other role anyway (docs/api-reference.md).
    */
-  private void enforceAdminTabRules(Role role, Set<UUID> wanted, Map<UUID, Menu> requested) {
+  private void enforceAdminTabRules(Role role, Set<String> wanted) {
     if (SUPER_ADMIN.equals(role.getName())) {
       List<String> missing =
-          menuRepository.findAllByConsoleOrderBySortOrderAsc(Menu.CONSOLE_ADMIN).stream()
-              .filter(m -> ADMIN_TABS.contains(m.getMenuKey()) && !wanted.contains(m.getId()))
-              .map(Menu::getLabel)
+          MenuCatalog.forConsole(MenuCatalog.CONSOLE_ADMIN).stream()
+              .filter(e -> ADMIN_TABS.contains(e.key()) && !wanted.contains(e.key()))
+              .map(MenuCatalog.Entry::label)
               .toList();
       if (!missing.isEmpty()) {
         throw ConflictException.adminMenuRequired(missing);
       }
       // SUPER_ADMIN sees everything: the whole catalog, so no page can be hidden from every SUPER_ADMIN by accident.
       List<String> missingOthers =
-          menuRepository.findAll().stream().filter(m -> !wanted.contains(m.getId())).map(Menu::getLabel).sorted().toList();
+          MenuCatalog.all().stream().filter(e -> !wanted.contains(e.key())).map(MenuCatalog.Entry::label).sorted().toList();
       if (!missingOthers.isEmpty()) {
         throw ConflictException.superAdminMenuRequired(missingOthers);
       }
       return;
     }
     List<String> forbidden =
-        requested.values().stream()
-            .filter(m -> SUPER_ADMIN_ONLY_TABS.contains(m.getMenuKey()))
-            .map(Menu::getLabel)
+        wanted.stream()
+            .filter(SUPER_ADMIN_ONLY_TABS::contains)
+            .map(k -> MenuCatalog.byKey(k).orElseThrow().label())
             .sorted()
             .toList();
     if (!forbidden.isEmpty()) {
       throw ConflictException.adminMenuSuperAdminOnly(forbidden, role.getName());
     }
-  }
-
-  private List<UUID> currentMenuIds(UUID roleId) {
-    return roleMenuRepository.findAllByRoleId(roleId).stream().map(RoleMenu::getMenuId).sorted().toList();
   }
 
   private Role find(UUID id) {

@@ -17,6 +17,6 @@ public class NotFoundException extends ApiException {
   }
 
   public static NotFoundException menu(Object id) {
-    return new NotFoundException("MENU_NOT_FOUND", "No menu with id " + id);
+    return new NotFoundException("MENU_NOT_FOUND", "No menu " + id);
   }
 }

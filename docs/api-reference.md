@@ -36,10 +36,8 @@ Error:
 | 400 | `VALIDATION_ERROR` | Body or query failed validation |
 | 401 | `UNAUTHENTICATED` | Missing, invalid or expired token |
 | 403 | `FORBIDDEN` | Role lacks permission, the account is disabled in Keycloak, or the token's subject is no Keycloak user |
-| 404 | `USER_NOT_FOUND` / `ROLE_NOT_FOUND` / `MENU_NOT_FOUND` | Unknown id |
+| 404 | `USER_NOT_FOUND` / `ROLE_NOT_FOUND` / `MENU_NOT_FOUND` | Unknown id (a menu: unknown menu key) |
 | 409 | `DUPLICATE_ROLE_NAME` / `EMAIL_IN_USE` / `USERNAME_IN_USE` | Name already used (roles: unique constraint; people: Keycloak refused the create, or another person has the email) |
-| 409 | `MENU_KEY_IMMUTABLE` / `ADMIN_MENU_PROTECTED` | A menu's key changed, or a protected admin tab deactivated or moved — see [Menus](#menus) |
-| 409 | `MENU_ORDER_OUTDATED` | `PUT /menus/order` with a list that is no longer that console's exact set of entries — see [Menus](#menus) |
 | 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules (SUPER_ADMIN must keep every menu; Users, Roles, Menus are SUPER_ADMIN-only) — see `PUT /roles/:id/menus` |
 | 409 | `ROLE_IN_USE` | Delete of a role still held by people (asked of Keycloak) |
 | 409 | `SYSTEM_ROLE_IMMUTABLE` | Modify or delete of an `is_system` role |
@@ -68,19 +66,23 @@ The caller is looked up in Keycloak **by the token's `sub`**, on every request. 
 
 ### `GET /me/menus`
 
-> **Milestone 7.** Accepts `?console=INSIGHTS|ADMIN` (default `INSIGHTS`, so callers that predate the parameter are unchanged; any other value is `400 VALIDATION_ERROR`). `cce-admin-ui` calls it with `console=ADMIN` to build its own sidebar — see [architecture-overview.md §9.9](architecture-overview.md#99-milestones-78--role-aware-console-and-protocol-management). `?console=ADMIN` returns the caller's own admin tabs (Users, Roles, Menus, Protocols — whichever their roles carry); a role without them gets `[]`. Roles are read from Keycloak and menus from the database on every call, so a role or tab change shows on the next request without a token refresh.
+> **Milestone 7.** Accepts `?console=INSIGHTS|ADMIN` (default `INSIGHTS`, so callers that predate the parameter are unchanged; any other value is `400 VALIDATION_ERROR`). `cce-admin-ui` calls it with `console=ADMIN` to build its own sidebar — see [architecture-overview.md §9.9](architecture-overview.md#99-milestones-78--role-aware-console-and-protocol-management). `?console=ADMIN` returns the caller's own admin tabs (Users, Roles, Menus, Protocols — whichever their roles carry); a role without them gets `[]`. Roles and the menus those roles contain are both read from Keycloak on every call (improve/keycloak-menus phase 3), so a role or menu change shows here on the next request; the login token carries the same menus but only picks up a change at its next refresh.
 
 > **Milestone 10 (built).** `cce-insights-ui` is the second consumer: it calls `GET /me/menus?console=INSIGHTS` with the signed-in user's own token to build its sidebar and decide which pages that user may open. What the caller needs: a valid Keycloak token for an enabled user (anyone in Keycloak; they get the menus of the console roles Keycloak gives them, none if they hold none), and, behind the gateway, the two permission rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` on every role that should use Insights. See [architecture-overview.md §9.11](architecture-overview.md#911-milestone-10--role-aware-insights-sidebar).
 
-A flat list of menus for every role the caller holds — a **union** across roles, not per-role. Only
-`is_active` menus are included, ordered by `sort_order` (B-21).
+A flat list of menus for every role the caller holds — a **union** across roles, not per-role — in the fixed order of
+the menu catalog (see [Menus](#menus)). `id` is the menu key (it was a database id before the menus moved to Keycloak;
+the consoles only use it as a list key).
 
 ```json
 { "data": [
-  { "id": "...", "label": "Dashboard", "path": "/", "icon": "ChartBarIcon" },
-  { "id": "...", "label": "Compliance", "path": "/compliance", "icon": "ClipboardDocumentCheckIcon" }
+  { "id": "dashboard", "label": "Dashboard", "path": "/", "icon": "ChartBarIcon" },
+  { "id": "compliance", "label": "Compliance", "path": "/compliance", "icon": "ClipboardDocumentCheckIcon" }
 ] }
 ```
+
+> **Going away.** Once the consoles read their menus from the login token
+> ([design-keycloak-menus.md](design-keycloak-menus.md), phase 4), this endpoint is removed (phase 5).
 
 > **Simplified from the PRD.** No `NAV`/`DETAIL` distinction, no nesting — see
 > [data-dictionary.md §1.3](data-dictionary.md#13-menus--console-screen-catalog) for why.
@@ -366,7 +368,7 @@ all → `409 SYSTEM_ROLE_IMMUTABLE`.
 
 ### `DELETE /admin/v1/roles/:id`
 
-`204` with no body on success; the role's `role_menus` rows are removed with it. Audits `ROLE_DELETED`.
+`204` with no body on success; its menus go with the role when the role is then deleted from Keycloak. Audits `ROLE_DELETED`.
 The system-role check runs first, then the in-use check.
 
 | Status | Cause |
@@ -376,37 +378,50 @@ The system-role check runs first, then the in-use check.
 
 ### `GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`
 
-`GET` returns the role's current menu ids (cross-reference against `GET /menus` for the full catalog —
-`cce-admin-ui`'s Role Detail → Menus tab does exactly this, F-13). `PUT` replaces the full set.
+A role's menus are kept **in Keycloak** (improve/keycloak-menus phase 3, see
+[design-keycloak-menus.md](design-keycloak-menus.md)): each page is a client role `menu-<key>` on its console's client
+(`cce-insights-ui` for Insights pages, `cce-admin-ui` for the admin tabs; `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID`,
+`KEYCLOAK_ADMIN_MENU_CLIENT_ID`), and the role **contains** the menu roles of its pages (a composite role). Keycloak then
+puts them in the login token of everyone holding the role.
+
+`GET` returns the role's menu keys, in catalog order (cross-reference against `GET /menus` for labels —
+`cce-admin-ui`'s Role Detail → Menus tab does exactly this, F-13). A role not (yet) created in Keycloak holds none.
+`PUT` replaces the full set.
 
 ```json
-{ "menuIds": ["...", "..."] }
+{ "menuKeys": ["dashboard", "facilities"] }
 ```
 
 Full-replacement semantics — the payload is always the complete desired set; an empty list clears the
-role's menus. Duplicate ids in the payload are collapsed. Saving the same set twice succeeds and
-still writes an audit row. If **any** id is not a known menu, the whole request is rejected with
-`404 MENU_NOT_FOUND` and the existing set is left untouched. Allowed on system roles too (editing
-the admin console's own tabs are menu entries since Milestone 7, so two rules apply — both `409`, both
-checked before anything is saved or audited:
+role's menus. Duplicate keys in the payload are collapsed. Saving the same set twice succeeds and
+still writes an audit row. If **any** key is not in the catalog, the whole request is rejected with
+`404 MENU_NOT_FOUND` and the existing set is left untouched. Allowed on system roles too. The admin console's own tabs
+are menus too, so three rules apply — all `409`, all checked before anything is saved or audited:
 
 | Rule | Code |
 |---|---|
-| `SUPER_ADMIN`'s four admin entries (Users, Roles, Menus, Protocols) cannot be removed — a request that omits any of them is refused, so nobody can lock themselves out | `ADMIN_MENU_REQUIRED` |
-| `SUPER_ADMIN` must also keep **every insights entry** (Milestone 9 follow-up) — it is the role that sees everything, so a request that omits any menu of the catalog (active or not) is refused; removing one would silently hide that page from every SUPER_ADMIN in Insights | `SUPER_ADMIN_MENU_REQUIRED` |
-| The **Users, Roles and Menus** admin entries can only be assigned to `SUPER_ADMIN` — assigning one to any other role is refused, because every call behind them is `SUPER_ADMIN`-only | `ADMIN_MENU_SUPER_ADMIN_ONLY` |
+| `SUPER_ADMIN`'s four admin tabs (Users, Roles, Menus, Protocols) cannot be removed — a request that omits any of them is refused, so nobody can lock themselves out | `ADMIN_MENU_REQUIRED` |
+| `SUPER_ADMIN` must also keep **every Insights page** — it is the role that sees everything, so a request that omits any menu of the catalog is refused; removing one would silently hide that page from every SUPER_ADMIN | `SUPER_ADMIN_MENU_REQUIRED` |
+| The **Users, Roles and Menus** tabs can only be given to `SUPER_ADMIN` — every call behind them is `SUPER_ADMIN`-only | `ADMIN_MENU_SUPER_ADMIN_ONLY` |
 
-So `SUPER_ADMIN`'s menu set is fixed: **the whole catalog**. A request must contain every menu id (the admin tabs are
-checked first, so a request missing one of them is `ADMIN_MENU_REQUIRED`; any other missing entry is
-`SUPER_ADMIN_MENU_REQUIRED`). When a new menu is added by a migration, it must be given to `SUPER_ADMIN` in the same
-migration, or the next save on that role is refused until it is ticked. The Protocols entry and the insights entries
-stay assignable to every **other** role. The UI shows `SUPER_ADMIN`'s menus ticked and locked, and greys out what the
-server would refuse. Audits `ROLE_MENUS_UPDATED` (before/after
-menu ids).
+So `SUPER_ADMIN`'s menu set is fixed: **the whole catalog** (the admin tabs are checked first, so a request missing one
+of them is `ADMIN_MENU_REQUIRED`; any other missing entry is `SUPER_ADMIN_MENU_REQUIRED`). A page added to the catalog in
+a release is given to `SUPER_ADMIN` automatically at the next start. The Protocols tab and the Insights pages stay
+assignable to every **other** role. The UI shows `SUPER_ADMIN`'s menus ticked and locked, and greys out what the
+server would refuse.
+
+On save the service: writes the `ROLE_MENUS_UPDATED` audit row (before/after menu keys) inside its transaction; creates
+the role in Keycloak if it is missing there (e.g. created while Keycloak was down) and the menu roles if they are
+missing; then adds and removes only the menu roles that differ, each paired with its reversal. If Keycloak fails
+part-way, what was already changed is reversed, the audit row rolls back, and the answer is `502 KEYCLOAK_SYNC_FAILED`.
 
 ```json
-{ "data": { "menuIds": [...] } }
+{ "data": { "menuKeys": [...] } }
 ```
+
+**When the change shows.** `GET /me/menus` shows it on the next call. A console that reads its menus from the login
+token sees it at the token's next refresh (about 5 minutes once the access token is shortened, design §4) or after
+signing in again.
 
 ### `GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`
 
@@ -460,78 +475,35 @@ Retries creating this role in Keycloak (in the pocket `JWT_ROLES_CLAIM_PATH` nam
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/` | Full catalog |
-| `PUT` | `/:id` | Update |
-| `PUT` | `/order` | Arrange the entries of one console (drag and drop in the UI) |
+| `GET` | `/` | The pages a role can be given (read-only) |
 
-**The catalog is edit-only (Milestone 9 follow-up).** There is no `POST` and no `DELETE`: a menu is a pointer to a page
-that has to exist in the console's code, so the entries are the ones the migrations seed (the 7 Insights pages, the
-admin console's 4 tabs). Adding one is a code change plus a migration, made together with its page. What an admin
-changes here is the label, icon, order and active flag, and — on the role's own Menus tab — who gets which entry.
-A `POST /menus` or `DELETE /menus/:id` is not a route any more: it is refused with `405` and never reaches the service
-layer.
+**The catalog is fixed in code** (improve/keycloak-menus phase 3, [design-keycloak-menus.md](design-keycloak-menus.md)).
+A menu is a pointer to a page that has to exist in a console's code, so the list — its keys, labels, paths, icons and
+order — changes with a release, not on a screen. There is no `POST`, `PUT` or `DELETE` (`405`); editing, arranging
+and deactivating entries (`PUT /menus/:id`, `PUT /menus/order`) were removed with the move. Which pages each role holds
+is `PUT /roles/:id/menus` above.
 
-`GET` returns the complete catalog (not filtered by caller's roles — that's `GET /me/menus`), ordered
-insights menus first, then the admin console's tabs (each by `sort_order`, then `label`), **including inactive menus**.
-Flat list — no nesting. Each entry: `{ id, menuKey, label, path, icon, console, sortOrder, isActive }`, where
-`console` is `INSIGHTS` or `ADMIN`.
+`GET` returns the whole catalog (not filtered by the caller's roles — that's `GET /me/menus`): the 7 Insights pages
+first, then the admin console's 4 tabs, each in sidebar order. Flat list — no nesting. Each entry:
+`{ menuKey, console, label, path, icon, sortOrder }`, where `console` is `INSIGHTS` or `ADMIN` and `sortOrder` the
+position within its console.
 
-`PUT /:id` updates and answers `{ "data": <the entry> }` (`200`). The body:
+| `menuKey` | `console` | `label` | `path` |
+|---|---|---|---|
+| `dashboard` | INSIGHTS | Dashboard | `/` |
+| `facilities` | INSIGHTS | Facilities | `/facilities` |
+| `compliance` | INSIGHTS | Compliance | `/compliance` |
+| `deviations` | INSIGHTS | Deviations | `/deviations` |
+| `patients` | INSIGHTS | Patients | `/compliance/patients` |
+| `events` | INSIGHTS | Events | `/events` |
+| `ingestion` | INSIGHTS | Ingestion | `/ingestion` |
+| `admin-users` | ADMIN | Users | `/users` |
+| `admin-roles` | ADMIN | Roles | `/roles` |
+| `admin-menus` | ADMIN | Menus | `/menus` |
+| `admin-protocols` | ADMIN | Protocols | `/protocols` |
 
-```json
-{ "menuKey": "reports", "label": "Reports",
-  "path": "/reports", "icon": "ChartBarIcon", "isActive": true }
-```
-
-| Field | Rule |
-|---|---|
-| `menuKey` | Required, up to 100 chars: lower-case letters, digits, `-` or `_`, starting with a letter or digit (`reports`, `admin-audit`). **Permanent**: on `PUT` it must equal the existing key |
-| `label` | Required, up to 150 chars — what the sidebar shows |
-| `path` | Required, up to 255 chars, starts with `/` |
-| `icon` | Optional, up to 100 chars (a Heroicons name); blank is stored as none |
-| `sortOrder` | Optional, `>= 0`; **unchanged** when missing. The console arranges entries with `PUT /menus/order` below and no longer sends it |
-| `isActive` | Optional; **unchanged** when missing. `false` is "deactivate" |
-| `console` | **Ignored** if sent; an entry's console never changes |
-
-| Status | Code | Cause |
-|---|---|---|
-| `400` | `VALIDATION_ERROR` | A field above is invalid |
-| `404` | `MENU_NOT_FOUND` | Unknown id (`PUT`) |
-| `409` | `MENU_KEY_IMMUTABLE` | `PUT` with a different `menuKey` — roles and code refer to an entry by key |
-| `409` | `ADMIN_MENU_PROTECTED` | See below |
-
-**The four admin console tabs are protected** (Users, Roles, Menus, Protocols — every entry whose `console` is
-`ADMIN`). This console builds its own sidebar from them, so removing or hiding one would lock everyone out of a
-screen with no way back short of editing the database. For these entries `PUT` with `isActive: false` is `409
-ADMIN_MENU_PROTECTED`, and `PUT` with a different `path` is `409 ADMIN_MENU_PROTECTED`. Their **label, icon and sort order stay editable**.
-
-**Arranging: `PUT /admin/v1/menus/order`.** Sets the order of **one console's** entries in a single call — what the
-Menus screen's drag-and-drop saves. The body is the **complete** ordered list for that console, never a partial move:
-
-```json
-{ "console": "INSIGHTS", "menuIds": ["<id of the first entry>", "<id of the second>", "..."] }
-```
-
-The service renumbers that console's `sort_order` to `1..n` in the order given, in one transaction, and answers
-`200` with the full catalog (the same list as `GET /menus`) so the caller can show the result. The admin console's
-own tabs can be arranged too (it only changes the order of this console's sidebar); the protection rules above
-don't apply to order. Saving the order it already has succeeds.
-
-| Status | Code | Cause |
-|---|---|---|
-| `400` | `VALIDATION_ERROR` | `console` missing or not `INSIGHTS` / `ADMIN`; `menuIds` missing or containing a duplicate |
-| `409` | `MENU_ORDER_OUTDATED` | `menuIds` is not exactly that console's current set of entries: the list the caller loaded is out of date, or an id belongs to the other console. Nothing is changed; the caller reloads and arranges again |
-
-The exact-set rule is deliberate: a list that no longer matches the catalog (for example, after a release added an entry) is
-never silently reordered into a stale position. Audits `MENU_ORDER_UPDATED` (the console and the ordered ids before and after).
-
-**Deactivate.** Deactivating (`PUT` with `isActive: false`) keeps the entry in the catalog and **keeps its role
-assignments**: it simply stops appearing in `GET /me/menus` for everyone, and activating it again restores it for the
-same roles. This is the only way to retire an entry — there is no delete.
-
-Audits `MENU_UPDATED` (before/after) and `MENU_ORDER_UPDATED`. (`MENU_CREATED` and `MENU_DELETED` are no longer written;
-rows from earlier releases stay in the audit log and the Audit tab still shows them.) Like everything under `/admin/v1` except `/me` and `/health`,
-these need `SUPER_ADMIN`.
+`MENU_UPDATED`, `MENU_ORDER_UPDATED`, `MENU_CREATED` and `MENU_DELETED` are no longer written; rows from earlier releases
+stay in the audit log. Like everything under `/admin/v1` except `/me` and `/health`, this needs `SUPER_ADMIN`.
 
 ---
 

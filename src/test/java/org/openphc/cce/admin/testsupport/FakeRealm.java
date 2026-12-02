@@ -48,6 +48,10 @@ public class FakeRealm {
 
   private final Map<String, Person> people = new LinkedHashMap<>();
   private final Set<String> existingRoles = new TreeSet<>();
+  /** Client roles that exist, as "clientId/name". */
+  private final Set<String> clientRoles = new TreeSet<>();
+  /** Realm role -> the client roles it contains (composite), as "clientId/name". */
+  private final Map<String, Set<String>> composites = new HashMap<>();
 
   public FakeRealm() {
     clear();
@@ -58,6 +62,8 @@ public class FakeRealm {
     people.clear();
     existingRoles.clear();
     existingRoles.add("SUPER_ADMIN");
+    clientRoles.clear();
+    composites.clear();
   }
 
   public synchronized Person add(Person p) {
@@ -83,10 +89,40 @@ public class FakeRealm {
 
   public synchronized void removeRole(String name) {
     existingRoles.remove(name);
+    composites.remove(name);
     people.values().forEach(p -> p.roles.remove(name));
   }
 
   public synchronized boolean roleExists(String name) {
     return existingRoles.contains(name);
+  }
+
+  public synchronized void addClientRole(String clientId, String name) {
+    clientRoles.add(clientId + "/" + name);
+  }
+
+  public synchronized boolean clientRoleExists(String clientId, String name) {
+    return clientRoles.contains(clientId + "/" + name);
+  }
+
+  /** The names of the client's roles that this realm role contains, sorted. */
+  public synchronized List<String> composites(String roleName, String clientId) {
+    String prefix = clientId + "/";
+    return composites.getOrDefault(roleName, Set.of()).stream()
+        .filter(c -> c.startsWith(prefix))
+        .map(c -> c.substring(prefix.length()))
+        .sorted()
+        .toList();
+  }
+
+  public synchronized void addComposite(String roleName, String clientId, String name) {
+    composites.computeIfAbsent(roleName, r -> new TreeSet<>()).add(clientId + "/" + name);
+  }
+
+  public synchronized void removeComposite(String roleName, String clientId, String name) {
+    Set<String> held = composites.get(roleName);
+    if (held != null) {
+      held.remove(clientId + "/" + name);
+    }
   }
 }

@@ -233,15 +233,13 @@ def create_role(name, menus=(), perms=()):
     rid = b["data"]["id"]
     kc.created_roles.append(name)
     if menus:
-        s, b2 = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuIds": [menu_id(k) for k in menus]})
+        s, b2 = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": list(menus)})
         if s != 200:
             return rid, f"menus {s} {b2}"
     s, b3 = api("PUT", f"/admin/v1/roles/{rid}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in perms]})
     return rid, (s, b3)
 
 
-def menu_id(key):
-    return psql(f"select id from menus where menu_key='{key}'")[0]
 
 
 def role_id(name):
@@ -296,7 +294,7 @@ def s2_s3_s4_s5():
     s, b = api("POST", "/admin/v1/roles", sup(), {"name": name_a, "displayName": "E2E A"})
     check("S3", "role created (201)", s == 201, b)
     ridA = b["data"]["id"]; kc.created_roles.append(name_a)
-    s, b = api("PUT", f"/admin/v1/roles/{ridA}/menus", sup(), {"menuIds": [menu_id("dashboard")]})
+    s, b = api("PUT", f"/admin/v1/roles/{ridA}/menus", sup(), {"menuKeys": ["dashboard"]})
     check("S3", "menus saved", s == 200, b)
     s, b = api("PUT", f"/admin/v1/roles/{ridA}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in ME_ROWS]})
     check("S3", "permissions saved and gateway sync SYNCED", s == 200 and b.get("data", b).get("syncStatus") == "SYNCED" if s == 200 else False, f"{s} {b}")
@@ -410,7 +408,7 @@ def s7_s8():
     name = f"E2E_PROTO_{RUN.upper()}"
     s, b = api("POST", "/admin/v1/roles", sup(), {"name": name, "displayName": "E2E protocols"}); kc.created_roles.append(name)
     rid = b["data"]["id"]
-    s1, _ = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuIds": [menu_id("admin-protocols")]})
+    s1, _ = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": ["admin-protocols"]})
     s2, b2 = api("PUT", f"/admin/v1/roles/{rid}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in rows]})
     check("S7", "custom role with the Protocols tab and the 4 permission rows saved + synced", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
     c.gwa.reload()
@@ -444,10 +442,10 @@ def s9():
     check("S9", "user holding only Dashboard gets exactly [Dashboard]", s == 200 and [m["label"] for m in b["data"]] == ["Dashboard"], b)
     s, b = api("GET", "/v1/insights/lookups/protocols", tok, base=GW_A)
     check("S9", "an Insights data call through the gateway works for that role", s == 200 and "data" in b, f"{s} {str(b)[:100]}")
-    s, b = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuIds": [menu_id("dashboard"), menu_id("events")]})
+    s, b = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": ["dashboard", "events"]})
     s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)  # SAME token: no re-login
     check("S9", "after an admin ticks Events, the SAME token sees [Dashboard, Events] (database, not the login ticket)", s == 200 and [m["label"] for m in b["data"]] == ["Dashboard", "Events"], b)
-    api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuIds": []})
+    api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": []})
     s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)
     check("S9", "a user whose role has no menus gets an empty list (the UI shows 'No access')", s == 200 and b["data"] == [], b)
     c.s9 = dict(rid=rid, uname=uname, kuid=kuid)

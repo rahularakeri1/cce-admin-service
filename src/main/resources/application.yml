@@ -50,6 +50,11 @@ keycloak:
   invite-lifespan-seconds: ${KEYCLOAK_INVITE_LIFESPAN_SECONDS:259200}
   invite-client-id: ${KEYCLOAK_INVITE_CLIENT_ID:cce-admin-ui}
   invite-redirect-uri: ${KEYCLOAK_INVITE_REDIRECT_URI:http://localhost:3002/}
+  # The clients whose `menu-<key>` client roles are the consoles' pages; a console role contains the ones it may see
+  # (docs/design-keycloak-menus.md). Each console reads its menus from this client's roles in the token
+  # (resource_access.<client>.roles), so it must match the console's VITE_MENU_ROLES_CLIENT.
+  insights-menu-client-id: ${KEYCLOAK_INSIGHTS_MENU_CLIENT_ID:cce-insights-ui}
+  admin-menu-client-id: ${KEYCLOAK_ADMIN_MENU_CLIENT_ID:cce-admin-ui}
 
 springdoc:
   swagger-ui:

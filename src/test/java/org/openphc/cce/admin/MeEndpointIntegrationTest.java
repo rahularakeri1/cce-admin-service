@@ -9,10 +9,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.entity.RoleMenu;
-import org.openphc.cce.admin.repository.MenuRepository;
-import org.openphc.cce.admin.repository.RoleMenuRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
+import org.openphc.cce.admin.service.MenuRoleProvisioner;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
@@ -22,9 +20,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * GET /me and GET /me/menus against the real local database, with the seed data (7 insights menus + 4 admin tabs,
- * SUPER_ADMIN) already applied by Flyway at context start. The caller and their roles are a person in the in-memory
- * Keycloak fake, removed after every test.
+ * GET /me and GET /me/menus. The caller, their roles and the menus those roles contain (composite roles) are in the in-memory
+ * Keycloak fake, reset before every test; the startup step that puts the menus into Keycloak runs again after each reset, so
+ * SUPER_ADMIN holds every page.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -32,8 +30,7 @@ class MeEndpointIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
   @Autowired private RoleRepository roleRepository;
-  @Autowired private MenuRepository menuRepository;
-  @Autowired private RoleMenuRepository roleMenuRepository;
+  @Autowired private MenuRoleProvisioner menuRoleProvisioner;
   @Autowired private FakeRealm realm;
   @Autowired private FakeKeycloak keycloak;
 
@@ -43,6 +40,7 @@ class MeEndpointIntegrationTest {
   @BeforeEach
   void createUser() {
     realm.clear();
+    menuRoleProvisioner.run();
     keycloak.reset();
     accounts = new TestAccounts(realm);
     user = accounts.superAdmin("me-test");
@@ -65,15 +63,14 @@ class MeEndpointIntegrationTest {
   }
 
   @Test
-  void meMenusReturnsTheSevenSeededMenus() throws Exception {
-    // Not their order or the catalog's size: admins arrange the menus and may add their own, and this runs against the
-    // shared local database. What must hold is that SUPER_ADMIN holds the seven seeded insights menus, and only insights.
+  void meMenusReturnsTheSevenInsightsPagesInOrder() throws Exception {
     mockMvc
         .perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(user)))
         .andExpect(status().isOk())
         .andExpect(
             jsonPath("$.data[*].label")
-                .value(org.hamcrest.Matchers.hasItems("Dashboard", "Facilities", "Compliance", "Deviations", "Patients", "Events", "Ingestion")))
+                .value(org.hamcrest.Matchers.contains("Dashboard", "Facilities", "Compliance", "Deviations", "Patients", "Events", "Ingestion")))
+        .andExpect(jsonPath("$.data[0].id").value("dashboard"))
         .andExpect(jsonPath("$.data[*].path").value(org.hamcrest.Matchers.hasItems("/", "/compliance/patients")))
         .andExpect(jsonPath("$.data[*].path").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("/users"))));
   }
@@ -83,9 +80,9 @@ class MeEndpointIntegrationTest {
     mockMvc
         .perform(get("/admin/v1/me/menus").param("console", "ADMIN").with(TestAccounts.tokenFor(user)))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.length()").value(4)) // the admin tabs only ever come from a migration
-        .andExpect(jsonPath("$.data[*].path").value(org.hamcrest.Matchers.containsInAnyOrder("/users", "/roles", "/menus", "/protocols")))
-        .andExpect(jsonPath("$.data[*].label").value(org.hamcrest.Matchers.containsInAnyOrder("Users", "Roles", "Menus", "Protocols")));
+        .andExpect(jsonPath("$.data.length()").value(4))
+        .andExpect(jsonPath("$.data[*].path").value(org.hamcrest.Matchers.contains("/users", "/roles", "/menus", "/protocols")))
+        .andExpect(jsonPath("$.data[*].label").value(org.hamcrest.Matchers.contains("Users", "Roles", "Menus", "Protocols")));
   }
 
   @Test
@@ -114,8 +111,7 @@ class MeEndpointIntegrationTest {
     FakeRealm.Person holder = accounts.activeUser("me-holder");
     try {
       accounts.grant(holder, custom.getName());
-      UUID protocols = menuRepository.findAll().stream().filter(m -> m.getMenuKey().equals("admin-protocols")).findFirst().orElseThrow().getId();
-      roleMenuRepository.save(new RoleMenu(custom.getId(), protocols));
+      realm.addComposite(custom.getName(), "cce-admin-ui", "menu-admin-protocols");
 
       mockMvc
           .perform(get("/admin/v1/me/menus").param("console", "ADMIN").with(TestAccounts.tokenFor(holder)))
@@ -125,8 +121,8 @@ class MeEndpointIntegrationTest {
           .perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(holder)))
           .andExpect(jsonPath("$.data.length()").value(0));
 
-      // Untick it: the very next call sees nothing (no token refresh involved).
-      roleMenuRepository.deleteAll(roleMenuRepository.findAllByRoleId(custom.getId()));
+      // Taken out of the role in Keycloak: /me/menus sees it on the very next call (a token would at its next refresh).
+      realm.removeComposite(custom.getName(), "cce-admin-ui", "menu-admin-protocols");
       mockMvc
           .perform(get("/admin/v1/me/menus").param("console", "ADMIN").with(TestAccounts.tokenFor(holder)))
           .andExpect(jsonPath("$.data.length()").value(0));
