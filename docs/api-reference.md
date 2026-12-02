@@ -495,6 +495,37 @@ stay in the audit log. Like everything under `/admin/v1` except `/me` and `/heal
 
 ---
 
+## Permission catalog
+
+`/admin/v1/permission-catalog`
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/` | The suggestion list for a role's permissions (read-only) |
+
+A **suggestion list**, fixed in code (improve/permission-catalog, [design-permission-catalog.md](design-permission-catalog.md)): one entry per
+screen, each with the permission rows that screen needs. The admin console shows it as ticks on a role's Permissions tab. It only suggests:
+saving rows is still `PUT /roles/:id/permissions`, and nothing about menus or roles changes. There is no `POST`, `PUT` or `DELETE` (`405`/`4xx`).
+It reads nothing from the database and exposes no role's rows. Like everything under `/admin/v1` except `/me` and `/health`, it needs
+`SUPER_ADMIN` (`403` for anyone else, `401` without a token).
+
+`GET` returns the whole list, not filtered by the caller: the Insights pages with a menu first (sidebar order), then the Insights pages without
+one, then the admin console's Protocols tab. Each entry:
+
+```json
+{ "data": [ { "key": "compliance", "group": "INSIGHTS", "label": "Compliance",
+    "description": "Compliance overview and protocol analytics", "menuKey": "compliance",
+    "rows": [ { "httpMethod": "GET", "uriPattern": "/v1/insights/facilities/*/compliance-summary",
+                "description": "Compliance summary of one facility", "category": "Insights" } ] } ] }
+```
+
+`key` is the screen's menu key where it has a menu (`menuKey` is then the same value; `null` for a page without a menu: `practitioners`,
+`intelligence`, `exports`); `group` is `INSIGHTS` or `ADMIN`. Each row has the shape of a saved permission, so the console sends the rows it
+ticks as they are. The list never offers anything under the admin management API (`/admin/v1/users`, `/roles`, `/menus`): those tabs are
+`SUPER_ADMIN`'s alone. The entries and why each row is there: [design-permission-catalog.md §3](design-permission-catalog.md#3-the-list-traced-from-the-code-2026-12-02).
+
+---
+
 ## Operational endpoints
 
 ### `GET /health`
