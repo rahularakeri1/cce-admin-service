@@ -27,7 +27,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Service-level authorization (Milestone 7): every /admin/v1/** endpoint but /me, /me/menus and /health needs
+ * Service-level authorization (Milestone 7): every /admin/v1/** endpoint but /me and /health needs
  * SUPER_ADMIN, decided on the roles Keycloak holds for the caller. MockMvc bypasses the gateway entirely, so every 403
  * here comes from the service itself.
  */
@@ -73,7 +73,7 @@ class AuthorizationIntegrationTest {
   }
 
   @Test
-  void aRolelessUserIsRefusedEveryManagementEndpointButMayReadItsOwnProfileAndMenus() throws Exception {
+  void aRolelessUserIsRefusedEveryManagementEndpointButMayReadItsOwnProfile() throws Exception {
     FakeRealm.Person roleless = track(accounts.activeUser("authz-roleless"));
 
     for (String path : MANAGEMENT_PATHS) {
@@ -83,10 +83,8 @@ class AuthorizationIntegrationTest {
           .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
     mockMvc.perform(get("/admin/v1/me").with(TestAccounts.tokenFor(roleless))).andExpect(status().isOk());
-    mockMvc.perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(roleless))).andExpect(status().isOk());
-    mockMvc
-        .perform(get("/admin/v1/me/menus").param("console", "ADMIN").with(TestAccounts.tokenFor(roleless)))
-        .andExpect(status().isOk());
+    // /me/menus is gone (menus come from the login token); it is no longer an open path, so it is SUPER_ADMIN-only like the rest.
+    mockMvc.perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(roleless))).andExpect(status().isForbidden());
   }
 
   @Test

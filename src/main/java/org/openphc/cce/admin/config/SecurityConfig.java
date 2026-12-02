@@ -39,7 +39,7 @@ public class SecurityConfig {
                         "/admin/v1/health", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**")
                     .permitAll()
                     // Any signed-in ACTIVE user: every console needs these to build its own shell.
-                    .requestMatchers("/admin/v1/me", "/admin/v1/me/menus")
+                    .requestMatchers("/admin/v1/me")
                     .authenticated()
                     // Everything else (users, roles, menus, permissions) is SUPER_ADMIN's.
                     .anyRequest()

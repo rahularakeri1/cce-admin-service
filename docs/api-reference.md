@@ -60,41 +60,23 @@ Caller's own profile, resolved from the JWT.
 
 No pagination. `id` is the caller's **Keycloak user id**. `roles` is role **names**, not full role objects: the roles Keycloak holds for the caller in the configured pocket (`JWT_ROLES_CLAIM_PATH`) that are also defined in this service's `roles` table — not the raw JWT claim, whose realm roles also include Keycloak-internal ones (`default-roles-cce`, `offline_access`, `uma_authorization`). `facilityScope` comes from the token's `facility_scope` claim (the Keycloak attribute `facility_scope`, mapped by the realm's `cce-profile` scope), or is absent.
 
-The caller is looked up in Keycloak **by the token's `sub`**, on every request. A token whose subject is no Keycloak user, or whose user is **disabled**, is rejected with `403` before this endpoint runs. A person created directly in Keycloak and holding no console role is **not** rejected: `/me` answers `200` with `roles: []` (and `/me/menus` answers `[]`); only the management endpoints are `403` for them.
+The caller is looked up in Keycloak **by the token's `sub`**, on every request. A token whose subject is no Keycloak user, or whose user is **disabled**, is rejected with `403` before this endpoint runs. A person created directly in Keycloak and holding no console role is **not** rejected: `/me` answers `200` with `roles: []`; only the management endpoints are `403` for them.
 
 > The console records no logins (Keycloak owns sign-ins; the Users list's "needs attention" replaces the PRD's last-login signal), so there is no `lastLoginAt` and the `auth_time` claim is not used. See [design-keycloak-users.md](design-keycloak-users.md).
 
-### `GET /me/menus`
+### Menus are in the login token, not asked of this service
 
-> **Milestone 7.** Accepts `?console=INSIGHTS|ADMIN` (default `INSIGHTS`, so callers that predate the parameter are unchanged; any other value is `400 VALIDATION_ERROR`). `cce-admin-ui` calls it with `console=ADMIN` to build its own sidebar — see [architecture-overview.md §9.9](architecture-overview.md#99-milestones-78--role-aware-console-and-protocol-management). `?console=ADMIN` returns the caller's own admin tabs (Users, Roles, Menus, Protocols — whichever their roles carry); a role without them gets `[]`. Roles and the menus those roles contain are both read from Keycloak on every call (improve/keycloak-menus phase 3), so a role or menu change shows here on the next request; the login token carries the same menus but only picks up a change at its next refresh.
+There is **no `GET /me/menus`** any more (removed in improve/keycloak-menus phase 5, [design-keycloak-menus.md](design-keycloak-menus.md)).
+Each console draws its sidebar from the person's login token: Keycloak puts the menu roles `menu-<key>` the person's console
+roles contain into `resource_access.<client>.roles` (`cce-insights-ui` for Insights pages, `cce-admin-ui` for this console's
+tabs), and the console keeps its own fixed list of label, icon, path and order per key (the list is `GET /menus` below). So a
+sidebar works even when this service is down, and it never disagrees with what the gateway lets the person call. A role or
+menu change reaches a token at its next refresh (about 5 minutes once the realm's access token lifespan is 300 s) or when the
+person signs in again. Which pages a role holds is set with `PUT /roles/:id/menus`.
 
-> **Milestone 10 (built).** `cce-insights-ui` is the second consumer: it calls `GET /me/menus?console=INSIGHTS` with the signed-in user's own token to build its sidebar and decide which pages that user may open. What the caller needs: a valid Keycloak token for an enabled user (anyone in Keycloak; they get the menus of the console roles Keycloak gives them, none if they hold none), and, behind the gateway, the two permission rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` on every role that should use Insights. See [architecture-overview.md §9.11](architecture-overview.md#911-milestone-10--role-aware-insights-sidebar).
-
-A flat list of menus for every role the caller holds — a **union** across roles, not per-role — in the fixed order of
-the menu catalog (see [Menus](#menus)). `id` is the menu key (it was a database id before the menus moved to Keycloak;
-the consoles only use it as a list key).
-
-```json
-{ "data": [
-  { "id": "dashboard", "label": "Dashboard", "path": "/", "icon": "ChartBarIcon" },
-  { "id": "compliance", "label": "Compliance", "path": "/compliance", "icon": "ClipboardDocumentCheckIcon" }
-] }
-```
-
-> **Going away.** Once the consoles read their menus from the login token
-> ([design-keycloak-menus.md](design-keycloak-menus.md), phase 4), this endpoint is removed (phase 5).
-
-> **Simplified from the PRD.** No `NAV`/`DETAIL` distinction, no nesting — see
-> [data-dictionary.md §1.3](data-dictionary.md#13-menus--console-screen-catalog) for why.
-
-This is what a console's sidebar should render from — `cce-admin-ui`'s own shell does **not** use
-this endpoint (F-03: its sidebar is static; see the note in that section). Today only `cce-admin-ui`
-exists to call it; wiring `cce-insights-ui` to use this instead of its hardcoded sidebar is explicitly
-a separate change in that repo (PRD §12).
-
-A role with no permission row for `GET /admin/v1/me/menus` itself cannot load a sidebar in any
-console — see the bootstrap note in
-[architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet).
+A role needs the gateway permission row `GET /admin/v1/me` only if its console uses `/me` (the admin console does); Insights
+needs no row of this service for its sidebar. Older environments still have the row `GET /admin/v1/me/menus` (seeded by V2) —
+harmless, unused.
 
 ---
 
@@ -419,9 +401,9 @@ part-way, what was already changed is reversed, the audit row rolls back, and th
 { "data": { "menuKeys": [...] } }
 ```
 
-**When the change shows.** `GET /me/menus` shows it on the next call. A console that reads its menus from the login
-token sees it at the token's next refresh (about 5 minutes once the access token is shortened, design §4) or after
-signing in again.
+**When the change shows.** A console draws its menus from the login token, so it sees the change at the token's next
+refresh (about 5 minutes once the access token is shortened, design §4; also when the tab regains focus) or after signing in
+again.
 
 ### `GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`
 
@@ -483,7 +465,7 @@ order — changes with a release, not on a screen. There is no `POST`, `PUT` or 
 and deactivating entries (`PUT /menus/:id`, `PUT /menus/order`) were removed with the move. Which pages each role holds
 is `PUT /roles/:id/menus` above.
 
-`GET` returns the whole catalog (not filtered by the caller's roles — that's `GET /me/menus`): the 7 Insights pages
+`GET` returns the whole catalog (not filtered by the caller's roles — a person's own menus are in their login token): the 7 Insights pages
 first, then the admin console's 4 tabs, each in sidebar order. Flat list — no nesting. Each entry:
 `{ menuKey, console, label, path, icon, sortOrder }`, where `console` is `INSIGHTS` or `ADMIN` and `sortOrder` the
 position within its console.
@@ -536,7 +518,7 @@ The service refuses what a role may not do, independent of the gateway, using th
 | Endpoints | Required | Otherwise |
 |---|---|---|
 | `/admin/v1/health`, Swagger | none | |
-| `/admin/v1/me`, `/admin/v1/me/menus` | a signed-in user who is enabled in Keycloak (no role needed) | `401` / `403` |
+| `/admin/v1/me` | a signed-in user who is enabled in Keycloak (no role needed) | `401` / `403` |
 | every other `/admin/v1/**` (users, roles, menus, permissions) | `SUPER_ADMIN` | `403 FORBIDDEN` |
 
 ---
@@ -557,8 +539,8 @@ Not in v1: delete, rebuild-index, action definitions. Full request/response deta
 [cce-protocol-service's API reference](../../cce-protocol-service/docs/api-reference.md).
 
 A role may use them only if it has the **Protocols** menu **and** gateway permission rows allowing the calls.
-`SUPER_ADMIN` gets both from migrations (V4 and V5). For any other role a `SUPER_ADMIN` adds four rows on the
-role's Permissions tab: `GET /admin/v1/me`, `GET /admin/v1/me/menus`, and `GET` and `POST
+`SUPER_ADMIN` gets both from migrations (V4 and V5). For any other role a `SUPER_ADMIN` adds three rows on the
+role's Permissions tab: `GET /admin/v1/me`, and `GET` and `POST
 /v1/protocol/protocol-definitions/**` — see
 [architecture-overview.md §9.9](architecture-overview.md#99-milestones-78--role-aware-console-and-protocol-management).
 

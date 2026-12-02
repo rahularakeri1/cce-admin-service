@@ -88,7 +88,7 @@ deploy:
 into, confirmed against the real dev instance (not the separate `admin_service` database the PRD's
 diagram shows — see
 [architecture-overview.md §9.1](../docs/architecture-overview.md#91-schema-target-and-api_permissionsid-type--resolved)).
-This service's own `flyway_schema_history_admin` ledger tracks only the tables it owns (`roles`, `menus`, `role_menus`, `admin_audit_log`); it does
+This service's own `flyway_schema_history_admin` ledger tracks only the tables it owns (`roles`, `admin_audit_log`); it does
 not migrate `api_permissions`, which `gateway-service` already owns in the same schema. Deploying this
 service therefore needs the **same** `POSTGRES_HOST`/`POSTGRES_PORT`/`POSTGRES_DB` (`ccedb`) config
 every other service already gets from the shared `cce-config` ConfigMap — no new database
@@ -101,8 +101,9 @@ Order matters because of the bootstrap gap noted in
 there is no UI path to create the first admin:
 
 1. Prepare the realm: `python3 -I scripts/setup-realm-attributes.py` (attributes, `cce-profile` scope) and the service-account client `cce-admin-service` with the roles above; `JWT_ROLES_CLAIM_PATH` set identically here and on gateway-service.
-2. Start the service; Flyway runs `V1`–`V8` (schema, seed — menus, `SUPER_ADMIN` role, bootstrap `api_permissions`
-   rows for `/admin/v1/**` and `/admin/v1/me/menus` — and the audit changes; V8 removes the PRD's `users` / `user_roles` tables that V1 creates).
+2. Start the service; Flyway runs `V1`–`V9` (schema, seed — menus, `SUPER_ADMIN` role, bootstrap `api_permissions`
+   rows for `/admin/v1/**` and `/admin/v1/me` — and the audit changes; V8 removes the PRD's `users` / `user_roles` tables that V1 creates, V9 removes `menus` / `role_menus`).
+   On startup the service also creates the menu roles `menu-<key>` in Keycloak and gives `SUPER_ADMIN` every page.
 3. Provision the first `SUPER_ADMIN` user — create the user in Keycloak, then run
    `scripts/bootstrap-admin.sh <email>` (set `KC_URL`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` for the target
    environment). It creates the `SUPER_ADMIN` role in the right pocket, assigns it, enables the account and sets the Keycloak attribute `cce_system=true`
@@ -120,3 +121,24 @@ before deploying, make sure everything only those tables knew is in Keycloak: ea
 attributes `facility_scope` / `cce_system`, and the same role mappings. The local demo database was moved this way (2026-12-02); no other
 environment ran the admin service, so the one-time copy script was removed afterwards (still in git history:
 `git log --all -- scripts/migrate-users-to-keycloak.py`).
+
+## Moving the menus into Keycloak (improve/keycloak-menus)
+
+Which pages a role sees is kept in Keycloak (composite roles) and the page list is fixed in the consoles; Flyway **V9 drops
+`menus` and `role_menus`**. Do it in this order, once per environment — V9 cannot be undone and the new version does not copy
+the old settings itself:
+
+1. **Realm.** Set the access token lifespan to 5 minutes (Realm settings → Tokens, or `PUT /admin/realms/cce` with
+   `"accessTokenLifespan": 300`; new realms get it from `k8s/seeds/cce-realm.json`). Check the consoles' Keycloak clients keep
+   *Full scope allowed*, so the token carries the menu roles (the default).
+2. **Run the version with the startup copy once** (improve/keycloak-menus phase 3, still has the tables). It creates the 11 menu
+   roles (client roles `menu-<key>` on `cce-insights-ui` and `cce-admin-ui`; the client names are
+   `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` / `KEYCLOAK_ADMIN_MENU_CLIENT_ID`, and must equal each console's `VITE_MENU_ROLES_CLIENT`)
+   and copies each role's menus from `role_menus` into Keycloak. Check the log lines `Copied menus of role …`, or a role's
+   *Associated roles* tab in Keycloak.
+3. **Then deploy this version** (V9), together with the consoles that read the menus from the token. With a pocket on the
+   `gateway-service` client (`JWT_ROLES_CLAIM_PATH=resource_access.gateway-service.roles`), the console roles are client roles
+   there; they can contain roles of other clients, so the same composites work.
+
+The deployment needs the admin service's Keycloak service account to be allowed to create client roles and edit composites on the
+two console clients (`manage-clients`, as it already needs for client-role pockets).

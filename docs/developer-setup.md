@@ -72,7 +72,7 @@ port `8085`.
 
 **Who may call what (Milestone 7).** The service decides on the roles **Keycloak holds for the caller** (read on every request by the token's `sub`, in the pocket `JWT_ROLES_CLAIM_PATH` names; `user_roles` before phase 6), so a
 person with no console role gets `403` on `/admin/v1/users`, `/roles` and `/menus` even though you call the service
-directly and the gateway is bypassed. Only `/me`, `/me/menus` and `/health` are open to any signed-in, enabled user. In
+directly and the gateway is bypassed. Only `/me` and `/health` are open to any signed-in, enabled user. In
 integration tests make the caller with `testsupport/TestAccounts` (`superAdmin(...)` + `tokenFor(...)`) over the in-memory Keycloak
 (`FakeRealm` / `FakeKeycloak` / `FakeIdentityDirectory`): a token's subject is a person's Keycloak id, and a person with no role is roleless. The real Keycloak path is covered by the end-to-end runner (below).
 
