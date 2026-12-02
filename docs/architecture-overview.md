@@ -493,3 +493,11 @@ moved out of the `roles` table into Keycloak itself; phase 6 copied the table at
 - At startup `RoleBootstrap` makes sure `SUPER_ADMIN` exists as a flagged system role (nothing already set on it is overwritten). It runs before `MenuRoleProvisioner`, which needs `SUPER_ADMIN`. Both are best effort and retried at the next start. `scripts/bootstrap-admin.sh` creates `SUPER_ADMIN` with the flags. The one-time copy of the old table into Keycloak was done by the phase-6 build, which must run once before V10 ([deployment-guide.md](deployment-guide.md#moving-the-roles-into-keycloak-improvekeycloak-menus-phase-6)).
 - Cost: the role list and the per-request role checks are Keycloak calls instead of database reads — about one more call per request (one Keycloak admin call measured ~5 ms locally; the role-listing call itself and a deployed Keycloak were not measured) — and a Keycloak outage now stops role create/update/delete (`502`) as it already stopped user changes. The `api_permissions` rows stay in the database: gateway-service reads them.
 - With this, only `admin_audit_log` and `api_permissions` remain as database tables.
+
+### 9.15 Permission suggestion list (improve/permission-catalog)
+
+**Built on stacked branches (not merged); a proposal for review.** A fixed, per-screen list of API permission rows, served read-only by
+`GET /admin/v1/permission-catalog` and shown as ticks on a role's Permissions tab. It **suggests, never derives**: menus (soft control) and
+permission rows (hard control, `api_permissions`, read by the gateway at startup) stay independent; ticking a screen only fills the rows in the
+tab and Save is still an explicit step. The list is code in this service (`PermissionCatalog`), traced from what each console's pages call,
+and guarded by tests. Details, the full mapping and the open decisions for Shashank: [design-permission-catalog.md](design-permission-catalog.md).
