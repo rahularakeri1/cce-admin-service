@@ -1,7 +1,8 @@
 # CCE Admin Service — Data Dictionary
 
-Reference for the tables this service uses: `admin_audit_log` (its own) and `api_permissions` (owned by `gateway-service`; this
-service reads and writes its rows but does not create it). The `roles` table of V1 is no longer used (§1.2, dropped by the next migration). It
+Reference for the tables this service uses: `admin_audit_log` (its own — the only table it owns) and `api_permissions` (owned by
+`gateway-service`; this service reads and writes its rows but does not create it). People, roles and menus are not tables: they live in
+Keycloak (§1.1, §1.2, §1.3). The PRD's `roles` table was created by V1 and dropped by V10. It
 describes what the migrations V1–V9 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
 Appendix A/B, and every place this differs from the PRD is marked.
 
@@ -62,8 +63,8 @@ between words, starts with a letter) since `name` doubles as the Keycloak role n
 `api_permissions.permission_name` (architecture-overview.md §3).
 
 The PRD's `roles` table was created by V1 and seeded by V2. Since improve/keycloak-menus phase 6 **the console's roles are Keycloak roles**
-(`RoleDirectory`); the table is not read or written any more, except **once at startup** (`RoleBootstrap`), which copies every row into Keycloak
-so no role is lost, and it is dropped by the next migration (see §3). Where each old column went:
+(`RoleDirectory`); the phase-6 build copied every row into Keycloak at startup so no role was lost, and **V10 drops the table** (see §3 and the
+[deployment order](deployment-guide.md#moving-the-roles-into-keycloak-improvekeycloak-menus-phase-6)). Where each old column went:
 
 | Old column | Now | Notes |
 |---|---|---|
@@ -83,9 +84,9 @@ reports people still holding the role, or `409 SYSTEM_ROLE_IMMUTABLE` when it is
 **service layer** so the error code is precise. The Keycloak role is deleted **last**, in the same transaction as the audit row and the
 role's `api_permissions` rows, so a Keycloak failure (`502`) rolls the whole delete back.
 
-**Startup:** `RoleBootstrap` makes sure `SUPER_ADMIN` exists and is flagged as a console + system role (the old script made it with no
-flags), and does the one-time copy of the old table without overwriting anything already set in Keycloak. `scripts/bootstrap-admin.sh`
-creates `SUPER_ADMIN` with the flags on a new environment.
+**Startup:** `RoleBootstrap` makes sure `SUPER_ADMIN` exists and is flagged as a console + system role (an older bootstrap script made it
+with no flags), without overwriting anything already set on it. `scripts/bootstrap-admin.sh` creates `SUPER_ADMIN` with the flags on a new
+environment.
 
 ---
 
@@ -258,8 +259,8 @@ Applied in order to `ccedb`'s `public` schema, ledger `flyway_schema_history_adm
 | V7 | `V7__audit_actor_no_users_link.sql` | Drops the foreign key `admin_audit_log_actor_id_fkey`, so an audit row's actor is a Keycloak id, not a row of `users` |
 | V8 | `V8__drop_users_tables.sql` | Drops `user_roles` and `users` (`IF EXISTS`): people and role assignments live only in Keycloak (§1.1, §1.5). On a new database V1 creates them and V8 removes them straight away |
 | V9 | `V9__drop_menu_tables.sql` | Drops `role_menus` and `menus` (`IF EXISTS`): the menus live in Keycloak and in code (§1.3). **Run the phase-3 version, which copies `role_menus` into Keycloak at startup, once before this one** — see [deployment-guide.md](deployment-guide.md#moving-the-menus-into-keycloak-improvekeycloak-menus) |
+| V10 | `V10__drop_roles_table.sql` | Drops `roles` (`IF EXISTS`): the console's roles live in Keycloak (§1.2). **Run the phase-6 version, which copies `roles` into Keycloak at startup, once before this one** — see [deployment-guide.md](deployment-guide.md#moving-the-roles-into-keycloak-improvekeycloak-menus-phase-6). After this, `admin_audit_log` is the only table this service owns |
 
-The `roles` table is still in the database after V9 but nothing uses it (§1.2); a later migration drops it, after the build that copies it into Keycloak has run once.
 
 `pgcrypto` must be enabled in V1 before any `gen_random_uuid()` default is used — check first whether
 another service sharing `ccedb` has already enabled it.

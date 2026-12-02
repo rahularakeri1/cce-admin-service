@@ -30,19 +30,19 @@ class SeedMigrationsIntegrationTest {
   }
 
   @Test
-  void v9DroppedTheMenuTablesTheMenusLiveInKeycloakNow() {
+  void v9AndV10DroppedTheMenuAndRoleTablesTheyLiveInKeycloakNow() {
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema = 'public'"
-                    + " and table_name in ('menus', 'role_menus', 'users', 'user_roles')",
+                    + " and table_name in ('menus', 'role_menus', 'roles', 'users', 'user_roles')",
                 String.class))
         .isEmpty();
     // what this service still owns
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema = 'public'"
-                    + " and table_name in ('roles', 'admin_audit_log')",
+                    + " and table_name = 'admin_audit_log'",
                 String.class))
-        .containsExactlyInAnyOrder("roles", "admin_audit_log");
+        .containsExactly("admin_audit_log");
   }
 }

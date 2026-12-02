@@ -94,11 +94,10 @@ public class RoleDirectory {
   }
 
   /**
-   * Makes sure a role exists and is flagged as a console role, without overwriting what is already set (startup: SUPER_ADMIN,
-   * and the one-time copy of the old roles table). Returns true if it had to change anything.
+   * Makes sure a role exists and is flagged as a console role, without overwriting what is already set (startup: SUPER_ADMIN).
+   * Returns true if it had to change anything.
    */
-  public boolean ensureConsoleRole(
-      String name, String displayName, String description, boolean system, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+  public boolean ensureConsoleRole(String name, String displayName, String description, boolean system) {
     Optional<KeycloakRole> existing = keycloak.findRole(name);
     if (existing.isPresent() && isConsoleRole(existing.get()) && system == "true".equals(existing.get().attribute(ATTR_SYSTEM))) {
       return false;
@@ -110,8 +109,9 @@ public class RoleDirectory {
       attrs.put(ATTR_DESCRIPTION, description);
     }
     if (existing.isEmpty() || existing.get().attribute(ATTR_CREATED_AT) == null) {
-      attrs.put(ATTR_CREATED_AT, (createdAt == null ? OffsetDateTime.now() : createdAt).toString());
-      attrs.put(ATTR_UPDATED_AT, (updatedAt == null ? OffsetDateTime.now() : updatedAt).toString());
+      String now = OffsetDateTime.now().toString();
+      attrs.put(ATTR_CREATED_AT, now);
+      attrs.put(ATTR_UPDATED_AT, now);
     }
     String shownName = existing.map(KeycloakRole::description).filter(d -> d != null && !d.isBlank()).orElse(displayName);
     keycloak.saveRole(name, shownName, attrs);
