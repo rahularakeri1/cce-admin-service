@@ -2,6 +2,11 @@ package org.openphc.cce.admin.audit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.UUID;
+import org.openphc.cce.admin.repository.UserRepository;
+import org.openphc.cce.admin.security.CurrentUser;
+import org.openphc.cce.admin.security.CurrentUserProvider;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.springframework.stereotype.Component;
@@ -17,10 +22,12 @@ public class AuditLogWriter {
 
   private final AdminAuditLogRepository repository;
   private final ObjectMapper objectMapper;
+  private final UserRepository userRepository;
 
-  public AuditLogWriter(AdminAuditLogRepository repository, ObjectMapper objectMapper) {
+  public AuditLogWriter(AdminAuditLogRepository repository, ObjectMapper objectMapper, UserRepository userRepository) {
     this.repository = repository;
     this.objectMapper = objectMapper;
+    this.userRepository = userRepository;
   }
 
   /** Writes as part of whatever transaction is already open (the common, default case). */
@@ -35,6 +42,7 @@ public class AuditLogWriter {
     AdminAuditLog row = new AdminAuditLog();
     row.setId(UUID.randomUUID());
     row.setActorId(actorId);
+    snapshotActor(row, actorId);
     row.setAction(action.name());
     row.setEntityType(entityType);
     row.setEntityId(entityId);
@@ -51,6 +59,23 @@ public class AuditLogWriter {
    * writing a separate audit action (docs/api-reference.md → POST /users). Own transaction: it runs
    * after the main one has committed.
    */
+  /**
+   * Who acted, as it was at this moment: the signed-in caller's Keycloak id and username when the write happens inside their
+   * request (every console action does); otherwise just the username from the users row. A snapshot, so the row stays true
+   * if the person is later renamed, deactivated or removed.
+   */
+  private void snapshotActor(AdminAuditLog row, UUID actorId) {
+    RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+    if (attributes != null
+        && attributes.getAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST) instanceof CurrentUser caller
+        && caller.id().equals(actorId)) {
+      row.setActorKeycloakId(caller.keycloakId());
+      row.setActorUsername(caller.username());
+      return;
+    }
+    userRepository.findById(actorId).ifPresent(u -> row.setActorUsername(u.getUsername()));
+  }
+
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void markInviteEmailFailed(UUID auditRowId) {
     repository

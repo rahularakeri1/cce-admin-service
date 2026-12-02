@@ -183,7 +183,19 @@ public class UserCreationService {
         log.warn("Could not record inviteEmailSent=false on the audit row", auditFailure);
       }
     }
-    return new Created(UserResponse.from(saved, roleNames), warnings);
+    // The attributes Keycloak keeps for us: facility scope (also put on the access token by a realm mapper) and when the invite was
+    // sent (Keycloak records nothing itself). Best effort in this phase — the local row is still the source of facility scope.
+    try {
+      java.util.Map<String, String> attributes = new java.util.HashMap<>();
+      attributes.put("facility_scope", facilityScope);
+      if (warnings.isEmpty()) {
+        attributes.put(Attention.INVITE_SENT, java.time.Instant.now().toString());
+      }
+      keycloak.setAttributes(keycloakId, attributes);
+    } catch (RuntimeException e) {
+      log.warn("Could not store attributes for {} in Keycloak (is the realm's User profile set up? scripts/setup-realm-attributes.py): {}", email, e.getMessage());
+    }
+    return new Created(UserResponse.from(saved, roleNames).withAttention(warnings.isEmpty() ? Attention.INVITE_PENDING.name() : Attention.INVITE_EXPIRED.name()), warnings);
   }
 
   /** Seam for the commit guard: package-visible so tests can make the commit itself fail. */

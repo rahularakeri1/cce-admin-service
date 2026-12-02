@@ -48,7 +48,7 @@ for why `JWT_ROLES_CLAIM_PATH` specifically needs a live check, not just copying
 
 ## Keycloak Admin API and invitation email
 
-> **Planned change (improve/keycloak-users, not in demo-client):** use the service-account client `cce-admin-service` (`manage-users`, `view-users`, `view-realm`, `manage-clients`); the realm also needs the User-profile attributes and the `cce-profile` client scope with the `facility_scope` mapper (design page, section 6). See [design-keycloak-users.md](design-keycloak-users.md).
+> **Phase 5 (improve/keycloak-users, not in demo-client):** run `python3 -I scripts/setup-realm-attributes.py` once per environment (needs a Keycloak admin login; idempotent) — it declares the admin-only user attributes `facility_scope`, `cce_system`, `cce_invite_sent_at`, `cce_reset_sent_at`, creates the client scope `cce-profile` with the `facility_scope` mapper and adds it as a default scope of `cce-insights-ui` and `cce-admin-ui`. Without it the service still works (attribute writes are best effort and logged) but facility scope is not on the token and 'needs attention' dates are not stored. Use the service-account client `cce-admin-service` (`manage-users`, `view-users`, `view-realm`, `manage-clients`); the realm also needs the User-profile attributes and the `cce-profile` client scope with the `facility_scope` mapper (design page, section 6). See [design-keycloak-users.md](design-keycloak-users.md).
 
 | Variable | Default | Notes |
 |---|---|---|

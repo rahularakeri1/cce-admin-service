@@ -349,4 +349,51 @@ class UserCreationIntegrationTest {
   void theEndpointRequiresAToken() throws Exception {
     mockMvc.perform(post("/admin/v1/users").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
   }
+
+  // ---- improve/keycloak-users phase 5: attributes in Keycloak, attention, audit snapshot ----------------------------------------
+
+  @Test
+  void aNewUserGetsItsFacilityScopeAndInviteTimeStoredInKeycloakAndIsInvitePending() throws Exception {
+    when(keycloak.createUser(any(KeycloakUserSpec.class))).thenReturn("kc-attrs");
+    postUser(body("fay.attrs", freshEmail(), role.getId()))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.data.attention").value("INVITE_PENDING"));
+
+    org.mockito.ArgumentCaptor<java.util.Map<String, String>> captor = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+    verify(keycloak).setAttributes(eq("kc-attrs"), captor.capture());
+    assertThat(captor.getValue()).containsEntry("facility_scope", "Kigali").containsKey("cce_invite_sent_at");
+  }
+
+  @Test
+  void ifTheInviteEmailFailsNoSentTimeIsStoredAndTheUserShowsAsExpired() throws Exception {
+    when(keycloak.createUser(any(KeycloakUserSpec.class))).thenReturn("kc-noemail");
+    doThrow(new SyncFailedException("smtp down")).when(keycloak).sendActionsEmail(anyString(), anyList(), anyLong());
+    postUser(body("fay.noemail", freshEmail(), role.getId()))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.data.attention").value("INVITE_EXPIRED"));
+
+    org.mockito.ArgumentCaptor<java.util.Map<String, String>> captor = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+    verify(keycloak).setAttributes(eq("kc-noemail"), captor.capture());
+    assertThat(captor.getValue()).containsEntry("facility_scope", "Kigali").doesNotContainKey("cce_invite_sent_at");
+  }
+
+  @Test
+  void aKeycloakThatRefusesTheAttributesDoesNotFailTheCreate() throws Exception {
+    doThrow(new SyncFailedException("attribute not declared")).when(keycloak).setAttributes(anyString(), any());
+    String email = freshEmail();
+    postUser(body("fay.refused", email, role.getId())).andExpect(status().isCreated());
+    assertThat(userRepositoryHas(email)).isTrue();
+  }
+
+  @Test
+  void theAuditRowKeepsAnActorSnapshotOfWhoActed() throws Exception {
+    postUser(body("fay.audit", freshEmail(), role.getId())).andExpect(status().isCreated());
+    AdminAuditLog created = auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
+    assertThat(created.getActorKeycloakId()).isEqualTo(actor.getId().toString()); // the test token's subject
+    assertThat(created.getActorUsername()).isEqualTo(actor.getUsername());
+  }
+
+  private boolean userRepositoryHas(String email) {
+    return userRepository.findByEmail(email).isPresent();
+  }
 }

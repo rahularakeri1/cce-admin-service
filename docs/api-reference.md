@@ -110,7 +110,7 @@ console — see the bootstrap note in
 
 ## Users
 
-> **Planned change (improve/keycloak-users, not in demo-client):** same endpoints and URLs; users are read and written in Keycloak only, `:id` is the Keycloak user id, `lastLoginAt` is replaced by `attention` (`INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING`, `EMAIL_UNVERIFIED` or null). See [design-keycloak-users.md](design-keycloak-users.md).
+> **Phase 5 (improve/keycloak-users, not in demo-client):** user responses gain `attention` (`INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING`, `EMAIL_UNVERIFIED` or null), worked out from Keycloak; the create response carries it too. Creating or editing a user also stores `facility_scope` (and the invite/reset send time) as Keycloak attributes, best effort. `lastLoginAt` is still returned until phase 6 removes it; users are still stored in the local table until then. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `/admin/v1/users`
 

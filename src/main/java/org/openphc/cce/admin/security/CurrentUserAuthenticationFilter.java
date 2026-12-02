@@ -85,7 +85,7 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
     List<String> roles =
         roleRepository.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
 
-    CurrentUser currentUser = new CurrentUser(user.getId(), user.getUsername(), roles, user.getFacilityScope());
+    CurrentUser currentUser = new CurrentUser(user.getId(), identity.id(), user.getUsername(), roles, user.getFacilityScope());
     request.setAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, currentUser);
 
     filterChain.doFilter(request, response);

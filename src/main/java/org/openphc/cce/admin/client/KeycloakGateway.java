@@ -48,6 +48,15 @@ public interface KeycloakGateway {
   /** Removes exactly these roles, in the configured pocket (a name the user doesn't hold is ignored). */
   void removeRoles(String keycloakUserId, Collection<String> roleNames);
 
+  /** Merges these attributes into the user (a null value removes that attribute); every other attribute is kept. */
+  void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes);
+
+  /** Every user of the realm by username, with what the Users screen needs (one call). */
+  java.util.Map<String, KeycloakUserState> userStates();
+
+  /** When the user's current password was set, if they have one. */
+  java.util.Optional<java.time.Instant> passwordCreatedAt(String keycloakUserId);
+
   /** Ends every session of the user, so already-issued refresh tokens stop working at once. */
   void logoutUser(String keycloakUserId);
 
