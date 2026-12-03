@@ -92,14 +92,19 @@ Both consoles already renew silently (`updateToken(70)` every 60 s), so a renewa
 | `api_permissions` | kept (gateway-service's) |
 | `role_menus` | **dropped (step 1, V9)** — the mapping lives in Keycloak composites |
 | `menus` | **dropped (step 1, V9)** — labels / icons / order in the consoles' code; the list of menus to tick = the menu roles in Keycloak |
-| `roles` | **dropped (step 2, separate decision)** — see below |
+| `roles` | **moved to Keycloak (step 2, phase 6, built)**, table dropped by V10 in phase 7 — see below |
 
-**Step 2 — `roles` into Keycloak** (optional, decided separately after step 1). Its columns would become: name → the Keycloak role
-name; display name / description → role description and attribute; `is_system` → role attribute `cce_system=true` (as for system
-users); "this is a console role" → role attribute `cce_console_role=true`, so Keycloak's own roles (`default-roles-cce`,
-`offline_access`, `INSIGHTS_READ`, …) stay ignored; created / updated → the audit log. Cost: every Roles screen reads Keycloak, the
-database no longer guards against leftovers (the service must delete a role's `api_permissions` rows itself), and the system-role
-protection is an attribute a Keycloak admin could edit by hand.
+**Step 2 — `roles` into Keycloak** (optional, decided separately after step 1; **built in phase 6** on the stacked branch, not merged).
+Its columns became: name → the Keycloak role name; display name, long description, `is_system`
+(`cce_system=true`, as for system users), created / updated → role attributes (`cce_display_name`, `cce_description`, `cce_system`, `cce_created_at`,
+`cce_updated_at` — kept as attributes rather than moved to the audit log, so the role screens look the same); "this is a console role" →
+attribute `cce_console_role=true`, so Keycloak's own roles (`default-roles-cce`, `offline_access`, `INSIGHTS_READ`, …) stay ignored; `id` →
+the Keycloak role id (ids of copied roles change). Cost: every Roles screen reads Keycloak (about one more Keycloak call per request; one
+call measured ~5 ms locally, not measured on a deployed Keycloak), a Keycloak outage now stops role create / update / delete (`502`),
+the database no longer guards against leftovers (the service deletes a role's `api_permissions` rows itself, in the same transaction, with the
+Keycloak delete last), and the system-role protection is an attribute a Keycloak admin could edit by hand. Gone with the table:
+`ROLE_NOT_SYNCED` (a console role always exists in Keycloak). Details: [data-dictionary.md §1.2](data-dictionary.md),
+[architecture-overview.md §9.14](architecture-overview.md).
 
 End state after both steps: Keycloak holds people, roles, role assignments and role → menus; the database holds `admin_audit_log` and
 `api_permissions`; the consoles hold how menus look.
@@ -110,8 +115,8 @@ End state after both steps: Keycloak holds people, roles, role assignments and r
 |---|---|
 | gateway-service | none (reads only the token's roles and `api_permissions`) |
 | other CCE services | none (no service reads `roles`, `menus` or `role_menus`) |
-| Keycloak realm | token lifespan 300 s; 11 menu roles; composites for the existing roles; optional `menus` mappers; step 2: role attributes |
-| cce-admin-service | Menus tab save / role create / role delete keep composites in Keycloak; `/me/menus` removed; `MenuService`, `MenuUnionService`, menu entities and repositories removed; the SUPER_ADMIN-only tab rules check composites; Flyway V9 drops `role_menus`, `menus` (step 2: V10 drops `roles`); about 9 test classes rewritten |
+| Keycloak realm | token lifespan 300 s; 11 menu roles; composites for the existing roles; optional `menus` mappers; step 2: role attributes (`cce_*`) on every console role |
+| cce-admin-service | phase 6: roles read and written in Keycloak (`RoleDirectory`), `RoleBootstrap` copies the old table once; Menus tab save / role create / role delete keep composites in Keycloak; `/me/menus` removed; `MenuService`, `MenuUnionService`, menu entities and repositories removed; the SUPER_ADMIN-only tab rules check composites; Flyway V9 drops `role_menus`, `menus` (step 2: V10 drops `roles`); about 9 test classes rewritten |
 | cce-admin-ui | sidebar from the token; fixed tab list in code; Menus catalog pages removed; role Menus tab lists menu roles from the service |
 | cce-insights-ui | menus from the token; fixed page list in code (already present as `STATIC_NAV_ITEMS` / `GOVERNED_PATHS`); `useMyMenus` / `/me/menus` removed |
 | docs | this page, data dictionary, architecture, API reference, flow diagrams, both consoles' docs |
@@ -123,6 +128,9 @@ End state after both steps: Keycloak holds people, roles, role assignments and r
    `PROTOCOL_MANAGER` → admin-protocols; `SUPER_ADMIN` → all 11.
 3. Verify with Keycloak's client-scope *Evaluate* (generated token per user) and the e2e runner.
 4. Only then start the version whose Flyway V9 drops the tables (same rule as `users`: copy first, drop after).
+5. Step 2 (`roles`) follows the same rule: the phase-6 build copies every `roles` row into Keycloak at startup (`RoleBootstrap`, once in effect,
+   never overwriting what Keycloak already holds); check the log and a role's *Attributes* tab; only then deploy phase 7 (V10 drops the table).
+   Both databases (app and Keycloak) have backups in production — confirm the latest before each drop; a restore has not been tested.
 
 ## 8. Phases (each a branch stacked on the previous one; the system works end to end after each)
 
@@ -133,11 +141,12 @@ End state after both steps: Keycloak holds people, roles, role assignments and r
 | 3 | `…-03-menu-roles` | **built, not merged.** Page list fixed in code (`MenuCatalog`); `PUT /roles/:id/menus` saves composites in Keycloak, in menu keys; `GET /menus` read-only (`PUT /menus/:id`, `/menus/order` removed); one-time startup copy of `role_menus`, SUPER_ADMIN always holds every page; `/me/menus` still answers (reads composites, `id` = menu key) | tokens carry the menu roles; Insights unchanged; the admin console's Role → Menus tab and Menus screen need phase 4 (menu keys instead of ids) |
 | 4 | `…-04-consoles-read-token` | **built, not merged** (cce-insights-ui, cce-admin-ui). Both consoles draw menus from the token (`VITE_MENU_ROLES_CLIENT`), fixed label/icon/order lists in code; renew on tab focus; the admin console's Role → Menus tab uses menu keys and the Menus screen is a read-only list | role menu change shows after refresh |
 | 5 | `…-05-drop-menu-tables` | **built, not merged.** `/me/menus` and the menu entities removed; Flyway V9 drops `role_menus`, `menus`; startup copy removed (phase 3 must run once before); docs; e2e runner reads the token | full test suite on a copy and on an empty database (V1–V9); e2e |
-| 6 | `…-06-roles-in-keycloak` (optional, separate decision) | `roles` → Keycloak roles + attributes; V10 drops `roles` | e2e |
+| 6 | `…-06-roles-in-keycloak` (optional) | **built, not merged.** Roles are Keycloak roles flagged `cce_console_role` (`RoleDirectory`, `KeycloakGateway.listRoles/findRole/saveRole`); `RoleBootstrap` flags SUPER_ADMIN and copies the `roles` table once at startup; create / update / delete are Keycloak-first or -last (`502` on failure); `ROLE_NOT_SYNCED` removed; bootstrap script and e2e runner updated. The `roles` table is left in place (unused) | full test suite on a copy (193 tests); e2e 73/0 against the real realm |
+| 7 | `…-07-drop-roles-table` | Flyway V10 drops `roles`; the one-time copy is removed (phase 6 must run once before) | full test suite on a copy and on an empty database (V1–V10); e2e |
 
 ## 9. Open questions
 
 - Is "a menu change shows within ~5 minutes" acceptable, or must it be instant? (If instant: keep today's flow.)
 - What is UAT's access token lifespan, and can it be set to 300 s there?
-- Step 2 (`roles` into Keycloak): do it, or keep the `roles` table?
+- Step 2 (`roles` into Keycloak): built as phase 6 after the go-ahead from Rahul (he accepted the extra Keycloak calls); Shashank still to confirm, or keep the `roles` table and stop at phase 5.
 - UAT check: composites on `gateway-service` client roles that contain `cce-insights-ui` / `cce-admin-ui` menu roles.

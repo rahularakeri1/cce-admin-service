@@ -105,7 +105,7 @@ scripts/bootstrap-admin.sh testadmin@example.com
 It creates the role `SUPER_ADMIN` if missing (in the pocket `JWT_ROLES_CLAIM_PATH` names: realm roles by default, client roles on the client for `resource_access.<client>.roles`), assigns it to that Keycloak user, **enables** the
 Keycloak account, and sets the Keycloak attribute `cce_system=true`, making it a **system account** (read-only in the console — nobody can deactivate or edit it). It only talks to Keycloak: there are no database rows (phase 6; before, it also inserted `users` / `user_roles` rows and needed `PSQL`). Safe to
 re-run, which makes it the **recovery tool** too: if that admin is ever disabled out of band, run it again. Env overrides: `KC_URL`, `KC_REALM`,
-`KC_ADMIN`, `KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH` (see the script header). The `SUPER_ADMIN` row in `roles` and its permission rows come from the Flyway seed, so start the service once as well.
+`KC_ADMIN`, `KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH` (see the script header). The script creates `SUPER_ADMIN` flagged as a console + system role (attributes `cce_console_role`, `cce_system`; roles live in Keycloak since phase 6, there is no roles table to seed). Its `api_permissions` rows come from the Flyway seed, so start the service once as well — at startup it also flags a `SUPER_ADMIN` that exists without the flags and copies a leftover `roles` table into Keycloak.
 
 ## 3. Frontend — `cce-admin-ui`
 

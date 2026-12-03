@@ -104,24 +104,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   }
 
   @Override
-  public List<String> missingRoles(Collection<String> roleNames) {
-    List<String> missing = new ArrayList<>();
-    try {
-      RolesResource roles = rolesResource(realm());
-      for (String name : roleNames) {
-        try {
-          roles.get(name).toRepresentation();
-        } catch (NotFoundException e) {
-          missing.add(name);
-        }
-      }
-    } catch (RuntimeException e) {
-      throw failure("checking roles (" + pocket + ")", e);
-    }
-    return missing;
-  }
-
-  @Override
   public void ensureRole(String roleName, String description) {
     try {
       RolesResource roles = rolesResource(realm());
@@ -140,6 +122,76 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     } catch (RuntimeException e) {
       throw failure("creating role " + roleName + " (" + pocket + ")", e);
     }
+  }
+
+  @Override
+  public List<KeycloakRole> listRoles() {
+    try {
+      return rolesResource(realm()).list(0, 1000, false).stream().map(AdminClientKeycloakGateway::toRole).toList();
+    } catch (RuntimeException e) {
+      throw failure("listing roles (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public java.util.Optional<KeycloakRole> findRole(String roleName) {
+    try {
+      return java.util.Optional.of(toRole(rolesResource(realm()).get(roleName).toRepresentation()));
+    } catch (NotFoundException e) {
+      return java.util.Optional.empty();
+    } catch (RuntimeException e) {
+      throw failure("reading role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public KeycloakRole saveRole(String roleName, String description, java.util.Map<String, String> attributes) {
+    try {
+      RolesResource roles = rolesResource(realm());
+      RoleRepresentation role;
+      boolean exists = true;
+      try {
+        role = roles.get(roleName).toRepresentation();
+      } catch (NotFoundException e) {
+        exists = false;
+        role = new RoleRepresentation();
+        role.setName(roleName);
+      }
+      role.setDescription(description);
+      java.util.Map<String, List<String>> merged =
+          role.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(role.getAttributes());
+      if (attributes != null) {
+        attributes.forEach(
+            (k, v) -> {
+              if (v == null) {
+                merged.remove(k);
+              } else {
+                merged.put(k, List.of(v));
+              }
+            });
+      }
+      role.setAttributes(merged);
+      if (exists) {
+        roles.get(roleName).update(role);
+      } else {
+        roles.create(role);
+      }
+      return toRole(roles.get(roleName).toRepresentation());
+    } catch (RuntimeException e) {
+      throw failure("saving role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  private static KeycloakRole toRole(RoleRepresentation r) {
+    java.util.Map<String, String> attrs = new java.util.HashMap<>();
+    if (r.getAttributes() != null) {
+      r.getAttributes().forEach((k, v) -> {
+        if (v != null && !v.isEmpty()) {
+          attrs.put(k, v.get(0));
+        }
+      });
+    }
+    return new KeycloakRole(r.getId(), r.getName(), r.getDescription(), attrs);
   }
 
   @Override

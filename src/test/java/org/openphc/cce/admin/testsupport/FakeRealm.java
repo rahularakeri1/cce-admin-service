@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -46,8 +47,20 @@ public class FakeRealm {
     }
   }
 
+  /** A realm role as the fake Keycloak holds it: id, description and attributes (a console role carries the cce_* ones). */
+  public static class RealmRole {
+    public final String id = UUID.randomUUID().toString();
+    public final String name;
+    public String description;
+    public final Map<String, String> attributes = new HashMap<>();
+
+    RealmRole(String name) {
+      this.name = name;
+    }
+  }
+
   private final Map<String, Person> people = new LinkedHashMap<>();
-  private final Set<String> existingRoles = new TreeSet<>();
+  private final Map<String, RealmRole> roles = new TreeMap<>();
   /** Client roles that exist, as "clientId/name". */
   private final Set<String> clientRoles = new TreeSet<>();
   /** Realm role -> the client roles it contains (composite), as "clientId/name". */
@@ -57,11 +70,11 @@ public class FakeRealm {
     clear();
   }
 
-  /** Back to just the roles the seed migration creates in Keycloak terms (SUPER_ADMIN), and nobody. */
+  /** Back to nobody and just SUPER_ADMIN, set up as the service sets it up at startup (a flagged console + system role). */
   public synchronized void clear() {
     people.clear();
-    existingRoles.clear();
-    existingRoles.add("SUPER_ADMIN");
+    roles.clear();
+    addConsoleRole("SUPER_ADMIN", "Super Administrator", "Full access to the admin console and every menu.", true);
     clientRoles.clear();
     composites.clear();
   }
@@ -83,18 +96,42 @@ public class FakeRealm {
     people.remove(keycloakId);
   }
 
-  public synchronized void addRole(String name) {
-    existingRoles.add(name);
+  /** A plain Keycloak role (not a console role) — what Keycloak's own roles and hand-made ones are. No-op if it exists. */
+  public synchronized RealmRole addRole(String name) {
+    return roles.computeIfAbsent(name, RealmRole::new);
+  }
+
+  /** A console role: flagged so the service lists it. {@code displayName} is also stored as the Keycloak role description. */
+  public synchronized RealmRole addConsoleRole(String name, String displayName, String description, boolean system) {
+    RealmRole r = roles.computeIfAbsent(name, RealmRole::new);
+    r.description = displayName; // Keycloak's description field, kept equal as the service does on create/update
+    r.attributes.put("cce_console_role", "true");
+    r.attributes.put("cce_display_name", displayName);
+    r.attributes.put("cce_system", String.valueOf(system));
+    if (description != null) {
+      r.attributes.put("cce_description", description);
+    }
+    r.attributes.put("cce_created_at", Instant.now().toString());
+    r.attributes.put("cce_updated_at", Instant.now().toString());
+    return r;
   }
 
   public synchronized void removeRole(String name) {
-    existingRoles.remove(name);
+    roles.remove(name);
     composites.remove(name);
     people.values().forEach(p -> p.roles.remove(name));
   }
 
   public synchronized boolean roleExists(String name) {
-    return existingRoles.contains(name);
+    return roles.containsKey(name);
+  }
+
+  public synchronized RealmRole role(String name) {
+    return roles.get(name);
+  }
+
+  public synchronized List<RealmRole> roles() {
+    return new ArrayList<>(roles.values());
   }
 
   public synchronized void addClientRole(String clientId, String name) {

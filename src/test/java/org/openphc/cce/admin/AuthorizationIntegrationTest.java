@@ -7,15 +7,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
@@ -39,12 +36,10 @@ class AuthorizationIntegrationTest {
       List.of("/admin/v1/users", "/admin/v1/roles", "/admin/v1/menus");
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private RoleRepository roleRepository;
   @Autowired private FakeRealm realm;
   @Autowired private FakeKeycloak keycloak;
 
   private TestAccounts accounts;
-  private final List<UUID> roleIds = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
@@ -55,7 +50,6 @@ class AuthorizationIntegrationTest {
 
   @AfterEach
   void cleanUp() {
-    roleIds.forEach(roleRepository::deleteById);
     realm.clear();
   }
 
@@ -64,12 +58,7 @@ class AuthorizationIntegrationTest {
   }
 
   private Role newRole() {
-    Role r = new Role();
-    r.setId(UUID.randomUUID());
-    r.setName("TEST_AUTHZ_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase());
-    r.setDisplayName("Authz test");
-    roleIds.add(r.getId());
-    return roleRepository.save(r);
+    return accounts.consoleRole("TEST_AUTHZ_", "Authz test");
   }
 
   @Test

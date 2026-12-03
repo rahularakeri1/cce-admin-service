@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -24,10 +25,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openphc.cce.admin.audit.AuditAction;
+import org.openphc.cce.admin.audit.AuditLogWriter;
 import org.openphc.cce.admin.client.KeycloakGateway;
+import org.openphc.cce.admin.exception.SyncFailedException;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
-import org.openphc.cce.admin.repository.RoleRepository;
+import org.openphc.cce.admin.service.RoleDirectory;
 import org.openphc.cce.admin.service.MenuRoleProvisioner;
 import org.openphc.cce.admin.service.MenuRoles;
 import org.openphc.cce.admin.testsupport.FakeRealm;
@@ -41,25 +45,25 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Roles CRUD and the menus a role holds. Roles are in the database (Flyway seed applied); people, Keycloak roles and the menus
- * those roles contain are in the in-memory Keycloak fake, reset before every test. Every test creates uniquely-named roles and
- * removes them — plus its own actor and audit rows — afterwards.
+ * Roles CRUD and the menus a role holds. Roles, people and the menus roles contain all live in the in-memory Keycloak fake, reset
+ * before every test (a role is a Keycloak role flagged as a console role; there is no roles table). Every test creates
+ * uniquely-named roles; its own actor and audit rows are removed afterwards.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class RoleEndpointIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
-  @Autowired private RoleRepository roleRepository;
+  @Autowired private RoleDirectory roleDirectory;
   @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @Autowired private MenuRoles menuRoles;
   @Autowired private MenuRoleProvisioner menuRoleProvisioner;
   // The in-memory Keycloak, wrapped so a test can check a call or make one fail; never a real Keycloak.
   @SpyBean private KeycloakGateway keycloak;
+  @SpyBean private AuditLogWriter auditLogWriter;
 
   private FakeRealm.Person actor;
-  private final List<UUID> createdRoleIds = new ArrayList<>();
 
   @BeforeEach
   void createActor() {
@@ -71,7 +75,6 @@ class RoleEndpointIntegrationTest {
 
   @AfterEach
   void cleanUp() {
-    createdRoleIds.forEach(id -> roleRepository.findById(id).ifPresent(roleRepository::delete));
     auditLogRepository.deleteAllByActorId(actor.getId());
     realm.clear();
   }
@@ -102,7 +105,6 @@ class RoleEndpointIntegrationTest {
             .getResponse()
             .getContentAsString();
     UUID id = UUID.fromString(JsonPath.read(body, "$.data.id"));
-    createdRoleIds.add(id);
     return id;
   }
 
@@ -117,11 +119,11 @@ class RoleEndpointIntegrationTest {
           "admin-users", "admin-roles", "admin-menus", "admin-protocols");
 
   private UUID superAdminId() {
-    return roleRepository.findByName("SUPER_ADMIN").orElseThrow().getId();
+    return roleDirectory.findByName("SUPER_ADMIN").orElseThrow().getId();
   }
 
   private String nameOf(UUID roleId) {
-    return roleRepository.findById(roleId).orElseThrow().getName();
+    return roleDirectory.findById(roleId).orElseThrow().getName();
   }
 
   private String menusBody(List<String> keys) {
@@ -174,7 +176,7 @@ class RoleEndpointIntegrationTest {
           .andExpect(status().isBadRequest())
           .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
-    assertThat(roleRepository.existsByName("facility_admin")).isFalse();
+    assertThat(roleDirectory.existsByName("facility_admin")).isFalse();
   }
 
   @Test
@@ -227,12 +229,12 @@ class RoleEndpointIntegrationTest {
         .andExpect(jsonPath("$.data.name").value(name))
         .andExpect(jsonPath("$.data.displayName").value("Renamed Display"))
         .andExpect(jsonPath("$.data.description").value("new desc"));
-    assertThat(roleRepository.existsByName("HIJACKED_NAME")).isFalse();
+    assertThat(roleDirectory.existsByName("HIJACKED_NAME")).isFalse();
   }
 
   @Test
   void updatingASystemRoleIs409() throws Exception {
-    UUID superAdmin = roleRepository.findByName("SUPER_ADMIN").orElseThrow().getId();
+    UUID superAdmin = roleDirectory.findByName("SUPER_ADMIN").orElseThrow().getId();
 
     mockMvc
         .perform(
@@ -246,26 +248,26 @@ class RoleEndpointIntegrationTest {
 
   @Test
   void deletingSuperAdminIs409SystemRoleImmutableNotAForeignKeyError() throws Exception {
-    UUID superAdmin = roleRepository.findByName("SUPER_ADMIN").orElseThrow().getId();
+    UUID superAdmin = roleDirectory.findByName("SUPER_ADMIN").orElseThrow().getId();
 
     mockMvc
         .perform(delete("/admin/v1/roles/" + superAdmin).with(token()))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SYSTEM_ROLE_IMMUTABLE"));
-    assertThat(roleRepository.existsById(superAdmin)).isTrue();
+    assertThat(roleDirectory.findById(superAdmin)).isPresent();
   }
 
   @Test
   void deletingARoleThatUsersStillHoldIs409RoleInUse() throws Exception {
     UUID id = createRole(uniqueName());
-    String roleName = roleRepository.findById(id).orElseThrow().getName();
-    when(keycloak.usersInRole(roleName)).thenReturn(List.of(UUID.randomUUID().toString())); // someone holds it in Keycloak
+    String roleName = roleDirectory.findById(id).orElseThrow().getName();
+    accounts().grant(accounts().activeUser("role-holder"), roleName); // someone holds it in Keycloak
 
     mockMvc
         .perform(delete("/admin/v1/roles/" + id).with(token()))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("ROLE_IN_USE"));
-    assertThat(roleRepository.existsById(id)).isTrue();
+    assertThat(roleDirectory.findById(id)).isPresent();
   }
 
   @Test
@@ -277,7 +279,7 @@ class RoleEndpointIntegrationTest {
 
     mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isNoContent());
 
-    assertThat(roleRepository.existsById(id)).isFalse();
+    assertThat(roleDirectory.findById(id)).isEmpty();
     assertThat(realm.roleExists(name)).isFalse();
     assertThat(menuRoles.keysOf(name)).isEmpty();
     mockMvc.perform(get("/admin/v1/roles/" + id).with(token())).andExpect(status().isNotFound());
@@ -327,8 +329,9 @@ class RoleEndpointIntegrationTest {
 
     assertThat(menuRoles.keysOf(nameOf(id))).containsExactly(menus.get(1), menus.get(2), menus.get(3));
     // Only the difference is sent to Keycloak: the menu both sets share is neither removed nor added again.
-    verify(keycloak).addClientRoleComposites(nameOf(id), "cce-insights-ui", List.of("menu-compliance", "menu-deviations"));
-    verify(keycloak).removeClientRoleComposites(nameOf(id), "cce-insights-ui", List.of("menu-dashboard"));
+    String roleName = nameOf(id); // not inside verify(): nameOf itself calls Keycloak
+    verify(keycloak).addClientRoleComposites(roleName, "cce-insights-ui", List.of("menu-compliance", "menu-deviations"));
+    verify(keycloak).removeClientRoleComposites(roleName, "cce-insights-ui", List.of("menu-dashboard"));
   }
 
   @Test
@@ -363,15 +366,15 @@ class RoleEndpointIntegrationTest {
   }
 
   @Test
-  void aRoleMissingFromKeycloakIsCreatedThereWhenItsMenusAreSaved() throws Exception {
-    // e.g. created while Keycloak was unreachable: the role is in the database but not yet in Keycloak.
+  void aRoleDeletedInKeycloakIsGoneHere_itsMenusCannotBeSaved() throws Exception {
+    // Roles live in Keycloak: delete one there (say, in the Keycloak console) and the console no longer knows it.
     UUID id = createRole(uniqueName());
-    realm.removeRole(nameOf(id));
+    String name = nameOf(id);
+    realm.removeRole(name);
 
-    saveMenus(id, insightsKeys(1));
-
-    assertThat(realm.roleExists(nameOf(id))).isTrue();
-    assertThat(menuRoles.keysOf(nameOf(id))).containsExactly("dashboard");
+    putMenus(id, insightsKeys(1)).andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("ROLE_NOT_FOUND"));
+    mockMvc.perform(get("/admin/v1/roles/" + id).with(token())).andExpect(status().isNotFound());
+    assertThat(realm.roleExists(name)).isFalse();
   }
 
   @Test
@@ -509,21 +512,117 @@ class RoleEndpointIntegrationTest {
     mockMvc.perform(get("/admin/v1/menus")).andExpect(status().isUnauthorized());
   }
 
-  // ---- role definitions in Keycloak (improve/keycloak-users phase 4): this service creates/removes them, no gateway sync -------
+  // ---- roles live in Keycloak (phase 6): this service creates/updates/removes them there, there is no roles table -------------
 
   @Test
-  void creatingARoleAlsoCreatesItInKeycloakWithItsDisplayNameAsDescription() throws Exception {
+  void aCreatedRoleIsAFlaggedKeycloakRoleWithItsDisplayNameAsDescription() throws Exception {
     String name = uniqueName();
-    createRole(name);
-    verify(keycloak).ensureRole(name, "Test " + name);
+    UUID id = createRole(name);
+
+    FakeRealm.RealmRole stored = realm.role(name);
+    assertThat(stored).isNotNull();
+    assertThat(stored.id).isEqualTo(id.toString()); // the API id is the Keycloak role id
+    assertThat(stored.description).isEqualTo("Test " + name);
+    assertThat(stored.attributes)
+        .containsEntry("cce_console_role", "true")
+        .containsEntry("cce_system", "false")
+        .containsEntry("cce_description", "d")
+        .containsEntry("cce_display_name", "Test " + name)
+        .containsKeys("cce_created_at", "cce_updated_at");
   }
 
   @Test
-  void aKeycloakFailureOnCreateDoesNotFailTheCreate_savingItsPermissionsOrReSyncCreatesItLater() throws Exception {
-    doThrow(new org.openphc.cce.admin.exception.SyncFailedException("keycloak down")).when(keycloak).ensureRole(anyString(), any());
+  void aRoleMadeByHandInKeycloakWithoutTheFlagIsNotListedAndItsNameIsTaken() throws Exception {
     String name = uniqueName();
-    UUID id = createRole(name); // still 201
-    assertThat(roleRepository.existsById(id)).isTrue();
+    realm.addRole(name); // a plain Keycloak role
+
+    mockMvc
+        .perform(get("/admin/v1/roles").with(token()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[?(@.name=='" + name + "')]").isEmpty());
+    mockMvc
+        .perform(
+            post("/admin/v1/roles")
+                .with(token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + name + "\",\"displayName\":\"x\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error.code").value("DUPLICATE_ROLE_NAME"));
+  }
+
+  @Test
+  void updatingARoleChangesItsKeycloakDescriptionAndAttributesButNotItsName() throws Exception {
+    String name = uniqueName();
+    UUID id = createRole(name);
+    String createdAt = realm.role(name).attributes.get("cce_created_at");
+
+    mockMvc
+        .perform(
+            put("/admin/v1/roles/" + id)
+                .with(token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"displayName\":\"Renamed\",\"description\":\"longer text\"}"))
+        .andExpect(status().isOk());
+
+    FakeRealm.RealmRole stored = realm.role(name);
+    assertThat(stored.description).isEqualTo("Renamed");
+    assertThat(stored.attributes)
+        .containsEntry("cce_display_name", "Renamed")
+        .containsEntry("cce_description", "longer text")
+        .containsEntry("cce_created_at", createdAt);
+  }
+
+  @Test
+  void aKeycloakFailureOnCreateIs502AndNothingIsCreatedOrRecorded() throws Exception {
+    doThrow(new SyncFailedException("keycloak down")).when(keycloak).saveRole(anyString(), any(), any());
+    String name = uniqueName();
+
+    mockMvc
+        .perform(
+            post("/admin/v1/roles")
+                .with(token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + name + "\",\"displayName\":\"x\"}"))
+        .andExpect(status().isBadGateway())
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+
+    assertThat(realm.roleExists(name)).isFalse();
+    assertThat(auditActions()).doesNotContain("ROLE_CREATED");
+  }
+
+  @Test
+  void ifTheAuditRowCannotBeWrittenTheNewKeycloakRoleIsRemovedAgain() throws Exception {
+    // Keycloak is changed before the audit row is written (the row's write is the last thing that can fail the transaction),
+    // so a failing audit write must not leave a role in Keycloak that the console never recorded.
+    doThrow(new IllegalStateException("audit write failed")).when(auditLogWriter).write(any(), eq(AuditAction.ROLE_CREATED), any(), any(), any(), any(), any());
+    String name = uniqueName();
+
+    mockMvc
+        .perform(
+            post("/admin/v1/roles")
+                .with(token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + name + "\",\"displayName\":\"x\"}"))
+        .andExpect(status().is5xxServerError());
+
+    assertThat(realm.roleExists(name)).isFalse();
+  }
+
+  @Test
+  void aKeycloakFailureOnUpdateIs502AndTheRoleIsUnchanged() throws Exception {
+    String name = uniqueName();
+    UUID id = createRole(name);
+    doThrow(new SyncFailedException("keycloak down")).when(keycloak).saveRole(anyString(), any(), any());
+
+    mockMvc
+        .perform(
+            put("/admin/v1/roles/" + id)
+                .with(token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"displayName\":\"Nope\"}"))
+        .andExpect(status().isBadGateway());
+
+    assertThat(realm.role(name).description).isEqualTo("Test " + name);
   }
 
   @Test
@@ -533,6 +632,19 @@ class RoleEndpointIntegrationTest {
     mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isNoContent());
     verify(keycloak).deleteRole(name);
     verify(keycloak, never()).deleteRole(org.mockito.ArgumentMatchers.argThat(n -> !n.equals(name)));
+  }
+
+  @Test
+  void aKeycloakFailureOnDeleteIs502AndTheRoleAndItsAuditTrailAreKept() throws Exception {
+    String name = uniqueName();
+    UUID id = createRole(name);
+    doThrow(new SyncFailedException("keycloak down")).when(keycloak).deleteRole(anyString());
+
+    mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isBadGateway());
+
+    assertThat(realm.roleExists(name)).isTrue();
+    assertThat(roleDirectory.findById(id)).isPresent();
+    assertThat(auditActions()).doesNotContain("ROLE_DELETED");
   }
 
   @Test

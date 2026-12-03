@@ -3,8 +3,10 @@
 # improve/keycloak-users people and their roles live there and nowhere else (docs/design-keycloak-users.md), so there is no database step.
 #
 #   1. Ensures the Keycloak role SUPER_ADMIN exists, in the pocket JWT_ROLES_CLAIM_PATH names (realm roles, or client roles on the
-#      client in resource_access.<client>.roles). It is the chicken-and-egg case in architecture-overview.md §9.4: the first admin
-#      must exist before the console can run.
+#      client in resource_access.<client>.roles), flagged as a console role + system role (attributes cce_console_role=true and
+#      cce_system=true — the console's roles ARE flagged Keycloak roles, there is no roles table). It is the chicken-and-egg case in
+#      architecture-overview.md §9.4: the first admin must exist before the console can run. A SUPER_ADMIN that already exists
+#      without the flags is flagged by the admin service itself at its next start.
 #   2. Assigns that role to an EXISTING Keycloak user (create the user in Keycloak first).
 #   3. Marks that user a SYSTEM account (Keycloak attribute cce_system=true) — read-only in the console, so no other admin can
 #      deactivate, edit or demote it — and makes sure the Keycloak account is ENABLED.
@@ -63,7 +65,7 @@ if curl -sf "${auth[@]}" "${roles_api}/${ROLE}" >/dev/null; then
   echo "Keycloak role ${ROLE} (${POCKET}): already exists"
 else
   curl -sf "${auth[@]}" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"${ROLE}\",\"description\":\"Full access to the admin console\"}" "${roles_api}"
+    -d "{\"name\":\"${ROLE}\",\"description\":\"Super Administrator\",\"attributes\":{\"cce_console_role\":[\"true\"],\"cce_system\":[\"true\"],\"cce_description\":[\"Full access to the admin console and every menu. System role: cannot be renamed or deleted.\"]}}" "${roles_api}"
   echo "Keycloak role ${ROLE} (${POCKET}): created"
 fi
 

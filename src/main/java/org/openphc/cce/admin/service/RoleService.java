@@ -17,10 +17,7 @@ import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.client.KeycloakGateway;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,19 +38,19 @@ public class RoleService {
   /** The tabs only SUPER_ADMIN may hold. Protocols is deliberately assignable to other roles. */
   static final Set<String> SUPER_ADMIN_ONLY_TABS = Set.of("admin-users", "admin-roles", "admin-menus");
 
-  private final RoleRepository roleRepository;
+  private final RoleDirectory roleDirectory;
   private final KeycloakGateway keycloak;
   private final MenuRoles menuRoles;
   private final ApiPermissionRepository permissionRepository;
   private final AuditLogWriter auditLogWriter;
 
   public RoleService(
-      RoleRepository roleRepository,
+      RoleDirectory roleDirectory,
       KeycloakGateway keycloak,
       MenuRoles menuRoles,
       ApiPermissionRepository permissionRepository,
       AuditLogWriter auditLogWriter) {
-    this.roleRepository = roleRepository;
+    this.roleDirectory = roleDirectory;
     this.keycloak = keycloak;
     this.menuRoles = menuRoles;
     this.permissionRepository = permissionRepository;
@@ -62,7 +59,7 @@ public class RoleService {
 
   @Transactional(readOnly = true)
   public List<RoleResponse> list() {
-    return roleRepository.findAll(Sort.by("name")).stream().map(RoleResponse::from).toList();
+    return roleDirectory.findAll().stream().map(RoleResponse::from).toList();
   }
 
   @Transactional(readOnly = true)
@@ -70,9 +67,14 @@ public class RoleService {
     return RoleResponse.from(find(id));
   }
 
+  /**
+   * Creates the role in Keycloak (the only place roles are stored) and audits it. A Keycloak failure is a 502 and nothing is
+   * recorded; if the audit write fails after Keycloak accepted the role, the role is removed again.
+   */
   @Transactional
   public RoleResponse create(CreateRoleRequest request, UUID actorId, String ip) {
-    if (roleRepository.existsByName(request.name())) {
+    // Keycloak refuses a duplicate role name too, but this gives the precise code (and also catches a role made by hand there).
+    if (roleDirectory.existsByName(request.name())) {
       throw ConflictException.duplicateRoleName(request.name());
     }
     // A role's name is also its api_permissions.permission_name. If gateway already owns rows under
@@ -80,22 +82,23 @@ public class RoleService {
     if (permissionRepository.existsByPermissionName(request.name())) {
       throw ConflictException.roleNameReserved(request.name());
     }
-    Role role = new Role();
-    role.setId(UUID.randomUUID());
-    role.setName(request.name());
-    role.setDisplayName(request.displayName().trim());
-    role.setDescription(blankToNull(request.description()));
-    role.setSystem(false);
-    Role saved;
-    try {
-      saved = roleRepository.saveAndFlush(role);
-    } catch (DataIntegrityViolationException race) {
-      // Two admins creating the same name at once: the unique constraint is the final authority.
-      throw ConflictException.duplicateRoleName(request.name());
-    }
+    Role saved = roleDirectory.create(request.name(), request.displayName().trim(), blankToNull(request.description()));
     RoleResponse response = RoleResponse.from(saved);
-    auditLogWriter.write(actorId, AuditAction.ROLE_CREATED, ENTITY_TYPE, saved.getId().toString(), null, response, ip);
+    try {
+      auditLogWriter.write(actorId, AuditAction.ROLE_CREATED, ENTITY_TYPE, saved.getId().toString(), null, response, ip);
+    } catch (RuntimeException e) {
+      undoCreate(request.name());
+      throw e;
+    }
     return response;
+  }
+
+  private void undoCreate(String name) {
+    try {
+      roleDirectory.delete(name);
+    } catch (RuntimeException ignored) {
+      // best effort: the role stays in Keycloak, and a retry of the create reports it as a duplicate
+    }
   }
 
   @Transactional
@@ -105,21 +108,18 @@ public class RoleService {
       throw ConflictException.systemRoleImmutable(role.getName());
     }
     RoleResponse before = RoleResponse.from(role);
-    role.setDisplayName(request.displayName().trim());
-    role.setDescription(blankToNull(request.description()));
-    Role saved = roleRepository.saveAndFlush(role);
+    Role saved = roleDirectory.update(role.getName(), request.displayName().trim(), blankToNull(request.description()));
     RoleResponse after = RoleResponse.from(saved);
     auditLogWriter.write(actorId, AuditAction.ROLE_UPDATED, ENTITY_TYPE, id.toString(), before, after, ip);
     return after;
   }
 
   /**
-   * Both guards are service-layer checks so the client gets a precise code, not an FK error. Also
-   * removes the role's api_permissions rows (same transaction) so no orphaned rules keep granting
-   * access under a name that no longer exists.
+   * Both guards are service-layer checks so the client gets a precise code. Also removes the role's api_permissions rows (same
+   * transaction) so no orphaned rules keep granting access under a name that no longer exists. The Keycloak role is deleted
+   * last, inside the transaction: if Keycloak fails, the rows and the audit row roll back with it.
    *
-   * @return true if permission rows were removed — the caller then runs a gateway sync so Keycloak
-   *     drops the realm role too
+   * @return true if permission rows were removed (the gateway then needs a restart to forget them)
    */
   @Transactional
   public boolean delete(UUID id, UUID actorId, String ip) {
@@ -135,13 +135,12 @@ public class RoleService {
     if (hadPermissionRows) {
       permissionRepository.deleteAllByPermissionName(role.getName());
     }
-    roleRepository.delete(role); // its menus go with the Keycloak role (the controller deletes it after this commits)
-    roleRepository.flush();
     auditLogWriter.write(actorId, AuditAction.ROLE_DELETED, ENTITY_TYPE, id.toString(), before, null, ip);
+    roleDirectory.delete(role.getName()); // its menus and assignments go with the Keycloak role
     return hadPermissionRows;
   }
 
-  /** The role's menu keys, read from Keycloak. A role not (yet) created in Keycloak holds none. */
+  /** The role's menu keys, read from Keycloak. */
   @Transactional(readOnly = true)
   public RoleMenusResponse menus(UUID roleId) {
     return new RoleMenusResponse(menuRoles.keysOf(find(roleId).getName()));
@@ -173,8 +172,7 @@ public class RoleService {
     auditLogWriter.write(
         actorId, AuditAction.ROLE_MENUS_UPDATED, ENTITY_TYPE, roleId.toString(), beforePayload, afterPayload, ip);
 
-    // A role created while Keycloak was unreachable may not exist there yet, nor the menu roles on a fresh realm.
-    keycloak.ensureRole(role.getName(), role.getDisplayName());
+    // The role exists in Keycloak (that is where roles live); the menu roles may not yet on a fresh realm.
     menuRoles.ensureMenuRolesExist();
     menuRoles.replace(role.getName(), after);
     return new RoleMenusResponse(after);
@@ -215,7 +213,7 @@ public class RoleService {
   }
 
   private Role find(UUID id) {
-    return roleRepository.findById(id).orElseThrow(() -> NotFoundException.role(id));
+    return roleDirectory.findById(id).orElseThrow(() -> NotFoundException.role(id));
   }
 
   private static String blankToNull(String value) {

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.openphc.cce.admin.client.KeycloakGateway;
+import org.openphc.cce.admin.client.KeycloakRole;
 import org.openphc.cce.admin.client.KeycloakUser;
 import org.openphc.cce.admin.client.KeycloakUserExistsException;
 import org.openphc.cce.admin.client.KeycloakUserProfile;
@@ -84,15 +85,36 @@ public class FakeKeycloak implements KeycloakGateway {
   }
 
   @Override
-  public List<String> missingRoles(Collection<String> roleNames) {
-    enter("missingRoles", null);
-    return roleNames.stream().filter(n -> !realm.roleExists(n)).toList();
-  }
-
-  @Override
   public void ensureRole(String roleName, String description) {
     enter("ensureRole", roleName);
     realm.addRole(roleName);
+  }
+
+  @Override
+  public List<KeycloakRole> listRoles() {
+    enter("listRoles", null);
+    return realm.roles().stream().map(FakeKeycloak::toRole).toList();
+  }
+
+  @Override
+  public Optional<KeycloakRole> findRole(String roleName) {
+    enter("findRole", roleName);
+    return Optional.ofNullable(realm.role(roleName)).map(FakeKeycloak::toRole);
+  }
+
+  @Override
+  public KeycloakRole saveRole(String roleName, String description, Map<String, String> attributes) {
+    enter("saveRole", roleName);
+    FakeRealm.RealmRole r = realm.addRole(roleName);
+    r.description = description;
+    attributes.forEach((k, v) -> {
+      if (v == null) {
+        r.attributes.remove(k);
+      } else {
+        r.attributes.put(k, v);
+      }
+    });
+    return toRole(r);
   }
 
   @Override
@@ -264,6 +286,10 @@ public class FakeKeycloak implements KeycloakGateway {
   public void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds) {
     enter("sendActionsEmail", String.join(",", actions));
     need(keycloakUserId);
+  }
+
+  private static KeycloakRole toRole(FakeRealm.RealmRole r) {
+    return new KeycloakRole(r.id, r.name, r.description, new HashMap<>(r.attributes));
   }
 
   private static KeycloakUser toUser(FakeRealm.Person p) {

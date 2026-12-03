@@ -27,9 +27,7 @@ flowchart TD
     A["POST /admin/v1/users"] --> B["validate body, lower-case email + username — 400 VALIDATION_ERROR"]
     B --> C{"unknown roleId?"}
     C -->|yes| D["400 VALIDATION_ERROR — Keycloak not touched"]
-    C -->|no| C2{"every role exists in Keycloak,<br/>in the configured pocket? (read-only call)"}
-    C2 -->|no| C3["409 ROLE_NOT_SYNCED — nothing created"]
-    C2 -->|yes| F["create the Keycloak account"]
+    C -->|no| F["create the Keycloak account"]
     F -->|Keycloak says it already has that username/email| G0["409 USERNAME_IN_USE / EMAIL_IN_USE<br/>(a definitive no: nothing created)"]
     F -->|fails| G["502 KEYCLOAK_SYNC_FAILED — no audit row<br/>(ambiguous/timeout failure here = accepted residual risk, see note)"]
     F -->|succeeds| H["set attribute facility_scope (only if given),<br/>then assign the roles"]
@@ -62,9 +60,7 @@ flowchart TD
     B --> C["current = Keycloak roles of the person that this console manages<br/>added = requested − current, removed = current − requested"]
     C --> D{"added or removed non-empty?"}
     D -->|no| E["200 — no Keycloak change, no audit row"]
-    D -->|yes| F{"every ADDED role exists in Keycloak?<br/>(read-only call)"}
-    F -->|no| F2["409 ROLE_NOT_SYNCED — nothing changed"]
-    F -->|yes| F3{"removing SUPER_ADMIN from the<br/>last active holder? (asked of Keycloak)"}
+    D -->|yes| F3{"removing SUPER_ADMIN from the<br/>last active holder? (asked of Keycloak)"}
     F3 -->|yes| F4["409 LAST_SUPER_ADMIN — nothing changed"]
     F3 -->|no| H["Keycloak: assign ONLY the added roles, then remove ONLY the removed roles"]
     H -->|a call fails| I["reverse the calls already applied (best effort) — 502 KEYCLOAK_SYNC_FAILED, no audit row"]
@@ -99,13 +95,13 @@ flowchart TD
 
 The database change surviving a Keycloak failure is deliberate (PRD §9 "Consistency" — "DB changes remain saved"): a role's **intended** permission set is still correct in the database even if Keycloak hasn't caught up. `cce-admin-ui` shows a distinct "sync failed, retry" state (F-05) and a manual **Re-sync** action (`POST /roles/:id/sync`, Flow 5) rather than silently discarding the edit.
 
-A role that does not exist in Keycloak yet cannot be assigned to a person (`409 ROLE_NOT_SYNCED`) — Keycloak would reject it. Deleting a role removes its `api_permissions` rows and exactly that role from Keycloak (best effort), and is refused (`ROLE_IN_USE`) while people hold it. The service account needs `manage-realm` (realm roles) or `manage-clients` (client roles) for the Keycloak step.
+Roles live in Keycloak since phase 6 ([architecture-overview.md §9.14](architecture-overview.md)), so a role is always there and "role not in Keycloak yet" no longer exists (`ROLE_NOT_SYNCED` is gone; a role deleted in Keycloak is simply unknown here). **Creating** a role is Keycloak first, then the audit row (the Keycloak role is removed again if the audit write fails); **deleting** one writes the audit row and removes its `api_permissions` rows, then deletes exactly that role from Keycloak **last**, in the same transaction — a Keycloak failure rolls all of it back (`502`) — and is refused (`ROLE_IN_USE`) while people hold it. The service account needs `manage-realm` (realm roles) or `manage-clients` (client roles).
 
 ---
 
 ## Flow 5 — Manual re-sync (scenario S6, retired in the e2e runner)
 
-> Re-sync retries creating the role in Keycloak; it no longer calls gateway-service, so the e2e runner's "gateway down" scenario S6 is retired. See [design-keycloak-users.md](design-keycloak-users.md).
+> Re-sync re-saves the role's definition in Keycloak (the role already lives there since phase 6); it no longer calls gateway-service, so the e2e runner's "gateway down" scenario S6 is retired. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ```mermaid
 sequenceDiagram

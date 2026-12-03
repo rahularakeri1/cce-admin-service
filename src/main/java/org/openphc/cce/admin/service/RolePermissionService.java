@@ -15,7 +15,6 @@ import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.NotFoundException;
 import org.openphc.cce.admin.exception.ValidationException;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
-import org.openphc.cce.admin.repository.RoleRepository;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,17 +29,17 @@ public class RolePermissionService {
 
   private static final String ENTITY_TYPE = "ROLE";
 
-  private final RoleRepository roleRepository;
+  private final RoleDirectory roleDirectory;
   private final ApiPermissionRepository permissionRepository;
   private final KeycloakGateway keycloak;
   private final AuditLogWriter auditLogWriter;
 
   public RolePermissionService(
-      RoleRepository roleRepository,
+      RoleDirectory roleDirectory,
       ApiPermissionRepository permissionRepository,
       KeycloakGateway keycloak,
       AuditLogWriter auditLogWriter) {
-    this.roleRepository = roleRepository;
+    this.roleDirectory = roleDirectory;
     this.permissionRepository = permissionRepository;
     this.keycloak = keycloak;
     this.auditLogWriter = auditLogWriter;
@@ -136,7 +135,7 @@ public class RolePermissionService {
   }
 
   private Role find(UUID id) {
-    return roleRepository.findById(id).orElseThrow(() -> NotFoundException.role(id));
+    return roleDirectory.findById(id).orElseThrow(() -> NotFoundException.role(id));
   }
 
   private static String key(String method, String uri) {

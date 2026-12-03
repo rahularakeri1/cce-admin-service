@@ -3,6 +3,9 @@ package org.openphc.cce.admin.testsupport;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import org.openphc.cce.admin.entity.Role;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 
 /**
@@ -35,6 +38,13 @@ public class TestAccounts {
     FakeRealm.Person p = activeUser(prefix);
     grant(p, "SUPER_ADMIN");
     return p;
+  }
+
+  /** A new console role in the fake Keycloak (as an admin would create it). Not a database row: roles live in Keycloak. */
+  public Role consoleRole(String prefix, String displayName) {
+    String name = prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+    FakeRealm.RealmRole r = realm.addConsoleRole(name, displayName, null, false);
+    return new Role(UUID.fromString(r.id), name, displayName, null, false, OffsetDateTime.now(), OffsetDateTime.now());
   }
 
   public void grant(FakeRealm.Person person, String roleName) {
