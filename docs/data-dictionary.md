@@ -31,6 +31,91 @@ for UUID generation (B-01) if not already enabled by another service sharing thi
 
 ---
 
+## Entity-relationship diagram
+
+The data lives in two stores. **PostgreSQL** (`ccedb.public`) holds only `admin_audit_log` and `api_permissions`. **Keycloak** (realm `cce`) holds
+the people, the roles and the menus, so those are not tables (§1.1–§1.5); they are drawn here as `kc_*` entities so the whole model reads in one place.
+
+```mermaid
+erDiagram
+    kc_user }o--o{ kc_console_role : "holds (role mapping)"
+    kc_console_role }o--o{ kc_menu_role : "composite contains"
+    kc_console_role ||..o{ api_permissions : "permission_name = role name, no FK"
+    kc_user ||..o{ admin_audit_log : "actor_id, and entity_id of USER rows"
+    kc_console_role ||..o{ admin_audit_log : "entity_id of ROLE rows"
+
+    kc_user {
+        uuid id PK "Keycloak user id"
+        string username "lower-case"
+        string email
+        string first_name
+        string last_name
+        boolean enabled "ACTIVE or INACTIVE"
+        string facility_scope "attribute, stored but not enforced"
+        string cce_system "attribute, true for the system user"
+        string cce_invite_sent_at "attribute"
+        string cce_reset_sent_at "attribute"
+        long createdTimestamp
+    }
+
+    kc_console_role {
+        uuid id PK "Keycloak role id"
+        string name UK "UPPER_SNAKE_CASE, immutable"
+        string cce_console_role "attribute, true marks a console role"
+        string cce_display_name "attribute"
+        string cce_description "attribute"
+        string cce_system "attribute, true for SUPER_ADMIN"
+        string cce_created_at "attribute, ISO-8601"
+        string cce_updated_at "attribute, ISO-8601"
+    }
+
+    kc_menu_role {
+        uuid id PK "Keycloak client role id"
+        string name UK "menu-key, for example menu-dashboard"
+        string client "cce-insights-ui or cce-admin-ui"
+    }
+
+    api_permissions {
+        bigint id PK "owned by gateway-service"
+        varchar permission_name UK "role name, part of the unique key"
+        varchar http_method UK "GET POST PUT PATCH DELETE, part of the unique key"
+        varchar uri_pattern UK "Ant-style pattern, part of the unique key"
+        text description
+        varchar resource_category
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    admin_audit_log {
+        uuid id PK
+        uuid actor_id "Keycloak id of the caller, no FK"
+        varchar actor_keycloak_id "snapshot"
+        varchar actor_username "snapshot"
+        varchar action "see section 2.2"
+        varchar entity_type "USER, ROLE, MENU"
+        varchar entity_id "id of the affected thing, no FK"
+        jsonb before
+        jsonb after
+        varchar ip_address
+        timestamptz created_at
+    }
+```
+
+**Reading it.** A solid line is a relationship Keycloak itself keeps (role mapping, composite roles). A dotted line is a **logical link only**:
+the two sides live in different stores (or, for the audit log, were deliberately left unconstrained), so there is **no foreign key**
+and the database cannot enforce it. Neither Postgres table has a foreign key to anything.
+
+| Link | Cardinality | How it is kept true |
+|---|---|---|
+| user ↔ console role | many to many | Keycloak role mappings; `PUT /users/:id/roles` diffs the requested set against Keycloak (§1.5) |
+| console role ↔ menu role | many to many | Keycloak composite roles; `PUT /roles/:id/menus` rewrites the composite (§1.3) |
+| console role → `api_permissions` | one role, many rules | `permission_name` equals the role name, which is immutable. Deleting a role deletes its rows in the same transaction (§1.2) |
+| user / role → `admin_audit_log` | one, many rows | `actor_id` and `entity_id` are written when the action happens. There is no FK, so the history survives a deleted user or role (V7), and the actor's name is copied into the row (§1.7) |
+
+`gateway-service` reads `api_permissions` over R2DBC to decide which `(method, path)` a role may call; it does not touch Keycloak's tables or `admin_audit_log`.
+
+---
+
 ## 1. Database Tables
 
 ### 1.1 People — in Keycloak, no table
