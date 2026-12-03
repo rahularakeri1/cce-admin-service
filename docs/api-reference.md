@@ -8,6 +8,8 @@ a live, explorable spec; this document gives the "why" behind each shape and err
 every other service in this platform documents itself (`api-reference.md` as the authoritative
 narrative contract — see the Rwanda handover's documentation convention note).
 
+**New to the API?** [endpoint-catalog.md](endpoint-catalog.md) is the one-page map of every endpoint: why it exists, who may call it, which console screen calls it, and what happens behind it (Keycloak, database).
+
 All endpoints require a Bearer JWT except `GET /health`. A caller reaching this service has already
 passed `gateway-service`'s authorization check for the route; this service re-validates the JWT
 independently (defense in depth — [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)).
