@@ -83,19 +83,40 @@ flowchart LR
         AUI["cce-admin-ui<br/>React SPA :3002"]
         IUI["cce-insights-ui<br/>React SPA :3001"]
     end
-    KC["Keycloak<br/>realm roles, users"]
+    KC["Keycloak, realm cce<br/>users, roles, menu roles, tokens"]
     GW["gateway-service<br/>JWT + api_permissions"]
     AS["cce-admin-service<br/>Spring Boot :8085"]
-    PG[("PostgreSQL ccedb<br/>public schema — shared")]
+    PG[("PostgreSQL ccedb<br/>public schema, shared<br/>admin_audit_log, api_permissions")]
 
     AUI -- "1. PKCE login" --> KC
     AUI -- "2. Bearer /admin/v1/**" --> GW
     IUI -- "PKCE login (menus ride in the token)" --> KC
     GW -- "3. proxy" --> AS
-    AS -- "Keycloak Admin API" --> KC
-    AS -- "JPA r/w" --> PG
-    GW -. "R2DBC read api_permissions<br/>(startup + on sync only — see note)" .-> PG
+    AS -- "Keycloak Admin API as a service account:<br/>users, role assignments, roles,<br/>menu roles, invite and reset emails" --> KC
+    AS -- "reads and writes<br/>admin_audit_log, api_permissions" --> PG
+    GW -. "R2DBC reads api_permissions<br/>(at startup only)" .-> PG
 ```
+
+**In Postgres** this service touches two tables: `admin_audit_log` (insert only, one row per change) and `api_permissions` (read, and replace a role's rows; `gateway-service` owns the table). Nothing else.
+
+**In Keycloak** it calls the Admin REST API with its own service account (`client_credentials`, realm `cce`), never with the caller's token:
+
+| What | Keycloak actions | Triggered by |
+|---|---|---|
+| Who is calling | read the user by the token's `sub` (enabled? attributes), read their role mappings | every `/admin/v1/**` request |
+| List people | search users (up to 1000), list the members of each console role (up to 1000 each), read credentials for "needs attention" | `GET /users` |
+| Read one person | read the user and their role mappings | `GET /users/:id` |
+| Create a person | create the user, set `facility_scope` when given, assign roles, send the invite email (`VERIFY_EMAIL` + `UPDATE_PASSWORD`, 72 h link) and stamp `cce_invite_sent_at`; on a failed step delete the half-created user | `POST /users` |
+| Edit a person | update first name, last name and email, set attributes | `PUT /users/:id` |
+| Activate or deactivate | enable or disable the user, end their sessions (logout) on deactivate | `PATCH /users/:id/status` |
+| Change a person's roles | add and remove role mappings, only the roles that changed | `PUT /users/:id/roles` |
+| Reset a password | send the password-reset email, stamp `cce_reset_sent_at` | `POST /users/:id/reset-password` |
+| List or read roles | list roles and keep those flagged `cce_console_role`, read one role and its attributes, ask who holds a role | `GET /roles`, delete guard, last-`SUPER_ADMIN` guard |
+| Create, edit, delete a role | create the role with its `cce_*` attributes, update it, delete it (never any other role) | `POST`, `PUT`, `DELETE /roles`, Re-sync |
+| Set a role's menus | read, add and remove the `menu-<key>` client roles on `cce-insights-ui` and `cce-admin-ui` as composites of the role | `GET`, `PUT /roles/:id/menus` |
+| At startup | make sure `SUPER_ADMIN` exists and is flagged, create any missing `menu-<key>` roles and give `SUPER_ADMIN` every page | `RoleBootstrap`, `MenuRoleProvisioner` |
+
+The service account needs the `realm-management` roles `view-users`, `manage-users`, `view-realm` and `manage-clients`, plus `manage-realm` when roles are realm roles (§9.8). Calls have a 5 s connect and 20 s read timeout; a failure is a `502 KEYCLOAK_SYNC_FAILED`.
 
 Both consoles are peer Keycloak-authenticated SPAs behind the same `gateway-service`. Neither talks
 to the database or to Keycloak's admin API directly. The gateway validates the JWT, checks the
