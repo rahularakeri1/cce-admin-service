@@ -205,8 +205,8 @@ Two decisions, confirmed together:
 Verified directly against a live dev `ccedb` instance: `api_permissions` already sits there, in
 `public`, alongside `protocol_definition`, `deviation`, `facility`, `matcher_event_log`, and every
 other service's tables — each with its own `flyway_schema_history_<service>` ledger (e.g.
-`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's tables
-(`admin_audit_log`, and the legacy `roles` that phase 6 stops using) follow the same convention: they
+`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's only table
+(`admin_audit_log`) follows the same convention: it
 go into `ccedb`'s `public` schema, with their own `flyway_schema_history_admin` ledger — **not** a
 new database, and not a dedicated schema either, since no other service in this platform namespaces
 its tables that way.
@@ -482,14 +482,14 @@ Keycloak directly on each request, so changes apply on the next click. gateway-s
 - At startup `MenuRoleProvisioner` creates missing menu roles and gives `SUPER_ADMIN` every page (best effort; a failure is logged and retried at the next start). The one-time copy of `role_menus` into Keycloak was done by the phase-3 version, which must run once before V9 ([deployment-guide.md](deployment-guide.md#moving-the-menus-into-keycloak-improvekeycloak-menus)).
 - The realm's access token lifespan is 300 s (was 12 h), so a change reaches a token within about 5 minutes and the gateway stops trusting a removed role or disabled account just as fast.
 
-### 9.14 Roles live in Keycloak (improve/keycloak-menus phase 6)
+### 9.14 Roles live in Keycloak (improve/keycloak-menus phases 6–7)
 
-**Built on the stacked branch `improve/keycloak-menus-06-roles-in-keycloak` (not merged).** The console's roles moved out of the `roles`
-table into Keycloak itself; the table is no longer read except for a one-time copy at startup. Design and decisions:
+**Built on the stacked branches `improve/keycloak-menus-06-roles-in-keycloak` and `…-07-drop-roles-table` (not merged).** The console's roles
+moved out of the `roles` table into Keycloak itself; phase 6 copied the table at startup, phase 7 (Flyway V10) drops it. Design and decisions:
 [design-keycloak-menus.md](design-keycloak-menus.md); field mapping: [data-dictionary.md §1.2](data-dictionary.md).
 
 - A console role is a Keycloak role (in the pocket `JWT_ROLES_CLAIM_PATH` names) with the attribute `cce_console_role=true`. Its id is the Keycloak role id; the display name, long description, system flag and times are attributes (`cce_display_name`, `cce_description`, `cce_system`, `cce_created_at`, `cce_updated_at`). Keycloak's own description field is kept equal to the display name on create/update but never read back, because gateway-service's permission sync writes its own text there. Keycloak's own roles and roles made by hand carry no flag and are ignored (but their names count as taken).
 - `RoleDirectory` is the only code that reads and writes them (through `KeycloakGateway.listRoles/findRole/saveRole`). There is no cache: every read asks Keycloak, like the other per-request checks, so a role changed in Keycloak shows up on the next click.
-- At startup `RoleBootstrap` makes sure `SUPER_ADMIN` exists as a flagged system role, then copies the old table's rows into Keycloak (once in effect: nothing already set in Keycloak is overwritten, and the table is only read). It runs before `MenuRoleProvisioner`, which needs `SUPER_ADMIN`. Both are best effort and retried at the next start. `scripts/bootstrap-admin.sh` creates `SUPER_ADMIN` with the flags.
+- At startup `RoleBootstrap` makes sure `SUPER_ADMIN` exists as a flagged system role (nothing already set on it is overwritten). It runs before `MenuRoleProvisioner`, which needs `SUPER_ADMIN`. Both are best effort and retried at the next start. `scripts/bootstrap-admin.sh` creates `SUPER_ADMIN` with the flags. The one-time copy of the old table into Keycloak was done by the phase-6 build, which must run once before V10 ([deployment-guide.md](deployment-guide.md#moving-the-roles-into-keycloak-improvekeycloak-menus-phase-6)).
 - Cost: the role list and the per-request role checks are Keycloak calls instead of database reads — about one more call per request (one Keycloak admin call measured ~5 ms locally; the role-listing call itself and a deployed Keycloak were not measured) — and a Keycloak outage now stops role create/update/delete (`502`) as it already stopped user changes. The `api_permissions` rows stay in the database: gateway-service reads them.
 - With this, only `admin_audit_log` and `api_permissions` remain as database tables.

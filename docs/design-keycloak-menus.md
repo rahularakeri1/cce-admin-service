@@ -92,7 +92,7 @@ Both consoles already renew silently (`updateToken(70)` every 60 s), so a renewa
 | `api_permissions` | kept (gateway-service's) |
 | `role_menus` | **dropped (step 1, V9)** — the mapping lives in Keycloak composites |
 | `menus` | **dropped (step 1, V9)** — labels / icons / order in the consoles' code; the list of menus to tick = the menu roles in Keycloak |
-| `roles` | **moved to Keycloak (step 2, phase 6, built)**, table dropped by V10 in phase 7 — see below |
+| `roles` | **moved to Keycloak (step 2, phase 6) and dropped by V10 (phase 7)** — both built — see below |
 
 **Step 2 — `roles` into Keycloak** (optional, decided separately after step 1; **built in phase 6** on the stacked branch, not merged).
 Its columns became: name → the Keycloak role name; display name, long description, `is_system`
@@ -103,7 +103,7 @@ the Keycloak role id (ids of copied roles change). Cost: every Roles screen read
 call measured ~5 ms locally, not measured on a deployed Keycloak), a Keycloak outage now stops role create / update / delete (`502`),
 the database no longer guards against leftovers (the service deletes a role's `api_permissions` rows itself, in the same transaction, with the
 Keycloak delete last), and the system-role protection is an attribute a Keycloak admin could edit by hand. Gone with the table:
-`ROLE_NOT_SYNCED` (a console role always exists in Keycloak). Details: [data-dictionary.md §1.2](data-dictionary.md),
+`ROLE_NOT_SYNCED` (a console role always exists in Keycloak). Phase 7 then drops the table (V10). Details: [data-dictionary.md §1.2](data-dictionary.md),
 [architecture-overview.md §9.14](architecture-overview.md).
 
 End state after both steps: Keycloak holds people, roles, role assignments and role → menus; the database holds `admin_audit_log` and
@@ -142,7 +142,7 @@ End state after both steps: Keycloak holds people, roles, role assignments and r
 | 4 | `…-04-consoles-read-token` | **built, not merged** (cce-insights-ui, cce-admin-ui). Both consoles draw menus from the token (`VITE_MENU_ROLES_CLIENT`), fixed label/icon/order lists in code; renew on tab focus; the admin console's Role → Menus tab uses menu keys and the Menus screen is a read-only list | role menu change shows after refresh |
 | 5 | `…-05-drop-menu-tables` | **built, not merged.** `/me/menus` and the menu entities removed; Flyway V9 drops `role_menus`, `menus`; startup copy removed (phase 3 must run once before); docs; e2e runner reads the token | full test suite on a copy and on an empty database (V1–V9); e2e |
 | 6 | `…-06-roles-in-keycloak` (optional) | **built, not merged.** Roles are Keycloak roles flagged `cce_console_role` (`RoleDirectory`, `KeycloakGateway.listRoles/findRole/saveRole`); `RoleBootstrap` flags SUPER_ADMIN and copies the `roles` table once at startup; create / update / delete are Keycloak-first or -last (`502` on failure); `ROLE_NOT_SYNCED` removed; bootstrap script and e2e runner updated. The `roles` table is left in place (unused) | full test suite on a copy (193 tests); e2e 73/0 against the real realm |
-| 7 | `…-07-drop-roles-table` | Flyway V10 drops `roles`; the one-time copy is removed (phase 6 must run once before) | full test suite on a copy and on an empty database (V1–V10); e2e |
+| 7 | `…-07-drop-roles-table` | **built, not merged.** Flyway V10 drops `roles`; the one-time copy is removed from `RoleBootstrap` (phase 6 must run once before); `ensureConsoleRole` loses its date parameters; docs (data dictionary: `admin_audit_log` is the only owned table) | full test suite on a copy of `ccedb` (190) and on an empty database with only gateway's `api_permissions` schema (189/190; the one miss needs gateway-seeded permission rows); e2e 73/0 against the real realm with the table dropped |
 
 ## 9. Open questions
 

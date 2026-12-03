@@ -100,12 +100,11 @@ public class RoleDirectory {
 
   /**
    * Makes sure a role exists, is flagged as a console role with the given system flag, and has its display name, description and
-   * times set — filling in only what is missing, never overwriting what is already set (startup: SUPER_ADMIN, and the one-time copy
-   * of the old roles table, whose display names must not be replaced by whatever text Keycloak's description field holds).
+   * times set — filling in only what is missing, never overwriting what is already set (startup: SUPER_ADMIN). Keycloak's own
+   * description field is not read, because other tools (the gateway's permission sync) write their own text there.
    * Returns true if it had to change anything.
    */
-  public boolean ensureConsoleRole(
-      String name, String displayName, String description, boolean system, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+  public boolean ensureConsoleRole(String name, String displayName, String description, boolean system) {
     Optional<KeycloakRole> existing = keycloak.findRole(name);
     Map<String, String> attrs = new LinkedHashMap<>();
     if (existing.isEmpty() || !isConsoleRole(existing.get())) {
@@ -121,8 +120,9 @@ public class RoleDirectory {
       attrs.put(ATTR_DESCRIPTION, description);
     }
     if (existing.isEmpty() || isMissing(existing.get(), ATTR_CREATED_AT)) {
-      attrs.put(ATTR_CREATED_AT, (createdAt == null ? OffsetDateTime.now() : createdAt).toString());
-      attrs.put(ATTR_UPDATED_AT, (updatedAt == null ? OffsetDateTime.now() : updatedAt).toString());
+      String now = OffsetDateTime.now().toString();
+      attrs.put(ATTR_CREATED_AT, now);
+      attrs.put(ATTR_UPDATED_AT, now);
     }
     if (attrs.isEmpty()) {
       return false;

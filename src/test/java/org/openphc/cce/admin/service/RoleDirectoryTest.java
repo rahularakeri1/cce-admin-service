@@ -107,19 +107,17 @@ class RoleDirectoryTest {
     assertThat(directory.findByName("ODD")).get().extracting(Role::getCreatedAt).isEqualTo(OffsetDateTime.parse("1970-01-01T00:00:00Z"));
   }
 
-  // ---- ensureConsoleRole: startup + the one-time copy from the old table ----------------------------------------------
+  // ---- ensureConsoleRole: startup (SUPER_ADMIN) -----------------------------------------------------------------------
 
   @Test
   void ensureCreatesAMissingRoleWithTheGivenFields() {
-    OffsetDateTime created = OffsetDateTime.parse("2026-01-02T03:04:05Z");
-
-    boolean changed = directory.ensureConsoleRole("OLD_ROW", "Old Row", "from the table", false, created, created);
+    boolean changed = directory.ensureConsoleRole("NEW_ONE", "New One", "created at startup", false);
 
     assertThat(changed).isTrue();
-    Role r = directory.findByName("OLD_ROW").orElseThrow();
-    assertThat(r.getDisplayName()).isEqualTo("Old Row");
-    assertThat(r.getDescription()).isEqualTo("from the table");
-    assertThat(r.getCreatedAt().toInstant()).isEqualTo(created.toInstant());
+    Role r = directory.findByName("NEW_ONE").orElseThrow();
+    assertThat(r.getDisplayName()).isEqualTo("New One");
+    assertThat(r.getDescription()).isEqualTo("created at startup");
+    assertThat(r.getCreatedAt()).isAfter(OffsetDateTime.now().minusMinutes(1));
     assertThat(r.isSystem()).isFalse();
   }
 
@@ -127,7 +125,7 @@ class RoleDirectoryTest {
   void ensureFlagsAPlainRoleWithTheCallersDisplayNameAndLeavesKeycloaksDescriptionAlone() {
     realm.addRole("HAND_MADE").description = "Allows 3 operations: GET /x, ..."; // text another tool (the gateway sync) wrote
 
-    boolean changed = directory.ensureConsoleRole("HAND_MADE", "Hand Made", "text", false, null, null);
+    boolean changed = directory.ensureConsoleRole("HAND_MADE", "Hand Made", "text", false);
 
     assertThat(changed).isTrue();
     assertThat(directory.findByName("HAND_MADE")).get().extracting(Role::getDisplayName).isEqualTo("Hand Made");
@@ -160,11 +158,11 @@ class RoleDirectoryTest {
     r.attributes.put("cce_description", "long text");
     r.attributes.put("cce_created_at", "2026-01-02T03:04:05Z");
 
-    assertThat(directory.ensureConsoleRole("HALF", "Half Done", "other text", false, null, null)).isTrue();
+    assertThat(directory.ensureConsoleRole("HALF", "Half Done", "other text", false)).isTrue();
 
     assertThat(r.attributes).containsEntry("cce_display_name", "Half Done").containsEntry("cce_description", "long text");
     assertThat(r.description).isEqualTo("Allows 2 operations");
-    assertThat(directory.ensureConsoleRole("HALF", "Half Done", "other text", false, null, null)).isFalse();
+    assertThat(directory.ensureConsoleRole("HALF", "Half Done", "other text", false)).isFalse();
   }
 
   @Test
@@ -172,7 +170,7 @@ class RoleDirectoryTest {
     directory.create("KEEP", "Edited in the console", "edited");
     int saves = (int) keycloak.count("saveRole");
 
-    boolean changed = directory.ensureConsoleRole("KEEP", "From the old table", "old text", false, null, null);
+    boolean changed = directory.ensureConsoleRole("KEEP", "Other name", "other text", false);
 
     assertThat(changed).isFalse();
     assertThat(keycloak.count("saveRole")).isEqualTo(saves); // not even a write
@@ -183,10 +181,10 @@ class RoleDirectoryTest {
   void ensureMakesAFlaggedRoleASystemRoleWhenAskedTo() {
     directory.create("PROMOTE", "Promote", "d");
 
-    assertThat(directory.ensureConsoleRole("PROMOTE", "Promote", "d", true, null, null)).isTrue();
+    assertThat(directory.ensureConsoleRole("PROMOTE", "Promote", "d", true)).isTrue();
 
     assertThat(directory.findByName("PROMOTE")).get().extracting(Role::isSystem).isEqualTo(true);
-    assertThat(directory.ensureConsoleRole("PROMOTE", "Promote", "d", true, null, null)).isFalse(); // and then it is settled
+    assertThat(directory.ensureConsoleRole("PROMOTE", "Promote", "d", true)).isFalse(); // and then it is settled
   }
 
   @Test

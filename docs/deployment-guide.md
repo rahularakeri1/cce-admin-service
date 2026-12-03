@@ -88,7 +88,7 @@ deploy:
 into, confirmed against the real dev instance (not the separate `admin_service` database the PRD's
 diagram shows — see
 [architecture-overview.md §9.1](../docs/architecture-overview.md#91-schema-target-and-api_permissionsid-type--resolved)).
-This service's own `flyway_schema_history_admin` ledger tracks only the tables it owns (`admin_audit_log`, and the legacy `roles` table that phase 6 stops using); it does
+This service's own `flyway_schema_history_admin` ledger tracks only the table it owns (`admin_audit_log`); it does
 not migrate `api_permissions`, which `gateway-service` already owns in the same schema. Deploying this
 service therefore needs the **same** `POSTGRES_HOST`/`POSTGRES_PORT`/`POSTGRES_DB` (`ccedb`) config
 every other service already gets from the shared `cce-config` ConfigMap — no new database
@@ -143,14 +143,15 @@ the old settings itself:
 The deployment needs the admin service's Keycloak service account to be allowed to create client roles and edit composites on the
 two console clients (`manage-clients`, as it already needs for client-role pockets).
 
-## Moving the roles into Keycloak (improve/keycloak-menus phase 6)
+## Moving the roles into Keycloak (improve/keycloak-menus phases 6–7)
 
-The console's roles are Keycloak roles flagged `cce_console_role=true` (details: [data-dictionary.md §1.2](data-dictionary.md)). The `roles`
-table is not used any more; the first start of this version copies its rows into Keycloak. Once per environment:
+The console's roles are Keycloak roles flagged `cce_console_role=true` (details: [data-dictionary.md §1.2](data-dictionary.md)). Two releases,
+in this order, once per environment — the **phase-6** build copies the `roles` table into Keycloak at startup and leaves the table in place;
+the **phase-7** build (Flyway V10) drops it and does **not** copy, so skipping phase 6 loses the roles:
 
 1. **Back up first.** Both databases — the app database (`ccedb`) and **Keycloak's own** (it now holds the roles and their attributes).
    Production has backups of both; confirm the latest one exists, and do not assume a restore has been tested.
-2. **Deploy this version** (after the menus step above). At startup `RoleBootstrap` flags `SUPER_ADMIN` as a system console role and copies
+2. **Deploy the phase-6 build** (after the menus step above). At startup `RoleBootstrap` flags `SUPER_ADMIN` as a system console role and copies
    every `roles` row into Keycloak. Check the log lines `Copied role … from the roles table into Keycloak` (and, if SUPER_ADMIN was not
    flagged yet, `Role SUPER_ADMIN is set up in Keycloak as the system console role`), or the role's *Attributes* tab in Keycloak.
    Running it again changes nothing, and nothing already set on a Keycloak role is overwritten. If Keycloak is unreachable at that moment
@@ -160,6 +161,8 @@ table is not used any more; the first start of this version copies its rows into
    `/roles/<old id>` links stop working.
 4. **The service account** needs to create roles and edit role attributes: `manage-realm` for realm roles, `manage-clients` for client
    roles on the `gateway-service` pocket (as the earlier steps already require).
-5. **Going back** is possible until the migration that drops the table ships: the old version still finds its `roles` table. Roles created
+5. **Going back** is possible until phase 7 ships: the old version still finds its `roles` table. Roles created
    or edited after the switch exist only in Keycloak, so they would be missing there — copy them by hand if you roll back after real use.
+6. **Deploy the phase-7 build** only after checking that every role shows in Keycloak with the `cce_console_role` attribute and the console
+   lists them (with a fresh backup of both databases). V10 cannot be undone from the service; a restore is the only way back.
 
