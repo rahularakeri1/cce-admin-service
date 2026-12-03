@@ -294,8 +294,10 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
       UserRepresentation user = resource.toRepresentation();
       KeycloakUserProfile before =
           new KeycloakUserProfile(user.getFirstName(), user.getLastName(), user.getEmail(), user.isEmailVerified());
-      user.setFirstName(profile.firstName());
-      user.setLastName(profile.lastName());
+      // Keycloak leaves a name alone when it is missing from the update, so "no name" is sent as an empty string, which clears it.
+      // This also makes the reversal exact when the name used to be empty.
+      user.setFirstName(profile.firstName() == null ? "" : profile.firstName());
+      user.setLastName(profile.lastName() == null ? "" : profile.lastName());
       user.setEmail(profile.email());
       if (profile.emailVerified() != null) {
         user.setEmailVerified(profile.emailVerified());

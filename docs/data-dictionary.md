@@ -126,7 +126,7 @@ Where each piece of a person's data lives:
 | Data (PRD `users` column) | Where it lives |
 |---|---|
 | `id` | the Keycloak user id (UUID) — the `id` in every API response and URL |
-| `username`, `email`, `first_name`, `last_name` | Keycloak's built-in user fields (username and email are lower-case; the console never looks anyone up by email) |
+| `username`, `email`, `first_name`, `last_name` | Keycloak's built-in user fields (username and email are lower-case; the console never looks anyone up by email). Keycloak requires only `username`; the console additionally requires `email` (the invitation and reset are emails) and treats `first_name` / `last_name` as optional — `null` when not set |
 | `status` | Keycloak's `enabled` (`ACTIVE` = enabled, `INACTIVE` = disabled) — see §2.1 |
 | `facility_scope` | Keycloak attribute `facility_scope` (admin-only), also the token claim `facility_scope` through the realm's `cce-profile` scope. Stored and displayed only; not enforced |
 | `is_system` | Keycloak attribute `cce_system` = `"true"` (admin-only; values `true`/`false` only), set by `scripts/bootstrap-admin.sh`. Read-only in the console: cannot be edited, deactivated or have its roles changed by anyone (`409 SYSTEM_USER_IMMUTABLE`); only password reset is allowed |

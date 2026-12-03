@@ -136,6 +136,33 @@ class UserCreationIntegrationTest {
     assertThat(personWithEmail(email).attributes).doesNotContainKey("facility_scope");
   }
 
+  @Test
+  void firstAndLastNameAreOptionalLikeInKeycloakOnlyUsernameAndEmailAreRequired() throws Exception {
+    String email = freshEmail();
+    postUser("{\"username\":\"nameless.one\",\"email\":\"" + email + "\",\"roleIds\":[]}")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.data.username").value("nameless.one"))
+        .andExpect(jsonPath("$.data.firstName").value(org.hamcrest.Matchers.nullValue()))
+        .andExpect(jsonPath("$.data.lastName").value(org.hamcrest.Matchers.nullValue()));
+
+    FakeRealm.Person saved = personWithEmail(email);
+    assertThat(saved.firstName).isNull();
+    assertThat(saved.lastName).isNull();
+    assertThat(keycloak.count("sendActionsEmail")).isEqualTo(1); // the invitation needs an email, not a name
+  }
+
+  @Test
+  void blankNamesAreStoredAsNotSetAndOneNameAloneIsFine() throws Exception {
+    String email = freshEmail();
+    postUser("{\"username\":\"half.named\",\"email\":\"" + email + "\",\"firstName\":\"  Solo \",\"lastName\":\"   \",\"roleIds\":[]}")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.data.firstName").value("Solo"))
+        .andExpect(jsonPath("$.data.lastName").value(org.hamcrest.Matchers.nullValue()));
+
+    assertThat(personWithEmail(email).firstName).isEqualTo("Solo");
+    assertThat(personWithEmail(email).lastName).isNull();
+  }
+
   // ---- rejected before anything is created ------------------------------------------------------
 
   @Test
@@ -174,7 +201,8 @@ class UserCreationIntegrationTest {
             body("ab", freshEmail(), role.getId()), // username too short
             body("has space", freshEmail(), role.getId()),
             body("valid.name", "not-an-email", role.getId()),
-            "{\"username\":\"valid.name\",\"email\":\"" + freshEmail() + "\",\"roleIds\":[]}", // names missing
+            "{\"username\":\"valid.name\",\"email\":\"" + freshEmail() + "\",\"firstName\":\"" + "x".repeat(101) + "\",\"roleIds\":[]}", // name too long
+            "{\"username\":\"valid.name\",\"roleIds\":[]}", // email is still required
             "{\"username\":\"valid.name\",\"email\":\"" + freshEmail() + "\",\"firstName\":\"A\",\"lastName\":\"B\"}", // roleIds missing
             "{not json")) {
       postUser(bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));

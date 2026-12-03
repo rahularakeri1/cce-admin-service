@@ -17,7 +17,8 @@ public record CreateUserRequest(
         @Pattern(regexp = "^[A-Za-z0-9._@+-]+$", message = "may contain letters, digits and . _ @ + - only")
         String username,
     @NotBlank @Email @Size(max = 255) String email,
-    @NotBlank @Size(max = 100) String firstName,
-    @NotBlank @Size(max = 100) String lastName,
+    /** Optional (Keycloak only requires a username); blank is stored as "not set". */
+    @Size(max = 100) String firstName,
+    @Size(max = 100) String lastName,
     @Size(max = 255) String facilityScope,
     @NotNull List<UUID> roleIds) {}

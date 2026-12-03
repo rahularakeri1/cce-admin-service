@@ -132,6 +132,17 @@ class UserListIntegrationTest {
   }
 
   @Test
+  void aPersonWithNoNameIsListedAndSearchableByUsernameAndEmail() throws Exception {
+    FakeRealm.Person nameless = tagged("nameless", true, null, null); // tagged() also adds the person to the fake realm
+
+    list("q=" + nameless.username.toLowerCase())
+        .andExpect(jsonPath("$.pagination.total").value(1))
+        .andExpect(jsonPath("$.data[0].firstName").value(org.hamcrest.Matchers.nullValue()))
+        .andExpect(jsonPath("$.data[0].lastName").value(org.hamcrest.Matchers.nullValue()));
+    list("q=nobody-has-this-name").andExpect(jsonPath("$.pagination.total").value(0)); // a null name never throws
+  }
+
+  @Test
   void filtersByFacilityScopeExactlyAndCaseInsensitively() throws Exception {
     tagged("here", true, "Here", "One");
     FakeRealm.Person elsewhere = tagged("there", true, "There", "Two");
