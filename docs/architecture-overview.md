@@ -71,7 +71,7 @@ role, per `JWT_ROLES_CLAIM_PATH`), and as `api_permissions.permission_name`. Tha
 | Password reset / required actions | `cce-admin-service` |
 
 `cce-admin-service` creates and deletes the role definition in Keycloak itself, and writes the `api_permissions` rows
-that gateway-service reads at startup. It does **not** call gateway-service's sync endpoint any more: that endpoint
+that gateway-service reads at startup and then every 15 s (an older build only at startup, see [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)). It does **not** call gateway-service's sync endpoint any more: that endpoint
 deletes every Keycloak role without `api_permissions` rows, including the ones this service creates
 (see [design-keycloak-users.md](design-keycloak-users.md)).
 
@@ -94,7 +94,7 @@ flowchart LR
     GW -- "3. proxy" --> AS
     AS -- "Keycloak Admin API as a service account:<br/>users, role assignments, roles,<br/>menu roles, invite and reset emails" --> KC
     AS -- "reads and writes<br/>admin_audit_log, api_permissions" --> PG
-    GW -. "R2DBC reads api_permissions<br/>(at startup only)" .-> PG
+    GW -. "R2DBC reads api_permissions<br/>(at startup, then every 15 s)" .-> PG
 ```
 
 **In Postgres** this service touches two tables: `admin_audit_log` (insert only, one row per change) and `api_permissions` (read, and replace a role's rows; `gateway-service` owns the table). Nothing else.
@@ -130,7 +130,7 @@ checks an **in-memory cache** (`PermissionConfig`), populated once at startup
 (`ApplicationReadyEvent`). The database is only read again when `POST
 /api/permissions/sync-to-keycloak` runs — that call's first step reloads the *entire* cache from the
 table before its second step pushes role definitions to Keycloak. This service does **not** call that endpoint: it creates
-the role in Keycloak itself, and the gateway's cache is refreshed by a gateway restart.
+the role in Keycloak itself, and the gateway reloads its rules by itself (every 15 s on a build with the refresh timer, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); otherwise on restart).
 
 **Fixed constraint — confirmed against the real dev instance, not just documented.**
 `gateway-service` already reads a table named `api_permissions` via R2DBC, and that table lives in
@@ -155,7 +155,7 @@ sequenceDiagram
 
     C->>GW: Bearer <JWT>, /admin/v1/...
     GW->>GW: validate JWT (JWKS, iss, aud, exp)
-    GW->>GW: role in JWT allowed for (method, path)? (rules from api_permissions, loaded at startup)
+    GW->>GW: role in JWT allowed for (method, path)? (rules from api_permissions, loaded at startup and refreshed every 15 s)
     alt not allowed
         GW-->>C: 403 (gateway-level)
     else allowed
@@ -206,7 +206,7 @@ People and their roles live in one place, Keycloak, so there is nothing to recon
 
 - **Creating a person (Flow 2):** the account is created, then its `facility_scope` attribute (when given) and roles; if either of those fails, the half-created account is **deleted again**, a `USER_PROVISIONING_FAILED` row is written (own transaction, `entity_id` = the account's Keycloak id) and the answer is `502`. Only then is `USER_CREATED` audited, and the invitation email is sent last — a failed email is a warning, not a failure. A failure of the account-creation call itself leaves no audit row; if it was **ambiguous** (a timeout), Keycloak may have created the account anyway — it simply shows up in the Users list, where an admin can use or remove it. This is an accepted residual risk.
 - **Editing a person, changing status or roles (Milestone 6 flows):** each Keycloak change is paired with the call that undoes it (`KeycloakChangeSet`). A failing step reverses the ones already applied and the answer is `502`. The audit row is written only **after** every step succeeded, so a failed action leaves none. Only if a reversal itself fails is a `USER_SYNC_FAILED` row written (own transaction): Keycloak may now differ from what was asked.
-- **Role → permission save (Flow 4):** the `api_permissions` rows and their audit row commit first and are **kept** whether or not the next step succeeds; that step re-saves the role's definition in Keycloak (`KeycloakRoleProvisioner`, one role, never deleting any other; the role already lives there since §9.14). A Keycloak failure is `502 KEYCLOAK_SYNC_FAILED` with the rows saved, and **Re-sync** retries it. gateway-service is not called; it picks the rows up when it restarts.
+- **Role → permission save (Flow 4):** the `api_permissions` rows and their audit row commit first and are **kept** whether or not the next step succeeds; that step re-saves the role's definition in Keycloak (`KeycloakRoleProvisioner`, one role, never deleting any other; the role already lives there since §9.14). A Keycloak failure is `502 KEYCLOAK_SYNC_FAILED` with the rows saved, and **Re-sync** retries it. gateway-service is not called; every gateway replica re-reads `api_permissions` on its own timer (default 15 s, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), and an older build picks the rows up when it restarts.
 - **Role create / update / delete (§9.14):** roles are Keycloak roles, so Keycloak is the first or last step, never a best-effort one. Create: Keycloak, then the audit row (removing the Keycloak role again if the audit write fails). Delete: `api_permissions` rows and the audit row, then the Keycloak role **last**, all in one transaction, so a Keycloak failure (`502`) rolls the rest back. A role is always a Keycloak role, so there is no "role not in Keycloak yet" state any more (`ROLE_NOT_SYNCED` is gone).
 - There is **no database transaction held open across Keycloak calls**: the only database writes around them are audit rows.
 
@@ -329,7 +329,7 @@ more. *Which role may call which endpoint* is enforced by `gateway-service` agai
 
 ### 9.7 gateway-service's sync endpoint is unauthenticated — verified, not assumed
 
-> **No longer relevant to this service:** it does not call the sync; role definitions are written by this service. gateway-service is not changed: the endpoint stays but is unused, and permission changes apply after a gateway restart. See [design-keycloak-users.md](design-keycloak-users.md).
+> **No longer relevant to this service:** it does not call the sync; role definitions are written by this service. gateway-service's sync endpoint stays but is unused, and permission changes reach every replica within the gateway's refresh interval (default 15 s, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); an older build needs a restart). See [design-keycloak-users.md](design-keycloak-users.md).
 
 `JwtValidationFilter` is attached only to the proxied `/admin/**` route in gateway's configuration;
 `/api/permissions/**` is a controller on the gateway application itself and is **not** behind it.
@@ -441,7 +441,7 @@ Roles screens:
 3. **Permissions tab:** add three rows —
    `GET /admin/v1/me` (without it the gateway blocks the console's profile call for that role in a gateway-fronted
    environment; the local dev server skips the gateway, so the omission only shows up in production) and `GET`, `POST /v1/protocol/protocol-definitions/**` (retire is a
-   `POST`, so it is covered). Saving creates the role in Keycloak; the gateway reads the rows after its next restart.
+   `POST`, so it is covered). Saving creates the role in Keycloak; the gateway re-reads the rows within its refresh interval (15 s by default on a build with [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); otherwise after its next restart).
 4. Map the role to users.
 
 A role with the tab but not the protocol rows sees the tab and gets an inline "your role isn't allowed";
@@ -450,8 +450,8 @@ PRD intends (menus = what you see, permission rows = what you may do).
 
 **Local development.** Run `cce-protocol-service` on port **8091** (its default 8090 collides with the local
 gateway); `scripts/run-gateway-local.sh` adds a gateway route for `/v1/protocol/**` to it; `cce-admin-ui`'s
-dev server forwards `/v1/protocol` to the gateway (8090). After the V5 seed (SUPER_ADMIN's protocol rows) restart
-the gateway so it reloads its rules.
+dev server forwards `/v1/protocol` to the gateway (8090). After the V5 seed (SUPER_ADMIN's protocol rows) the gateway
+reloads its rules within its refresh interval (15 s by default with [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); an older build needs a restart).
 
 ### 9.10 Open questions (recorded, not decided, not built in Milestones 7–8)
 
@@ -493,7 +493,7 @@ requests. Only the mailbox credentials need to stay valid.
 Keycloak holds people, their enabled flag, their role assignments and a few admin-only attributes
 (`facility_scope` — also on the access token —, `cce_system`, invite/reset dates). This service keeps only `api_permissions` rows and the audit log (actor stored as a snapshot); role details and menus moved
 to Keycloak too (§9.13, §9.14). Every check reads
-Keycloak directly on each request, so changes apply on the next click. gateway-service itself is unchanged (permission changes apply after a gateway restart). Full design, field mapping, phases and the PRD deviation:
+Keycloak directly on each request, so changes apply on the next click. permission changes reach every gateway replica within its refresh interval (15 s by default with [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); an older build needs a restart). Full design, field mapping, phases and the PRD deviation:
 [design-keycloak-users.md](design-keycloak-users.md).
 
 ### 9.13 Menus come from the login token (improve/keycloak-menus)

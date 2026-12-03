@@ -207,8 +207,8 @@ Who holds which role is recorded only in Keycloak's role mappings, in the pocket
 ### 1.6 `api_permissions` — Gateway Authorization Rules
 
 One `(HTTP method, URI pattern)` rule a role may call. Hard control (architecture-overview.md §2):
-`gateway-service` reads this table directly via R2DBC **once, when it starts**, and keeps the rules in memory (a changed rule
-reaches it after its next restart). **This service does
+`gateway-service` reads this table directly via R2DBC **when it starts and then every 15 s** (`PERMISSIONS_REFRESH_INTERVAL_MS`), and keeps the rules in memory (a changed rule
+reaches every replica within that interval; a build without the refresh timer, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1), only after its next restart). **This service does
 not own this table's shape** — `gateway-service` does, via its own migration
 (`DATABASE_PERMISSIONS_MIGRATION.md`). Columns below mirror that existing contract; do not add or
 rename columns here without checking against it first (PRD §5 "Fixed constraints you cannot change").
@@ -241,8 +241,8 @@ reads/writes rows into it, same as `gateway-service` does.**
 `PUT /roles/:id/permissions` replaces the full set for a role, then makes sure the role exists in Keycloak
 (this service creates it itself; `gateway-service`'s sync is no longer called — B-42, B-43). A Keycloak
 failure leaves the DB change in place and returns `502 KEYCLOAK_SYNC_FAILED` — see
-[architecture-overview.md §7](architecture-overview.md#7-consistency-model). `gateway-service` loads this
-table at startup, so a changed rule reaches it after its next restart.
+[architecture-overview.md §7](architecture-overview.md#7-consistency-model). `gateway-service` re-reads this
+table every 15 s ([gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so a changed rule reaches every replica within that interval; an older build loads it only at startup and needs a restart.
 
 ---
 
@@ -340,7 +340,7 @@ Applied in order to `ccedb`'s `public` schema, ledger `flyway_schema_history_adm
 | V2 | `V2__seed.sql` | (`menus`, `role_menus` below are dropped by V9.) The **7** real `cce-insights-ui` sidebar menus (§1.3 — Dashboard, Facilities, Compliance, Deviations, Patients, Events, Ingestion, matching `Sidebar.tsx`; the PRD's 12-menu NAV/DETAIL model is not used), the `SUPER_ADMIN` system role (§1.2) linked to all 7, and 7 bootstrap `api_permissions` rows (`permission_name = 'SUPER_ADMIN'`, category `Admin`: `GET /admin/v1/me`, `GET /admin/v1/me/menus` (that endpoint no longer exists, so the row is unused and harmless), and `GET/POST/PUT/PATCH/DELETE /admin/v1/**`) — inserted as rows into the existing table, not a schema change. Idempotent (`ON CONFLICT` / `WHERE NOT EXISTS`). Seeds **no named admin account** — the first `SUPER_ADMIN` is provisioned per environment by `scripts/bootstrap-admin.sh` (see [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet)) |
 | V3 | `V3__users_system_flag.sql` | Added `users.is_system`. Gone with the table (V8); a system account is now the Keycloak attribute `cce_system` (§1.1) |
 | V4 | `V4__console_menus.sql` | Adds `menus.console` (`VARCHAR(20) NOT NULL DEFAULT 'INSIGHTS'`, `CHECK` in `INSIGHTS`/`ADMIN`, indexed), seeds the four `ADMIN` menu entries and links them to `SUPER_ADMIN` (§1.3). The 7 existing menus take the default. Idempotent. |
-| V5 | `V5__seed_super_admin_protocol_rows.sql` | `api_permissions` rows for `SUPER_ADMIN`: `GET` and `POST /v1/protocol/protocol-definitions/**` (category `Protocol`) — inserted into gateway's existing table, idempotent. Nothing else is seeded: **no `PROTOCOL_MANAGER` role** — other roles are made by a `SUPER_ADMIN`. Restart the gateway afterwards so it reloads its rules. `PUT`/`PATCH`/`DELETE` are deliberately not granted (this release has no edit or delete). |
+| V5 | `V5__seed_super_admin_protocol_rows.sql` | `api_permissions` rows for `SUPER_ADMIN`: `GET` and `POST /v1/protocol/protocol-definitions/**` (category `Protocol`) — inserted into gateway's existing table, idempotent. Nothing else is seeded: **no `PROTOCOL_MANAGER` role** — other roles are made by a `SUPER_ADMIN`. The gateway reloads its rules within its refresh interval (15 s by default with [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)); an older build needs a restart. `PUT`/`PATCH`/`DELETE` are deliberately not granted (this release has no edit or delete). |
 | V6 | `V6__audit_actor_snapshot.sql` | `admin_audit_log.actor_keycloak_id`, `actor_username` (§1.7); backfilled `actor_username` from `users` |
 | V7 | `V7__audit_actor_no_users_link.sql` | Drops the foreign key `admin_audit_log_actor_id_fkey`, so an audit row's actor is a Keycloak id, not a row of `users` |
 | V8 | `V8__drop_users_tables.sql` | Drops `user_roles` and `users` (`IF EXISTS`): people and role assignments live only in Keycloak (§1.1, §1.5). On a new database V1 creates them and V8 removes them straight away |

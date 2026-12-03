@@ -163,7 +163,7 @@ back with `scripts/setup-local-mail.sh`. Details and other providers are in the 
 
 ### Running the gateway locally (needed to try gateway-level permissions)
 
-This service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway reads `api_permissions` **at startup** — restart it (or call its own `POST /api/permissions/sync-to-keycloak` by hand, which also deletes realm roles that have no permission rows) to apply a change.
+This service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway re-reads `api_permissions` every 15 s by default (`PERMISSIONS_REFRESH_INTERVAL_MS`, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so no restart is needed. On an older gateway build, restart it to apply a change (calling its own `POST /api/permissions/sync-to-keycloak` by hand also reloads, but it deletes realm roles that have no permission rows).
 
 `gateway-service` is not in the compose stack, and its defaults point at another database and Keycloak.
 Build it once (`cd ../gateway-service && ./gradlew bootJar`), then:
@@ -183,8 +183,8 @@ cd ../cce-protocol-service && SERVER_PORT=8091 ./gradlew bootRun
 `PROTOCOL_SERVICE_URI` overrides where the route points. The script also sets the gateway's `ALLOWED_ORIGINS` to
 `http://localhost:3000,http://localhost:3002` (override with the env var): a browser sends `Origin` on every `POST`,
 and without the admin UI's `:3002` in that list upload and retire fail with an empty `403` while list and detail
-still work. After V5 has run (start this service once), **restart the
-gateway** so it reloads its rules and `SUPER_ADMIN` can use the protocol calls. Testing upload: `emr-service-protocol.json` is
+still work. After V5 has run (start this service once), the gateway picks up the new rules within 15 s ([gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); on an older build **restart the
+gateway**) so `SUPER_ADMIN` can use the protocol calls. Testing upload: `emr-service-protocol.json` is
 usually already loaded locally, so upload a **copy with a different `version`** (and only retire that copy:
 retiring the real one stops it matching events).
 
