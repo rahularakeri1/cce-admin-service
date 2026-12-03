@@ -38,7 +38,7 @@ Error:
 | 403 | `FORBIDDEN` | Role lacks permission, the account is disabled in Keycloak, or the token's subject is no Keycloak user |
 | 404 | `USER_NOT_FOUND` / `ROLE_NOT_FOUND` / `MENU_NOT_FOUND` | Unknown id (a menu: unknown menu key) |
 | 409 | `DUPLICATE_ROLE_NAME` / `EMAIL_IN_USE` / `USERNAME_IN_USE` | Name already used (roles: Keycloak already has a role of that name; people: Keycloak refused the create, or another person has the email) |
-| 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules (SUPER_ADMIN must keep every menu; Users, Roles, Menus are SUPER_ADMIN-only) — see `PUT /roles/:id/menus` |
+| 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules (SUPER_ADMIN must keep every menu; Users and Roles are SUPER_ADMIN-only) — see `PUT /roles/:id/menus` |
 | 409 | `ROLE_IN_USE` | Delete of a role still held by people (asked of Keycloak) |
 | 409 | `SYSTEM_ROLE_IMMUTABLE` | Modify or delete of a system role (`isSystem`, e.g. `SUPER_ADMIN`) |
 | 502 | `KEYCLOAK_SYNC_FAILED` | A Keycloak call failed (or Keycloak could not be read); changes already made in Keycloak were reversed where possible — see [architecture-overview.md §7](architecture-overview.md#7-consistency-model) |
@@ -388,9 +388,9 @@ are menus too, so three rules apply — all `409`, all checked before anything i
 
 | Rule | Code |
 |---|---|
-| `SUPER_ADMIN`'s four admin tabs (Users, Roles, Menus, Protocols) cannot be removed — a request that omits any of them is refused, so nobody can lock themselves out | `ADMIN_MENU_REQUIRED` |
+| `SUPER_ADMIN`'s three admin tabs (Users, Roles, Protocols) cannot be removed — a request that omits any of them is refused, so nobody can lock themselves out | `ADMIN_MENU_REQUIRED` |
 | `SUPER_ADMIN` must also keep **every Insights page** — it is the role that sees everything, so a request that omits any menu of the catalog is refused; removing one would silently hide that page from every SUPER_ADMIN | `SUPER_ADMIN_MENU_REQUIRED` |
-| The **Users, Roles and Menus** tabs can only be given to `SUPER_ADMIN` — every call behind them is `SUPER_ADMIN`-only | `ADMIN_MENU_SUPER_ADMIN_ONLY` |
+| The **Users and Roles** tabs can only be given to `SUPER_ADMIN` — every call behind them is `SUPER_ADMIN`-only | `ADMIN_MENU_SUPER_ADMIN_ONLY` |
 
 So `SUPER_ADMIN`'s menu set is fixed: **the whole catalog** (the admin tabs are checked first, so a request missing one
 of them is `ADMIN_MENU_REQUIRED`; any other missing entry is `SUPER_ADMIN_MENU_REQUIRED`). A page added to the catalog in
@@ -472,7 +472,7 @@ and deactivating entries (`PUT /menus/:id`, `PUT /menus/order`) were removed wit
 is `PUT /roles/:id/menus` above.
 
 `GET` returns the whole catalog (not filtered by the caller's roles — a person's own menus are in their login token): the 7 Insights pages
-first, then the admin console's 4 tabs, each in sidebar order. Flat list — no nesting. Each entry:
+first, then the admin console's 3 tabs, each in sidebar order. Flat list — no nesting. Each entry:
 `{ menuKey, console, label, path, icon, sortOrder }`, where `console` is `INSIGHTS` or `ADMIN` and `sortOrder` the
 position within its console.
 
@@ -487,8 +487,11 @@ position within its console.
 | `ingestion` | INSIGHTS | Ingestion | `/ingestion` |
 | `admin-users` | ADMIN | Users | `/users` |
 | `admin-roles` | ADMIN | Roles | `/roles` |
-| `admin-menus` | ADMIN | Menus | `/menus` |
 | `admin-protocols` | ADMIN | Protocols | `/protocols` |
+
+The admin console no longer has a **Menus** tab (the list is fixed, so a screen for it added nothing; each role's menus are shown on the
+Roles list instead), so the `admin-menus` page is gone from this list: sending it in `PUT /roles/:id/menus` is `404 MENU_NOT_FOUND`.
+`GET /menus` itself stays: the console reads the labels from it.
 
 `MENU_UPDATED`, `MENU_ORDER_UPDATED`, `MENU_CREATED` and `MENU_DELETED` are no longer written; rows from earlier releases
 stay in the audit log. Like everything under `/admin/v1` except `/me` and `/health`, this needs `SUPER_ADMIN`.

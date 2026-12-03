@@ -32,11 +32,11 @@ public class RoleService {
   private static final String ENTITY_TYPE = "ROLE";
   private static final String SUPER_ADMIN = "SUPER_ADMIN";
 
-  /** The four admin console tabs; SUPER_ADMIN must hold all of them. */
-  static final Set<String> ADMIN_TABS = Set.of("admin-users", "admin-roles", "admin-menus", "admin-protocols");
+  /** The three admin console tabs; SUPER_ADMIN must hold all of them. */
+  static final Set<String> ADMIN_TABS = Set.of("admin-users", "admin-roles", "admin-protocols");
 
   /** The tabs only SUPER_ADMIN may hold. Protocols is deliberately assignable to other roles. */
-  static final Set<String> SUPER_ADMIN_ONLY_TABS = Set.of("admin-users", "admin-roles", "admin-menus");
+  static final Set<String> SUPER_ADMIN_ONLY_TABS = Set.of("admin-users", "admin-roles");
 
   private final RoleDirectory roleDirectory;
   private final KeycloakGateway keycloak;
@@ -179,8 +179,8 @@ public class RoleService {
   }
 
   /**
-   * The admin console's own tabs are menus too, so the menus screen could lock people out of it: SUPER_ADMIN must keep all
-   * four (and, as the role that sees everything, every other menu too), and the three management tabs (Users, Roles, Menus)
+   * The admin console's own tabs are menus too, so saving a role's menus could lock people out of it: SUPER_ADMIN must keep all
+   * three (and, as the role that sees everything, every other menu too), and the two management tabs (Users, Roles)
    * belong to SUPER_ADMIN alone — the service refuses those endpoints to any other role anyway (docs/api-reference.md).
    */
   private void enforceAdminTabRules(Role role, Set<String> wanted) {

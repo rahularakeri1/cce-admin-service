@@ -403,8 +403,8 @@ service and seeded a `PROTOCOL_MANAGER` role)
    production gateway reads (open question Q3). The gateway still checks the token and its permission rows
    in front, as a second layer. Because the check is in this service, a limited user is refused even where
    the gateway is bypassed (the local setup).
-6. **Tab rules.** `SUPER_ADMIN`'s four admin tabs cannot be removed (409), so nobody can lock themselves
-   out. The **Users, Roles and Menus** tabs can only belong to `SUPER_ADMIN` — the server refuses them on
+6. **Tab rules.** `SUPER_ADMIN`'s three admin tabs cannot be removed (409), so nobody can lock themselves
+   out. The **Users and Roles** tabs can only belong to `SUPER_ADMIN` — the server refuses them on
    any other role (409) and the UI greys them out — because every call behind them is `SUPER_ADMIN`-only.
    The **Protocols** tab and the insights tabs can be given to any role.
 7. **Startup safety.** In the `prod` profile this service refuses to start unless

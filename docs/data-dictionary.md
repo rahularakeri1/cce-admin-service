@@ -103,12 +103,12 @@ extended by V4 (a `console` column and the four admin console tabs) and **droppe
 | Who changed what | `admin_audit_log`, action `ROLE_MENUS_UPDATED` with `{ menuKeys }` |
 
 The pages (key → console, label, path, icon): `dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`,
-`ingestion` (console `INSIGHTS`, `cce-insights-ui`) and `admin-users`, `admin-roles`, `admin-menus`, `admin-protocols`
-(console `ADMIN`, this console's own tabs) — the full table is in [api-reference.md → Menus](api-reference.md#menus). The
+`ingestion` (console `INSIGHTS`, `cce-insights-ui`) and `admin-users`, `admin-roles`, `admin-protocols`
+(console `ADMIN`, this console's own tabs; the `admin-menus` page V4 added was retired when the console's Menus tab was removed) — the full table is in [api-reference.md → Menus](api-reference.md#menus). The
 PRD's `NAV`/`DETAIL` type and `parent_id` were never kept: a flat list, no nesting.
 
 **Business rules** (`RoleService`, not database constraints): `SUPER_ADMIN` always holds every page (a page added in a release is
-given to it at startup), and the Users, Roles and Menus tabs can only be held by `SUPER_ADMIN`. Deleting a role deletes its Keycloak
+given to it at startup), and the Users and Roles tabs can only be held by `SUPER_ADMIN`. Deleting a role deletes its Keycloak
 role and with it its menus.
 
 ---

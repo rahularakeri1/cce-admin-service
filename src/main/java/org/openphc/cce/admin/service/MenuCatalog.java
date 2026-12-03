@@ -34,8 +34,7 @@ public final class MenuCatalog {
           new Entry("ingestion", CONSOLE_INSIGHTS, "Ingestion", "/ingestion", "CogIcon", 7),
           new Entry("admin-users", CONSOLE_ADMIN, "Users", "/users", "UsersIcon", 1),
           new Entry("admin-roles", CONSOLE_ADMIN, "Roles", "/roles", "ShieldCheckIcon", 2),
-          new Entry("admin-menus", CONSOLE_ADMIN, "Menus", "/menus", "Bars3Icon", 3),
-          new Entry("admin-protocols", CONSOLE_ADMIN, "Protocols", "/protocols", "DocumentTextIcon", 4));
+          new Entry("admin-protocols", CONSOLE_ADMIN, "Protocols", "/protocols", "DocumentTextIcon", 3));
 
   private MenuCatalog() {}
 

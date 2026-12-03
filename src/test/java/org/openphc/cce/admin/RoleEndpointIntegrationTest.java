@@ -116,7 +116,7 @@ class RoleEndpointIntegrationTest {
   private static final List<String> ALL_KEYS =
       List.of(
           "dashboard", "facilities", "compliance", "deviations", "patients", "events", "ingestion",
-          "admin-users", "admin-roles", "admin-menus", "admin-protocols");
+          "admin-users", "admin-roles", "admin-protocols");
 
   private UUID superAdminId() {
     return roleDirectory.findByName("SUPER_ADMIN").orElseThrow().getId();
@@ -353,6 +353,17 @@ class RoleEndpointIntegrationTest {
   }
 
   @Test
+  void theRetiredMenusTabIsNotInTheCatalogAndIsRefusedLikeAnyUnknownPage() throws Exception {
+    // The read-only Menus tab was removed: its key is gone from GET /menus and cannot be saved on a role.
+    String body = mockMvc.perform(get("/admin/v1/menus").with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertThat(JsonPath.<List<String>>read(body, "$.data[*].menuKey")).doesNotContain("admin-menus");
+
+    putMenus(superAdminId(), List.of("admin-menus"))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.error.code").value("MENU_NOT_FOUND"));
+  }
+
+  @Test
   void anUnknownMenuKeyIs404AndLeavesTheExistingSetUntouched() throws Exception {
     UUID id = createRole(uniqueName());
     List<String> two = insightsKeys(2);
@@ -439,8 +450,8 @@ class RoleEndpointIntegrationTest {
         mockMvc.perform(get("/admin/v1/menus").with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     assertThat(JsonPath.<List<String>>read(body, "$.data[*].menuKey")).isEqualTo(ALL_KEYS);
     assertThat(JsonPath.<List<String>>read(body, "$.data[*].console"))
-        .containsExactly("INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "ADMIN", "ADMIN", "ADMIN", "ADMIN");
-    assertThat(JsonPath.<List<Integer>>read(body, "$.data[*].sortOrder")).containsExactly(1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4);
+        .containsExactly("INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "ADMIN", "ADMIN", "ADMIN");
+    assertThat(JsonPath.<List<Integer>>read(body, "$.data[*].sortOrder")).containsExactly(1, 2, 3, 4, 5, 6, 7, 1, 2, 3);
     assertThat(JsonPath.<List<String>>read(body, "$.data[?(@.menuKey=='patients')].path")).containsExactly("/compliance/patients");
   }
 
@@ -466,9 +477,9 @@ class RoleEndpointIntegrationTest {
   }
 
   @Test
-  void usersRolesAndMenusTabsCannotBeAssignedToACustomRole() throws Exception {
+  void usersAndRolesTabsCannotBeAssignedToACustomRole() throws Exception {
     UUID id = createRole(uniqueName());
-    for (String key : List.of("admin-users", "admin-roles", "admin-menus")) {
+    for (String key : List.of("admin-users", "admin-roles")) {
       putMenus(id, List.of(key))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.error.code").value("ADMIN_MENU_SUPER_ADMIN_ONLY"));
@@ -494,13 +505,13 @@ class RoleEndpointIntegrationTest {
     // the whole catalog is allowed (and is what the UI always sends)
     putMenus(superAdminId(), ALL_KEYS).andExpect(status().isOk()).andExpect(jsonPath("$.data.menuKeys.length()").value(ALL_KEYS.size()));
 
-    // the four admin tabs alone are not enough: every insights menu must stay
-    putMenus(superAdminId(), ALL_KEYS.subList(7, 11))
+    // the three admin tabs alone are not enough: every insights menu must stay
+    putMenus(superAdminId(), ALL_KEYS.subList(7, 10))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SUPER_ADMIN_MENU_REQUIRED"));
 
     // one insights menu missing is refused, and nothing changes
-    putMenus(superAdminId(), ALL_KEYS.subList(1, 11))
+    putMenus(superAdminId(), ALL_KEYS.subList(1, 10))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("SUPER_ADMIN_MENU_REQUIRED"));
     assertThat(menuRoles.keysOf("SUPER_ADMIN")).isEqualTo(ALL_KEYS);

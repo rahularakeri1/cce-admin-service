@@ -148,7 +148,7 @@ kc = Keycloak()
 MENU_LABELS = [("dashboard", "INSIGHTS", "Dashboard"), ("facilities", "INSIGHTS", "Facilities"), ("compliance", "INSIGHTS", "Compliance"),
                ("deviations", "INSIGHTS", "Deviations"), ("patients", "INSIGHTS", "Patients"), ("events", "INSIGHTS", "Events"),
                ("ingestion", "INSIGHTS", "Ingestion"), ("admin-users", "ADMIN", "Users"), ("admin-roles", "ADMIN", "Roles"),
-               ("admin-menus", "ADMIN", "Menus"), ("admin-protocols", "ADMIN", "Protocols")]
+               ("admin-protocols", "ADMIN", "Protocols")]
 MENU_CLIENT = {"INSIGHTS": "cce-insights-ui", "ADMIN": "cce-admin-ui"}
 
 
@@ -299,7 +299,7 @@ def s1():
     check("S1", "...and no admin console tab", token_menus(tok, "ADMIN") == [], token_menus(tok, "ADMIN"))
     s, b = api("GET", "/admin/v1/me", tok, base=GW_A)
     check("S1", "GET /me through the gateway (realm-role path) works", s == 200, f"{s} {b}")
-    check("S1", "SUPER_ADMIN's login token has the 4 admin console tabs", token_menus(c.sup, "ADMIN") == ["Users", "Roles", "Menus", "Protocols"], token_menus(c.sup, "ADMIN"))
+    check("S1", "SUPER_ADMIN's login token has the 3 admin console tabs", token_menus(c.sup, "ADMIN") == ["Users", "Roles", "Protocols"], token_menus(c.sup, "ADMIN"))
     check("S1", "SUPER_ADMIN's login token has all 7 Insights pages", len(token_menus(c.sup, "INSIGHTS")) == 7, token_menus(c.sup, "INSIGHTS"))
     s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)
     check("S1", "the old GET /me/menus is gone (a limited user is refused, no longer an open path)", s == 403, f"{s}")
