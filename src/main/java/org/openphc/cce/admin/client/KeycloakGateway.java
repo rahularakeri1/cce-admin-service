@@ -74,4 +74,19 @@ public interface KeycloakGateway {
 
   /** Sends ONE email carrying all the given required actions, valid for {@code lifespanSeconds}. */
   void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds);
+
+  // Menus (docs/design-keycloak-menus.md): a page is a client role on its console's client; a console role (in the configured
+  // pocket) CONTAINS the menu roles it may see, so Keycloak adds them to the token by itself.
+
+  /** Creates this client role on {@code clientId} if it is missing (its description is set on creation only). */
+  void ensureClientRole(String clientId, String roleName, String description);
+
+  /** The names of {@code clientId}'s roles that the console role {@code roleName} contains (empty if the role does not exist). */
+  List<String> clientRoleComposites(String roleName, String clientId);
+
+  /** Makes the console role {@code roleName} contain these roles of {@code clientId} (ones it already contains are ignored). */
+  void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames);
+
+  /** Makes the console role {@code roleName} stop containing these roles of {@code clientId} (others are untouched). */
+  void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames);
 }

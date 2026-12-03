@@ -1,8 +1,8 @@
 # Design change — menus come from the login token (improve/keycloak-menus)
 
-**Status: proposed, waiting for review (Shashank, Mehul). Nothing is built.** Branch `improve/keycloak-menus`, created from
-`demo-client` on 2026-12-02. No code, Keycloak or database change is made until this design is agreed; `demo-client` and the
-running demo are untouched. Shared write-up with the comparison of options:
+**Status: proposed, waiting for review (Shashank, Mehul).** Branch `improve/keycloak-menus`, created from `demo-client` on
+2026-12-02. So the reviewers can try a working version, the phases are being built on stacked branches (§8) — **none is
+merged**; `demo-client` and the running demo are untouched (the branch runs on its own database copy and ports). Shared write-up with the comparison of options:
 [Insights menus: from the admin service or from the login token?](https://claude.ai/artifact/FvfCFSjfUXq1KFyGW5uPd1).
 
 ## 1. Why
@@ -58,7 +58,8 @@ holds, in that order. No menu key means "No access". The route guard uses the sa
 
 **Admins.** Nothing changes in how they work: the admin console's Roles → Menus tab ticks menus; on save the admin service adds or
 removes that role's menu roles in Keycloak (`POST` / `DELETE /roles/{role}/composites`), paired with their reversal as user changes
-are today (`KeycloakChangeSet`), and writes the audit row.
+are today (`KeycloakChangeSet`), and writes the audit row. The API speaks in menu keys (`PUT /roles/:id/menus` with
+`{ "menuKeys": [...] }`), since the menus no longer have database ids.
 
 ## 3. Behaviour that changes
 
@@ -69,7 +70,7 @@ are today (`KeycloakChangeSet`), and writes the audit row.
 | Sidebar when the admin service is down | "Could not load your menus" | works |
 | Rename, re-icon, re-order a page | admin console Menus screen | a console release |
 | Hide a page for everyone temporarily (`is_active`) | Menus screen toggle | not offered (no on/off switch on a Keycloak role); remove the page from roles, or release |
-| Menus catalog screen in the admin console | edit label / icon / path / order / active | removed |
+| Menus catalog screen in the admin console | edit label / icon / path / order / active | read-only list of the pages (or removed — phase 4) |
 
 Decided (Rahul, 2026-12-02): labels, icons and order are fixed in each console's code; no catalog call.
 
@@ -129,7 +130,7 @@ End state after both steps: Keycloak holds people, roles, role assignments and r
 |---|---|---|---|
 | 1 | `improve/keycloak-menus` | this design, reviewed and agreed | review |
 | 2 | `…-02-short-token` | realm setting 12 h → 300 s (local, realm seed); optional renew-on-focus in both consoles | consoles stay signed in; gateway refuses a removed role within 5 min |
-| 3 | `…-03-menu-roles` | admin service creates menu roles and keeps composites in step on Menus tab save, role create / delete; one-time copy of `role_menus`; `/me/menus` still answers (reads composites) | tokens carry the menu roles; consoles unchanged |
+| 3 | `…-03-menu-roles` | **built, not merged.** Page list fixed in code (`MenuCatalog`); `PUT /roles/:id/menus` saves composites in Keycloak, in menu keys; `GET /menus` read-only (`PUT /menus/:id`, `/menus/order` removed); one-time startup copy of `role_menus`, SUPER_ADMIN always holds every page; `/me/menus` still answers (reads composites, `id` = menu key) | tokens carry the menu roles; Insights unchanged; the admin console's Role → Menus tab and Menus screen need phase 4 (menu keys instead of ids) |
 | 4 | `…-04-consoles-read-token` | Insights and admin console draw menus from the token; Menus catalog screen removed | role menu change shows after refresh; e2e |
 | 5 | `…-05-drop-menu-tables` | `/me/menus` and menu code removed; Flyway V9 drops `role_menus`, `menus`; docs | full test suite on a fresh database; e2e |
 | 6 | `…-06-roles-in-keycloak` (optional, separate decision) | `roles` → Keycloak roles + attributes; V10 drops `roles` | e2e |

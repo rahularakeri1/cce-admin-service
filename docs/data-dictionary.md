@@ -5,6 +5,11 @@ Reference for the **four** tables this service owns — `roles`, `menus`, `role_
 describes what the migrations V1–V8 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
 Appendix A/B, and every place this differs from the PRD is marked.
 
+**Menus are moving to Keycloak** ([design-keycloak-menus.md](design-keycloak-menus.md), improve/keycloak-menus
+phase 3). Which pages a role holds is now kept in Keycloak as composite roles, and the page list is fixed in code
+(`MenuCatalog`). `menus` and `role_menus` (§1.3, §1.4) are still here but are read only once, by the startup copy into
+Keycloak; nothing writes them any more, and phase 5 drops them.
+
 **People are not stored here.** People, whether they are enabled, and which roles they hold live only in Keycloak
 (realm `cce`); §1.1 and §1.5 say where each piece of a person's data is kept. The PRD's `users` and `user_roles`
 tables were created by V1 and dropped by V8. See [design-keycloak-users.md](design-keycloak-users.md).
@@ -115,7 +120,11 @@ catalog — no parent/child nesting.
 | `idx_menus_active` | `is_active` | Filtering inactive rows |
 | `idx_menus_console` | `console` | Per-console menu lookups (V4) |
 
-The catalog is **edit-only** (Milestone 9 follow-up): the API has no create or delete, so rows are added only by a
+**No longer used by the API (improve/keycloak-menus phase 3).** The page list is fixed in code (`MenuCatalog`,
+`GET /menus`), and nothing edits this table any more; it is read only by the one-time startup copy into Keycloak, which
+maps `menu_key` to the menu role `menu-<menu_key>`. The rest of this section describes the table as it was used before.
+
+The catalog was **edit-only** (Milestone 9 follow-up): the API had no create or delete, so rows are added only by a
 migration, together with the page they point to. Deleting a row by hand still cascades to its `role_menus` rows
 (`ON DELETE CASCADE`), but that is a database operation, not an API one. **Business rules, not database constraints**
 (`MenuService`): a menu's `menu_key` never changes; the four `ADMIN` entries cannot be deactivated or have their `path`
@@ -126,8 +135,13 @@ changed (`409 ADMIN_MENU_PROTECTED`) — the admin console's own sidebar is buil
 
 ### 1.4 `role_menus` — Role → Menu Assignment
 
-Soft control (architecture-overview.md §2): which menus a role's sidebar shows. Full-replacement
-semantics on write — `PUT /roles/:id/menus` sends the complete set, not a diff (B-41).
+Soft control (architecture-overview.md §2): which menus a role's sidebar shows.
+
+**Replaced by Keycloak composite roles (improve/keycloak-menus phase 3).** `PUT /roles/:id/menus` now writes the role's
+menus into Keycloak (the role contains the client roles `menu-<key>`), and `GET /roles/:id/menus` and `GET /me/menus` read
+them from there. At startup, the first time only — while `SUPER_ADMIN` holds no menu role in Keycloak yet — the service
+copies each role's rows from this table into Keycloak (`MenuRoleProvisioner`). It never writes this table and never
+copies again, so a later change made in the admin console is not overwritten. Phase 5 drops the table.
 
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|
@@ -263,10 +277,10 @@ exhaustive — any future mutating endpoint needs its own value here.
 | `ROLE_CREATED` | `POST /roles` |
 | `ROLE_UPDATED` | `PUT /roles/:id` |
 | `ROLE_DELETED` | `DELETE /roles/:id` |
-| `ROLE_MENUS_UPDATED` | `PUT /roles/:id/menus` (B-41) |
+| `ROLE_MENUS_UPDATED` | `PUT /roles/:id/menus` (B-41). `before` / `after` are `{ menuKeys }` since the menus moved to Keycloak (improve/keycloak-menus phase 3); older rows have `{ menuIds }` (ids of `menus` rows) |
 | `ROLE_PERMISSIONS_UPDATED` | `PUT /roles/:id/permissions` (B-42) |
-| `MENU_UPDATED` | `PUT /menus/:id` (B-44). `MENU_CREATED` / `MENU_DELETED` were written by earlier releases and remain in the log; the API no longer produces them |
-| `MENU_ORDER_UPDATED` | `PUT /menus/order`. `entity_id` is the console (`INSIGHTS` / `ADMIN`); `before` / `after` are `{ console, menuIds }` in the old and new order |
+| `MENU_UPDATED` | Written by `PUT /menus/:id` (B-44) until the page list became fixed in code (improve/keycloak-menus phase 3); no longer produced. Likewise `MENU_CREATED` / `MENU_DELETED` from earlier releases. Old rows stay in the log |
+| `MENU_ORDER_UPDATED` | Written by `PUT /menus/order` until phase 3; no longer produced. `entity_id` is the console (`INSIGHTS` / `ADMIN`); `before` / `after` are `{ console, menuIds }` in the old and new order |
 
 ---
 

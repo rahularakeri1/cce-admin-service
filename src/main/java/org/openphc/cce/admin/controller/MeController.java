@@ -4,10 +4,10 @@ import java.util.List;
 import org.openphc.cce.admin.dto.ApiResponse;
 import org.openphc.cce.admin.dto.MeResponse;
 import org.openphc.cce.admin.dto.MenuItemResponse;
-import org.openphc.cce.admin.entity.Menu;
 import org.openphc.cce.admin.exception.ValidationException;
 import org.openphc.cce.admin.security.CurrentUserProvider;
 import org.openphc.cce.admin.service.MeService;
+import org.openphc.cce.admin.service.MenuCatalog;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -33,8 +33,8 @@ public class MeController {
 
   /** {@code ?console=INSIGHTS|ADMIN}, default INSIGHTS so callers that predate the parameter are unchanged. */
   @GetMapping("/menus")
-  public ApiResponse<List<MenuItemResponse>> menus(@RequestParam(defaultValue = Menu.CONSOLE_INSIGHTS) String console) {
-    if (!Menu.CONSOLE_INSIGHTS.equals(console) && !Menu.CONSOLE_ADMIN.equals(console)) {
+  public ApiResponse<List<MenuItemResponse>> menus(@RequestParam(defaultValue = MenuCatalog.CONSOLE_INSIGHTS) String console) {
+    if (!MenuCatalog.CONSOLE_INSIGHTS.equals(console) && !MenuCatalog.CONSOLE_ADMIN.equals(console)) {
       throw new ValidationException("console must be INSIGHTS or ADMIN");
     }
     return ApiResponse.of(meService.menus(currentUserProvider.get(), console));

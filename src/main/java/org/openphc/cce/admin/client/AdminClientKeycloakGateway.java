@@ -401,6 +401,87 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
+  private final java.util.Map<String, String> clientUuids = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** The internal id of a client, looked up once by its clientId. */
+  private String clientUuid(RealmResource realm, String clientId) {
+    return clientUuids.computeIfAbsent(
+        clientId,
+        id -> {
+          List<ClientRepresentation> found = realm.clients().findByClientId(id);
+          if (found.isEmpty()) {
+            throw new IllegalStateException("Keycloak client '" + id + "' does not exist in realm " + props.realm());
+          }
+          return found.get(0).getId();
+        });
+  }
+
+  @Override
+  public void ensureClientRole(String clientId, String roleName, String description) {
+    try {
+      RealmResource realm = realm();
+      RolesResource roles = realm.clients().get(clientUuid(realm, clientId)).roles();
+      try {
+        roles.get(roleName).toRepresentation();
+      } catch (NotFoundException e) {
+        RoleRepresentation role = new RoleRepresentation();
+        role.setName(roleName);
+        role.setDescription(description);
+        role.setClientRole(true);
+        roles.create(role);
+      }
+    } catch (RuntimeException e) {
+      throw failure("creating role " + roleName + " on client " + clientId, e);
+    }
+  }
+
+  @Override
+  public List<String> clientRoleComposites(String roleName, String clientId) {
+    try {
+      RealmResource realm = realm();
+      return rolesResource(realm).get(roleName).getClientRoleComposites(clientUuid(realm, clientId)).stream()
+          .map(RoleRepresentation::getName)
+          .sorted()
+          .toList();
+    } catch (NotFoundException e) {
+      return List.of();
+    } catch (RuntimeException e) {
+      throw failure("reading the menus of role " + roleName, e);
+    }
+  }
+
+  @Override
+  public void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
+    changeComposites(roleName, clientId, clientRoleNames, true);
+  }
+
+  @Override
+  public void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
+    changeComposites(roleName, clientId, clientRoleNames, false);
+  }
+
+  private void changeComposites(String roleName, String clientId, Collection<String> clientRoleNames, boolean add) {
+    if (clientRoleNames.isEmpty()) {
+      return;
+    }
+    try {
+      RealmResource realm = realm();
+      RolesResource clientRoles = realm.clients().get(clientUuid(realm, clientId)).roles();
+      List<RoleRepresentation> reps = new ArrayList<>();
+      for (String name : clientRoleNames) {
+        reps.add(clientRoles.get(name).toRepresentation());
+      }
+      var role = rolesResource(realm).get(roleName);
+      if (add) {
+        role.addComposites(reps);
+      } else {
+        role.deleteComposites(reps);
+      }
+    } catch (RuntimeException e) {
+      throw failure((add ? "adding menus to" : "removing menus from") + " role " + roleName, e);
+    }
+  }
+
   private static SyncFailedException failure(String what, RuntimeException e) {
     String detail =
         e instanceof ProcessingException

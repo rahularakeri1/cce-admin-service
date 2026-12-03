@@ -22,8 +22,9 @@ document, the data dictionary and the API reference describe the running service
 1. **Users** — the people who can sign in to a CCE console. They live **only in Keycloak** (account, enabled flag, role assignments, a few admin-only attributes); this service reads and writes them there and keeps no copy.
 2. **Roles** — named bundles of access (`FACILITY_ADMIN`, `SUPER_ADMIN`, …), immutable by name once
    created.
-3. **Menus** — the catalog of screens `cce-insights-ui` (and any future console) can show, and which
-   roles may see which ones.
+3. **Menus** — which screens of `cce-insights-ui` and this console each role may see. The list of screens is fixed
+   in code; which role sees which is kept in Keycloak as composite roles, so it travels in the login token
+   (§9.13).
 4. **API permissions** — the `(HTTP method, URI pattern)` rules `gateway-service` enforces per role.
 
 It does not enforce access itself. `gateway-service` already validates JWTs and checks
@@ -32,9 +33,9 @@ table and the Keycloak accounts behind it through a UI, instead of hand-editing 
 console.
 
 ```
-Platform administrator ──REST (cce-admin-ui)──> Admin Service ──> users / roles / menus / role_menus
+Platform administrator ──REST (cce-admin-ui)──> Admin Service ──> roles
                                                              ──> api_permissions
-                                                             ──> Keycloak (accounts, realm roles)
+                                                             ──> Keycloak (accounts, roles, role → menus)
                                                              ──> admin_audit_log
 ```
 
@@ -471,3 +472,20 @@ Keycloak holds people, their enabled flag, their role assignments and a few admi
 role → menus, `api_permissions` and the audit log (actor stored as a snapshot), and is the only writer to both. Every check reads
 Keycloak directly on each request, so changes apply on the next click. gateway-service itself is unchanged (permission changes apply after a gateway restart). Full design, field mapping, phases and the PRD deviation:
 [design-keycloak-users.md](design-keycloak-users.md).
+
+### 9.13 Menus come from the login token (improve/keycloak-menus)
+
+**Phase 3 built on branch `improve/keycloak-menus-03-menu-roles` (not merged).** Which pages a role may see moves from
+the `role_menus` / `menus` tables into Keycloak; full design, behaviour changes and phases:
+[design-keycloak-menus.md](design-keycloak-menus.md).
+
+- The page list is fixed in code (`MenuCatalog`: key, console, label, path, icon, order); `GET /menus` is read-only.
+- Each page is a Keycloak client role `menu-<key>` on its console's client (`cce-insights-ui`, `cce-admin-ui`). A console
+  role **contains** the menu roles of its pages (a composite role), so Keycloak puts them in the token of everyone holding
+  it (`resource_access.<client>.roles`).
+- `PUT /roles/:id/menus` (menu keys) adds/removes those composites, each paired with its reversal (`MenuRoles`);
+  `GET /roles/:id/menus` and `GET /me/menus` read them.
+- At startup `MenuRoleProvisioner` creates missing menu roles, copies `role_menus` into Keycloak the first time only,
+  and gives SUPER_ADMIN every page (best effort; a failure is logged and retried at the next start).
+- Next phases: the consoles read the menu keys from the token (4); `/me/menus` and the two tables go (5).
+

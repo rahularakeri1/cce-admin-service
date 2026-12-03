@@ -51,7 +51,7 @@ public class GlobalExceptionHandler {
         .body(new ErrorResponse("FORBIDDEN", ex.getMessage()));
   }
 
-  /** A method the route doesn't have (e.g. POST /menus since the catalog became edit-only): 405, not the 500 below. */
+  /** A method the route doesn't have (e.g. PUT /menus/{id} since the catalog became fixed in code): 405, not the 500 below. */
   @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
   public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
     return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)

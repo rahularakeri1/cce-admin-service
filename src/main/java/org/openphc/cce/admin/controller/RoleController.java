@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Roles and their menu assignment (docs/api-reference.md → Roles). Permissions come in Milestone 4. */
+/** Roles and the menus they hold (docs/api-reference.md → Roles); a role's menus are kept in Keycloak. */
 @RestController
 @RequestMapping("/admin/v1/roles")
 public class RoleController {
@@ -81,6 +81,6 @@ public class RoleController {
   @PutMapping("/{id}/menus")
   public ApiResponse<RoleMenusResponse> replaceMenus(
       @PathVariable UUID id, @Valid @RequestBody RoleMenusRequest body, HttpServletRequest request) {
-    return ApiResponse.of(roleService.replaceMenus(id, body.menuIds(), currentUser.get().id(), request.getRemoteAddr()));
+    return ApiResponse.of(roleService.replaceMenus(id, body.menuKeys(), currentUser.get().id(), request.getRemoteAddr()));
   }
 }

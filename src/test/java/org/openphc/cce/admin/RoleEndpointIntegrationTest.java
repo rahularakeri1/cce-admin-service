@@ -25,26 +25,25 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.client.KeycloakGateway;
-import org.openphc.cce.admin.entity.Menu;
-import org.openphc.cce.admin.entity.RoleMenu;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
-import org.openphc.cce.admin.repository.MenuRepository;
-import org.openphc.cce.admin.repository.RoleMenuRepository;
 import org.openphc.cce.admin.repository.RoleRepository;
+import org.openphc.cce.admin.service.MenuRoleProvisioner;
+import org.openphc.cce.admin.service.MenuRoles;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Roles CRUD and role→menu assignment against the real local ccedb (V2 seed applied). Every test
- * creates uniquely-named roles and removes them — plus its own actor and audit rows — afterwards.
+ * Roles CRUD and the menus a role holds. Roles are in the database (Flyway seed applied); people, Keycloak roles and the menus
+ * those roles contain are in the in-memory Keycloak fake, reset before every test. Every test creates uniquely-named roles and
+ * removes them — plus its own actor and audit rows — afterwards.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -52,11 +51,12 @@ class RoleEndpointIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
   @Autowired private RoleRepository roleRepository;
-  @Autowired private MenuRepository menuRepository;
-  @Autowired private RoleMenuRepository roleMenuRepository;
   @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @MockBean private KeycloakGateway keycloak; // never talk to a real Keycloak from these tests
+  @Autowired private MenuRoles menuRoles;
+  @Autowired private MenuRoleProvisioner menuRoleProvisioner;
+  // The in-memory Keycloak, wrapped so a test can check a call or make one fail; never a real Keycloak.
+  @SpyBean private KeycloakGateway keycloak;
 
   private FakeRealm.Person actor;
   private final List<UUID> createdRoleIds = new ArrayList<>();
@@ -65,6 +65,7 @@ class RoleEndpointIntegrationTest {
   void createActor() {
     reset(keycloak);
     realm.clear();
+    menuRoleProvisioner.run(); // the menu roles exist and SUPER_ADMIN holds them all, as after a start
     actor = accounts().superAdmin("role-test-actor");
   }
 
@@ -105,24 +106,26 @@ class RoleEndpointIntegrationTest {
     return id;
   }
 
-  /** The first {@code count} seeded INSIGHTS menus: the ones any role may hold. */
-  private List<UUID> seededMenuIds(int count) {
-    return menuRepository.findAllByConsoleOrderBySortOrderAsc(Menu.CONSOLE_INSIGHTS).stream()
-        .limit(count)
-        .map(Menu::getId)
-        .toList();
+  /** The first {@code count} Insights pages: the ones any role may hold. */
+  private List<String> insightsKeys(int count) {
+    return ALL_KEYS.subList(0, count);
   }
 
-  private UUID adminMenuId(String menuKey) {
-    return menuRepository.findAll().stream().filter(m -> m.getMenuKey().equals(menuKey)).findFirst().orElseThrow().getId();
-  }
+  private static final List<String> ALL_KEYS =
+      List.of(
+          "dashboard", "facilities", "compliance", "deviations", "patients", "events", "ingestion",
+          "admin-users", "admin-roles", "admin-menus", "admin-protocols");
 
   private UUID superAdminId() {
     return roleRepository.findByName("SUPER_ADMIN").orElseThrow().getId();
   }
 
-  private String menusBody(List<UUID> ids) {
-    return "{\"menuIds\":[" + String.join(",", ids.stream().map(i -> "\"" + i + "\"").toList()) + "]}";
+  private String nameOf(UUID roleId) {
+    return roleRepository.findById(roleId).orElseThrow().getName();
+  }
+
+  private String menusBody(List<String> keys) {
+    return "{\"menuKeys\":[" + String.join(",", keys.stream().map(k -> "\"" + k + "\"").toList()) + "]}";
   }
 
   private List<String> auditActions() {
@@ -266,21 +269,17 @@ class RoleEndpointIntegrationTest {
   }
 
   @Test
-  void deletingAFreeRoleIs204AndRemovesItsMenuAssignmentsToo() throws Exception {
+  void deletingAFreeRoleIs204AndItsMenusGoWithTheKeycloakRole() throws Exception {
     UUID id = createRole(uniqueName());
-    mockMvc
-        .perform(
-            put("/admin/v1/roles/" + id + "/menus")
-                .with(token())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(menusBody(seededMenuIds(2))))
-        .andExpect(status().isOk());
-    assertThat(roleMenuRepository.findAllByRoleId(id)).hasSize(2);
+    String name = nameOf(id);
+    saveMenus(id, insightsKeys(2));
+    assertThat(menuRoles.keysOf(name)).hasSize(2);
 
     mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isNoContent());
 
     assertThat(roleRepository.existsById(id)).isFalse();
-    assertThat(roleMenuRepository.findAllByRoleId(id)).isEmpty();
+    assertThat(realm.roleExists(name)).isFalse();
+    assertThat(menuRoles.keysOf(name)).isEmpty();
     mockMvc.perform(get("/admin/v1/roles/" + id).with(token())).andExpect(status().isNotFound());
   }
 
@@ -296,71 +295,100 @@ class RoleEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
   }
 
-  // ---- role → menus ---------------------------------------------------------------------------
+  // ---- role → menus (kept in Keycloak as composite roles) ------------------------------------------
 
   @Test
-  void aSavedMenuSetRoundTripsAndASecondIdenticalSaveStillSucceedsAndAudits() throws Exception {
+  void aSavedMenuSetRoundTripsThroughKeycloakAndASecondIdenticalSaveStillSucceedsAndAudits() throws Exception {
     UUID id = createRole(uniqueName());
-    List<UUID> two = seededMenuIds(2);
+    List<String> two = insightsKeys(2);
 
     for (int i = 0; i < 2; i++) {
-      mockMvc
-          .perform(
-              put("/admin/v1/roles/" + id + "/menus")
-                  .with(token())
-                  .contentType(MediaType.APPLICATION_JSON)
-                  .content(menusBody(two)))
-          .andExpect(status().isOk())
-          .andExpect(jsonPath("$.data.menuIds.length()").value(2));
+      putMenus(id, two).andExpect(status().isOk()).andExpect(jsonPath("$.data.menuKeys.length()").value(2));
     }
 
     mockMvc
         .perform(get("/admin/v1/roles/" + id + "/menus").with(token()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.menuIds.length()").value(2))
-        .andExpect(jsonPath("$.data.menuIds").value(hasItem(two.get(0).toString())))
-        .andExpect(jsonPath("$.data.menuIds").value(hasItem(two.get(1).toString())));
+        .andExpect(jsonPath("$.data.menuKeys[0]").value("dashboard"))
+        .andExpect(jsonPath("$.data.menuKeys[1]").value("facilities"));
+    // In Keycloak: the role contains the two menu roles of the Insights client — what the login token will carry.
+    assertThat(realm.composites(nameOf(id), "cce-insights-ui")).containsExactly("menu-dashboard", "menu-facilities");
     assertThat(auditActions()).filteredOn("ROLE_MENUS_UPDATED"::equals).hasSize(2);
   }
 
   @Test
   void replacingTheSetKeepsTheOverlapAddsNewAndRemovesTheRest() throws Exception {
     UUID id = createRole(uniqueName());
-    List<UUID> menus = seededMenuIds(4);
+    List<String> menus = insightsKeys(4);
 
     saveMenus(id, List.of(menus.get(0), menus.get(1)));
+    reset(keycloak);
     saveMenus(id, List.of(menus.get(1), menus.get(2), menus.get(3)));
 
-    assertThat(roleMenuRepository.findAllByRoleId(id))
-        .extracting(rm -> rm.getMenuId())
-        .containsExactlyInAnyOrder(menus.get(1), menus.get(2), menus.get(3));
+    assertThat(menuRoles.keysOf(nameOf(id))).containsExactly(menus.get(1), menus.get(2), menus.get(3));
+    // Only the difference is sent to Keycloak: the menu both sets share is neither removed nor added again.
+    verify(keycloak).addClientRoleComposites(nameOf(id), "cce-insights-ui", List.of("menu-compliance", "menu-deviations"));
+    verify(keycloak).removeClientRoleComposites(nameOf(id), "cce-insights-ui", List.of("menu-dashboard"));
+  }
+
+  @Test
+  void insightsPagesAndAdminTabsGoToTheirOwnConsolesClient() throws Exception {
+    UUID id = createRole(uniqueName());
+    saveMenus(id, List.of("dashboard", "admin-protocols"));
+
+    assertThat(realm.composites(nameOf(id), "cce-insights-ui")).containsExactly("menu-dashboard");
+    assertThat(realm.composites(nameOf(id), "cce-admin-ui")).containsExactly("menu-admin-protocols");
   }
 
   @Test
   void anEmptySetClearsTheRolesMenus() throws Exception {
     UUID id = createRole(uniqueName());
-    saveMenus(id, seededMenuIds(3));
+    saveMenus(id, insightsKeys(3));
     saveMenus(id, List.of());
 
-    assertThat(roleMenuRepository.findAllByRoleId(id)).isEmpty();
+    assertThat(menuRoles.keysOf(nameOf(id))).isEmpty();
   }
 
   @Test
-  void anUnknownMenuIdIs404AndLeavesTheExistingSetUntouched() throws Exception {
+  void anUnknownMenuKeyIs404AndLeavesTheExistingSetUntouched() throws Exception {
     UUID id = createRole(uniqueName());
-    List<UUID> two = seededMenuIds(2);
+    List<String> two = insightsKeys(2);
     saveMenus(id, two);
 
-    mockMvc
-        .perform(
-            put("/admin/v1/roles/" + id + "/menus")
-                .with(token())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(menusBody(List.of(two.get(0), UUID.randomUUID()))))
+    putMenus(id, List.of(two.get(0), "no-such-page"))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.error.code").value("MENU_NOT_FOUND"));
 
-    assertThat(roleMenuRepository.findAllByRoleId(id)).hasSize(2);
+    assertThat(menuRoles.keysOf(nameOf(id))).isEqualTo(two);
+  }
+
+  @Test
+  void aRoleMissingFromKeycloakIsCreatedThereWhenItsMenusAreSaved() throws Exception {
+    // e.g. created while Keycloak was unreachable: the role is in the database but not yet in Keycloak.
+    UUID id = createRole(uniqueName());
+    realm.removeRole(nameOf(id));
+
+    saveMenus(id, insightsKeys(1));
+
+    assertThat(realm.roleExists(nameOf(id))).isTrue();
+    assertThat(menuRoles.keysOf(nameOf(id))).containsExactly("dashboard");
+  }
+
+  @Test
+  void aKeycloakFailureHalfWayUndoesTheChangesAndRecordsNothing() throws Exception {
+    UUID id = createRole(uniqueName());
+    saveMenus(id, List.of("dashboard"));
+    // Adds the admin tab, then fails removing dashboard: the add is undone, the audit row rolls back.
+    doThrow(new org.openphc.cce.admin.exception.SyncFailedException("keycloak down"))
+        .when(keycloak)
+        .removeClientRoleComposites(anyString(), org.mockito.ArgumentMatchers.eq("cce-insights-ui"), any());
+    long auditsBefore = auditActions().stream().filter("ROLE_MENUS_UPDATED"::equals).count();
+
+    putMenus(id, List.of("admin-protocols")).andExpect(status().isBadGateway());
+
+    reset(keycloak);
+    assertThat(menuRoles.keysOf(nameOf(id))).containsExactly("dashboard");
+    assertThat(auditActions().stream().filter("ROLE_MENUS_UPDATED"::equals).count()).isEqualTo(auditsBefore);
   }
 
   @Test
@@ -371,14 +399,16 @@ class RoleEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("ROLE_NOT_FOUND"));
   }
 
-  private void saveMenus(UUID roleId, List<UUID> menuIds) throws Exception {
-    mockMvc
-        .perform(
-            put("/admin/v1/roles/" + roleId + "/menus")
-                .with(token())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(menusBody(menuIds)))
-        .andExpect(status().isOk());
+  private void saveMenus(UUID roleId, List<String> keys) throws Exception {
+    putMenus(roleId, keys).andExpect(status().isOk());
+  }
+
+  private org.springframework.test.web.servlet.ResultActions putMenus(UUID roleId, List<String> keys) throws Exception {
+    return mockMvc.perform(
+        put("/admin/v1/roles/" + roleId + "/menus")
+            .with(token())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(menusBody(keys)));
   }
 
   // ---- audit + catalog ------------------------------------------------------------------------
@@ -393,7 +423,7 @@ class RoleEndpointIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"displayName\":\"Changed\"}"))
         .andExpect(status().isOk());
-    saveMenus(id, seededMenuIds(1));
+    saveMenus(id, insightsKeys(1));
     mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isNoContent());
 
     assertThat(auditActions())
@@ -401,106 +431,76 @@ class RoleEndpointIntegrationTest {
   }
 
   @Test
-  void menuCatalogListsTheSeededMenusInsightsFirstThenTheAdminTabsEachWithItsConsole() throws Exception {
-    // The catalog is shared and editable (menus can be added, deactivated and arranged), so this checks what must always
-    // hold instead of an exact size or order: every seeded entry is present under the right console, the insights
-    // entries all come before the admin tabs, and each console is listed by position.
+  void menuCatalogIsTheFixedListInsightsFirstThenTheAdminTabsEachInOrder() throws Exception {
     String body =
         mockMvc.perform(get("/admin/v1/menus").with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-    List<String> keys = JsonPath.read(body, "$.data[*].menuKey");
-    List<String> consoles = JsonPath.read(body, "$.data[*].console");
-    List<Integer> positions = JsonPath.read(body, "$.data[*].sortOrder");
+    assertThat(JsonPath.<List<String>>read(body, "$.data[*].menuKey")).isEqualTo(ALL_KEYS);
+    assertThat(JsonPath.<List<String>>read(body, "$.data[*].console"))
+        .containsExactly("INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "ADMIN", "ADMIN", "ADMIN", "ADMIN");
+    assertThat(JsonPath.<List<Integer>>read(body, "$.data[*].sortOrder")).containsExactly(1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4);
+    assertThat(JsonPath.<List<String>>read(body, "$.data[?(@.menuKey=='patients')].path")).containsExactly("/compliance/patients");
+  }
 
-    assertThat(keys).contains("dashboard", "facilities", "compliance", "deviations", "patients", "events", "ingestion");
-    assertThat(keys).contains("admin-users", "admin-roles", "admin-menus", "admin-protocols");
-    assertThat(keys).doesNotContain("nope");
-    for (String key : List.of("dashboard", "events", "ingestion")) {
-      assertThat(consoles.get(keys.indexOf(key))).isEqualTo("INSIGHTS");
-    }
-    for (String key : List.of("admin-users", "admin-roles", "admin-menus", "admin-protocols")) {
-      assertThat(consoles.get(keys.indexOf(key))).isEqualTo("ADMIN");
-    }
-    assertThat(consoles.lastIndexOf("INSIGHTS")).isLessThan(consoles.indexOf("ADMIN")); // insights first, then admin
-    for (String console : List.of("INSIGHTS", "ADMIN")) {
-      List<Integer> inGroup = new ArrayList<>();
-      for (int i = 0; i < consoles.size(); i++) {
-        if (consoles.get(i).equals(console)) inGroup.add(positions.get(i));
-      }
-      assertThat(inGroup).isSorted(); // each console is listed by position
-    }
-    assertThat(JsonPath.<List<Boolean>>read(body, "$.data[?(@.menuKey=='dashboard')].isActive")).isNotEmpty();
+  @Test
+  void theCatalogCanNoLongerBeEdited() throws Exception {
+    mockMvc
+        .perform(put("/admin/v1/menus").with(token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+        .andExpect(status().isMethodNotAllowed());
+    mockMvc
+        .perform(post("/admin/v1/menus").with(token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+        .andExpect(status().isMethodNotAllowed());
   }
 
   // ---- admin tab rules (Milestone 7) ------------------------------------------------------------
 
-  private org.springframework.test.web.servlet.ResultActions putMenus(UUID roleId, List<UUID> menuIds) throws Exception {
-    return mockMvc.perform(
-        put("/admin/v1/roles/" + roleId + "/menus")
-            .with(token())
-            .contentType(MediaType.APPLICATION_JSON)
-            .content(menusBody(menuIds)));
-  }
-
   @Test
   void aCustomRoleMayHoldTheProtocolsTabAlongsideInsightsMenus() throws Exception {
     UUID id = createRole(uniqueName());
-    List<UUID> wanted = new ArrayList<>(seededMenuIds(2));
-    wanted.add(adminMenuId("admin-protocols"));
+    List<String> wanted = new ArrayList<>(insightsKeys(2));
+    wanted.add("admin-protocols");
 
-    putMenus(id, wanted).andExpect(status().isOk()).andExpect(jsonPath("$.data.menuIds.length()").value(3));
+    putMenus(id, wanted).andExpect(status().isOk()).andExpect(jsonPath("$.data.menuKeys.length()").value(3));
   }
 
   @Test
   void usersRolesAndMenusTabsCannotBeAssignedToACustomRole() throws Exception {
     UUID id = createRole(uniqueName());
     for (String key : List.of("admin-users", "admin-roles", "admin-menus")) {
-      putMenus(id, List.of(adminMenuId(key)))
+      putMenus(id, List.of(key))
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.error.code").value("ADMIN_MENU_SUPER_ADMIN_ONLY"));
     }
     // Rejected, so nothing was saved and nothing audited as a menu change.
-    mockMvc.perform(get("/admin/v1/roles/" + id + "/menus").with(token())).andExpect(jsonPath("$.data.menuIds.length()").value(0));
+    mockMvc.perform(get("/admin/v1/roles/" + id + "/menus").with(token())).andExpect(jsonPath("$.data.menuKeys.length()").value(0));
     assertThat(auditActions()).doesNotContain("ROLE_MENUS_UPDATED");
   }
 
   @Test
   void superAdminCannotLoseAnyOfItsFourAdminTabs() throws Exception {
-    List<UUID> current =
-        menuRepository.findAll().stream()
-            .filter(m -> roleMenuRepository.findAllByRoleId(superAdminId()).stream().anyMatch(rm -> rm.getMenuId().equals(m.getId())))
-            .map(Menu::getId)
-            .toList();
-    List<UUID> withoutProtocols = current.stream().filter(i -> !i.equals(adminMenuId("admin-protocols"))).toList();
+    List<String> withoutProtocols = ALL_KEYS.stream().filter(k -> !k.equals("admin-protocols")).toList();
 
     putMenus(superAdminId(), withoutProtocols)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error.code").value("ADMIN_MENU_REQUIRED"));
     putMenus(superAdminId(), List.of()).andExpect(status().isConflict());
-    assertThat(roleMenuRepository.findAllByRoleId(superAdminId())).hasSameSizeAs(current);
+    assertThat(menuRoles.keysOf("SUPER_ADMIN")).isEqualTo(ALL_KEYS);
   }
 
   @Test
   void superAdminCannotLoseAnInsightsMenuEither() throws Exception {
-    List<UUID> all = menuRepository.findAll().stream().map(Menu::getId).toList();
-    List<UUID> before = roleMenuRepository.findAllByRoleId(superAdminId()).stream().map(rm -> rm.getMenuId()).toList();
-    try {
-      // the whole catalog is allowed (and is what the UI always sends)
-      putMenus(superAdminId(), all).andExpect(status().isOk()).andExpect(jsonPath("$.data.menuIds.length()").value(all.size()));
+    // the whole catalog is allowed (and is what the UI always sends)
+    putMenus(superAdminId(), ALL_KEYS).andExpect(status().isOk()).andExpect(jsonPath("$.data.menuKeys.length()").value(ALL_KEYS.size()));
 
-      // the four admin tabs alone are no longer enough: every insights menu must stay
-      List<UUID> adminOnly = menuRepository.findAllByConsoleOrderBySortOrderAsc(Menu.CONSOLE_ADMIN).stream().map(Menu::getId).toList();
-      putMenus(superAdminId(), adminOnly).andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("SUPER_ADMIN_MENU_REQUIRED"));
+    // the four admin tabs alone are not enough: every insights menu must stay
+    putMenus(superAdminId(), ALL_KEYS.subList(7, 11))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error.code").value("SUPER_ADMIN_MENU_REQUIRED"));
 
-      // one insights menu missing is refused, and nothing changes
-      List<UUID> withoutOne = new ArrayList<>(all);
-      withoutOne.remove(seededMenuIds(1).get(0));
-      putMenus(superAdminId(), withoutOne).andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("SUPER_ADMIN_MENU_REQUIRED"));
-      assertThat(roleMenuRepository.findAllByRoleId(superAdminId())).hasSize(all.size());
-    } finally {
-      // restore: the seeded SUPER_ADMIN is shared state, whatever it held before this test
-      List<RoleMenu> rows = roleMenuRepository.findAllByRoleId(superAdminId());
-      roleMenuRepository.deleteAll(rows.stream().filter(rm -> !before.contains(rm.getMenuId())).toList());
-    }
+    // one insights menu missing is refused, and nothing changes
+    putMenus(superAdminId(), ALL_KEYS.subList(1, 11))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error.code").value("SUPER_ADMIN_MENU_REQUIRED"));
+    assertThat(menuRoles.keysOf("SUPER_ADMIN")).isEqualTo(ALL_KEYS);
   }
 
   @Test

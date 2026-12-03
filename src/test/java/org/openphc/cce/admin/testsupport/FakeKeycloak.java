@@ -102,6 +102,43 @@ public class FakeKeycloak implements KeycloakGateway {
   }
 
   @Override
+  public void ensureClientRole(String clientId, String roleName, String description) {
+    enter("ensureClientRole", clientId + "/" + roleName);
+    realm.addClientRole(clientId, roleName);
+  }
+
+  @Override
+  public List<String> clientRoleComposites(String roleName, String clientId) {
+    enter("clientRoleComposites", roleName);
+    return realm.composites(roleName, clientId);
+  }
+
+  @Override
+  public void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
+    enter("addClientRoleComposites", roleName + ":" + String.join(",", clientRoleNames));
+    needComposable(roleName, clientId, clientRoleNames);
+    clientRoleNames.forEach(n -> realm.addComposite(roleName, clientId, n));
+  }
+
+  @Override
+  public void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
+    enter("removeClientRoleComposites", roleName + ":" + String.join(",", clientRoleNames));
+    needComposable(roleName, clientId, clientRoleNames);
+    clientRoleNames.forEach(n -> realm.removeComposite(roleName, clientId, n));
+  }
+
+  private void needComposable(String roleName, String clientId, Collection<String> clientRoleNames) {
+    if (!realm.roleExists(roleName)) {
+      throw new SyncFailedException("Keycloak has no role " + roleName);
+    }
+    for (String n : clientRoleNames) {
+      if (!realm.clientRoleExists(clientId, n)) {
+        throw new SyncFailedException("Keycloak client " + clientId + " has no role " + n);
+      }
+    }
+  }
+
+  @Override
   public String createUser(KeycloakUserSpec spec) {
     enter("createUser", spec.username());
     for (FakeRealm.Person p : realm.all()) {
