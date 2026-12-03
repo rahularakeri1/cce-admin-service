@@ -139,7 +139,7 @@ sequenceDiagram
         GW-->>C: 403 (gateway-level)
     else allowed
         GW->>AS: proxy request, Bearer forwarded
-        AS->>AS: re-validate JWT (JWKS signature, iss, exp) — B-10; aud is not checked, see below
+        AS->>AS: re-validate JWT (JWKS signature, iss, exp) — B-10, aud is not checked (see below)
         AS->>KC: read the user by the token's sub: enabled? roles in the pocket — B-12
         alt no such Keycloak user, or disabled
             AS-->>C: 403 FORBIDDEN

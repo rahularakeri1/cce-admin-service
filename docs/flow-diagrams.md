@@ -137,8 +137,8 @@ sequenceDiagram
     KC->>KC: caller's roles → composite menu roles menu-<key>
     KC-->>UI: access token (resource_access.<client>.roles = menu-…)
     UI->>UI: menu keys from the token, fixed label/icon/order list in code
-    UI->>UI: render sidebar; a page without its key is not drawn and redirects
-    Note over UI,AS: no call to the admin service for menus; renewed with the token (about 5 min, or on tab focus)
+    UI->>UI: render sidebar, a page without its key is not drawn and redirects
+    Note over UI,AS: no call to the admin service for menus, renewed with the token (about 5 min, or on tab focus)
     AS->>KC: (admin console only) PUT /roles/:id/menus adds/removes the composite menu roles
 ```
 
