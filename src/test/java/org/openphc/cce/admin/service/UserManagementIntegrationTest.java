@@ -205,6 +205,28 @@ class UserManagementIntegrationTest {
   }
 
   @Test
+  void namesCanBeClearedAndSetAgainBecauseOnlyUsernameAndEmailAreRequired() throws Exception {
+    callPut(path(target), "{\"firstName\":\"\",\"lastName\":null,\"email\":\"" + target.email + "\",\"facilityScope\":\"Kigali\"}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.firstName").value(org.hamcrest.Matchers.nullValue()))
+        .andExpect(jsonPath("$.data.lastName").value(org.hamcrest.Matchers.nullValue()));
+    assertThat(target.firstName).isNull();
+    assertThat(target.lastName).isNull();
+    assertThat(auditActions()).containsExactly("USER_UPDATED");
+
+    callPut(path(target), profile("Back", "Again", target.email, "Kigali")).andExpect(status().isOk());
+    assertThat(target.firstName).isEqualTo("Back");
+    assertThat(target.lastName).isEqualTo("Again");
+  }
+
+  @Test
+  void aProfileEditStillNeedsAValidEmail() throws Exception {
+    callPut(path(target), "{\"firstName\":\"A\",\"lastName\":\"B\",\"email\":\"\"}").andExpect(status().isBadRequest());
+    callPut(path(target), "{\"firstName\":\"A\",\"lastName\":\"B\"}").andExpect(status().isBadRequest());
+    assertThat(changeCalls()).isZero();
+  }
+
+  @Test
   void keycloakFailingDuringAProfileEditChangesNothingAndWritesNoAudit() throws Exception {
     keycloak.failOn("updateUser", new SyncFailedException("keycloak down"));
 
@@ -231,7 +253,7 @@ class UserManagementIntegrationTest {
 
   @Test
   void invalidProfilesAre400AndUnknownPeopleAre404() throws Exception {
-    callPut(path(target), profile("", "Last", target.email, null)).andExpect(status().isBadRequest());
+    callPut(path(target), profile("x".repeat(101), "Last", target.email, null)).andExpect(status().isBadRequest()); // a name may be empty, not huge
     callPut(path(target), profile("First", "Last", "not-an-email", null)).andExpect(status().isBadRequest());
     callPut("/admin/v1/users/" + UUID.randomUUID(), profile("A", "B", "a@example.org", null)).andExpect(status().isNotFound());
     assertThat(changeCalls()).isZero();

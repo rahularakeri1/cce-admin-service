@@ -54,9 +54,9 @@ public class UserCreationService {
     // ---- 1. everything that can be rejected before Keycloak is touched ----
     String username = request.username().trim().toLowerCase();
     String email = request.email().trim().toLowerCase();
-    String firstName = request.firstName().trim();
-    String lastName = request.lastName().trim();
-    String facilityScope = request.facilityScope() == null || request.facilityScope().isBlank() ? null : request.facilityScope().trim();
+    String firstName = blankToNull(request.firstName());
+    String lastName = blankToNull(request.lastName());
+    String facilityScope = blankToNull(request.facilityScope());
 
     List<UUID> roleIds = new ArrayList<>(new LinkedHashSet<>(request.roleIds()));
     List<Role> roles = roleDirectory.findAllById(roleIds);
@@ -134,6 +134,11 @@ public class UserCreationService {
             Instant.now().atOffset(java.time.ZoneOffset.UTC),
             warnings.isEmpty() ? Attention.INVITE_PENDING.name() : Attention.INVITE_EXPIRED.name());
     return new Created(response, warnings);
+  }
+
+  /** A blank optional field means "not set". */
+  private static String blankToNull(String value) {
+    return value == null || value.isBlank() ? null : value.trim();
   }
 
   /** The account exists but a later step failed: remove it and record what happened (in its own transaction). */

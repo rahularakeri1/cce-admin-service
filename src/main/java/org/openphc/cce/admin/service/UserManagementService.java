@@ -71,8 +71,8 @@ public class UserManagementService {
   public Result updateProfile(UUID id, UpdateUserRequest request, UUID actorId, String ip) {
     KeycloakUser current = find(id);
     assertNotSystem(current);
-    String firstName = request.firstName().trim();
-    String lastName = request.lastName().trim();
+    String firstName = blankToNull(request.firstName());
+    String lastName = blankToNull(request.lastName());
     String email = request.email().trim().toLowerCase();
     String facilityScope = blankToNull(request.facilityScope());
     boolean emailChanged = !email.equalsIgnoreCase(current.email());

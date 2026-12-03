@@ -121,7 +121,10 @@ account is **deleted again**. See [flow-diagrams.md](flow-diagrams.md#flow-2--us
 ```
 
 `username` 3–100 chars of letters, digits and `. _ @ + -`; `email` a valid address; both are
-**lower-cased by the server** before anything else (Keycloak does the same, so what the console shows and what Keycloak holds match). `facilityScope` is optional free text. `roleIds` may be
+**lower-cased by the server** before anything else (Keycloak does the same, so what the console shows and what Keycloak holds match). **Only `username` and
+`email` are required.** `firstName` and `lastName` are optional (up to 100 chars each): Keycloak itself only requires a username, and the
+email is kept required because the invitation (and every later password reset) is an email — Keycloak cannot send one to an account without an address.
+A missing or blank name is stored as "not set" and comes back as `null`; the console then shows the username instead. `facilityScope` is optional free text. `roleIds` may be
 empty — a user with no roles is allowed; duplicates in it are collapsed.
 
 `201` with the created user:
@@ -194,8 +197,9 @@ unknown id, `400` for a malformed one.
 { "firstName": "...", "lastName": "...", "email": "...", "facilityScope": "..." }
 ```
 
-Profile only — not username (permanent), `status` or roles. All three names/email are required;
-`facilityScope` may be null. Email is lower-cased.
+Profile only — not username (permanent), `status` or roles. `email` is required; `firstName`, `lastName` and `facilityScope` may be null or blank
+(a blank or null name **clears** it: the service sends Keycloak an empty string, because Keycloak keeps a name that is simply left out of an
+update). Email is lower-cased.
 
 - **Changing the email** (a) must not belong to another user → `409 EMAIL_IN_USE`, nothing
   changes (the check lists Keycloak's users); (b) sets it in Keycloak and marks it **unverified**; (c) after the
