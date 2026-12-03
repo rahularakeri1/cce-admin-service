@@ -67,7 +67,7 @@ port `8085`.
 | `JWT_ROLES_CLAIM_PATH` | `realm_access.roles` | Confirm against the actually-configured realm — see [architecture-overview.md §9.2](architecture-overview.md#92-role-claim-path--confirm-before-keycloak-provisioning) before assuming the default is correct |
 | `KEYCLOAK_*` | — | Admin REST API credentials (service-account client) |
 
-> **Use your own database for this branch.** `DATABASE_URL` defaults to the shared demo `ccedb`, and **Flyway V7 migrates whatever it connects to** — for the Keycloak-only branch work on a copy (e.g. `createdb -T ccedb ccedb_kc`) and set `DATABASE_URL=jdbc:postgresql://localhost:5432/ccedb_kc` for the service **and for `mvn test`**.
+> **Use your own database for this branch.** `DATABASE_URL` defaults to the shared demo `ccedb`, and **Flyway migrates whatever it connects to** (V8–V10 drop the old users, menus and roles tables) — for the Keycloak-only branch work on a copy (e.g. `createdb -T ccedb ccedb_kc`) and set `DATABASE_URL=jdbc:postgresql://localhost:5432/ccedb_kc` for the service **and for `mvn test`**.
 | `SPRING_PROFILES_ACTIVE` | — | With `prod` the service refuses to start unless `KEYCLOAK_ADMIN_CLIENT_SECRET` is set (Milestone 7); leave it unset locally |
 
 **Who may call what (Milestone 7).** The service decides on the roles **Keycloak holds for the caller** (read on every request by the token's `sub`, in the pocket `JWT_ROLES_CLAIM_PATH` names; `user_roles` before phase 6), so a

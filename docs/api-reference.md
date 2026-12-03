@@ -37,10 +37,10 @@ Error:
 | 401 | `UNAUTHENTICATED` | Missing, invalid or expired token |
 | 403 | `FORBIDDEN` | Role lacks permission, the account is disabled in Keycloak, or the token's subject is no Keycloak user |
 | 404 | `USER_NOT_FOUND` / `ROLE_NOT_FOUND` / `MENU_NOT_FOUND` | Unknown id (a menu: unknown menu key) |
-| 409 | `DUPLICATE_ROLE_NAME` / `EMAIL_IN_USE` / `USERNAME_IN_USE` | Name already used (roles: unique constraint; people: Keycloak refused the create, or another person has the email) |
+| 409 | `DUPLICATE_ROLE_NAME` / `EMAIL_IN_USE` / `USERNAME_IN_USE` | Name already used (roles: Keycloak already has a role of that name; people: Keycloak refused the create, or another person has the email) |
 | 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules (SUPER_ADMIN must keep every menu; Users, Roles, Menus are SUPER_ADMIN-only) — see `PUT /roles/:id/menus` |
 | 409 | `ROLE_IN_USE` | Delete of a role still held by people (asked of Keycloak) |
-| 409 | `SYSTEM_ROLE_IMMUTABLE` | Modify or delete of an `is_system` role |
+| 409 | `SYSTEM_ROLE_IMMUTABLE` | Modify or delete of a system role (`isSystem`, e.g. `SUPER_ADMIN`) |
 | 502 | `KEYCLOAK_SYNC_FAILED` | A Keycloak call failed (or Keycloak could not be read); changes already made in Keycloak were reversed where possible — see [architecture-overview.md §7](architecture-overview.md#7-consistency-model) |
 
 Every code above maps 1:1 to `@RestControllerAdvice` per milestone B1 — build this mapping before any
@@ -58,7 +58,7 @@ Caller's own profile, resolved from the JWT.
 { "data": { "id": "...", "username": "...", "roles": ["FACILITY_ADMIN"], "facilityScope": "..." } }
 ```
 
-No pagination. `id` is the caller's **Keycloak user id**. `roles` is role **names**, not full role objects: the roles Keycloak holds for the caller in the configured pocket (`JWT_ROLES_CLAIM_PATH`) that are also defined in this service's `roles` table — not the raw JWT claim, whose realm roles also include Keycloak-internal ones (`default-roles-cce`, `offline_access`, `uma_authorization`). `facilityScope` comes from the token's `facility_scope` claim (the Keycloak attribute `facility_scope`, mapped by the realm's `cce-profile` scope), or is absent.
+No pagination. `id` is the caller's **Keycloak user id**. `roles` is role **names**, not full role objects: the roles Keycloak holds for the caller in the configured pocket (`JWT_ROLES_CLAIM_PATH`) that are console roles (flagged `cce_console_role` in Keycloak, [data-dictionary.md §1.2](data-dictionary.md)) — not the raw JWT claim, whose realm roles also include Keycloak-internal ones (`default-roles-cce`, `offline_access`, `uma_authorization`). `facilityScope` comes from the token's `facility_scope` claim (the Keycloak attribute `facility_scope`, mapped by the realm's `cce-profile` scope), or is absent.
 
 The caller is looked up in Keycloak **by the token's `sub`**, on every request. A token whose subject is no Keycloak user, or whose user is **disabled**, is rejected with `403` before this endpoint runs. A person created directly in Keycloak and holding no console role is **not** rejected: `/me` answers `200` with `roles: []`; only the management endpoints are `403` for them.
 
