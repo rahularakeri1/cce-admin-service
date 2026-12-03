@@ -9,7 +9,7 @@ a first draft to check against that source, not a replacement for it (PRD §1 go
 
 ## Flow 1 — Authenticated request lifecycle
 
-> `CurrentUserAuthenticationFilter` resolves the caller by the token's `sub` through `IdentityDirectory` (Keycloak Admin API, read on every request, no cache), refuses a disabled user, and takes the roles from the pocket `JWT_ROLES_CLAIM_PATH` names — only roles that exist in `roles` count (Keycloak's `default-roles-*` are ignored). There is no local copy of the person: the id is the Keycloak id, the audit actor snapshot comes from this lookup, and the facility scope from the token's `facility_scope` claim. A person with no console role is still let through (they get empty `/me` and `/me/menus`); only the management endpoints need `SUPER_ADMIN`. A Keycloak failure answers `502 KEYCLOAK_SYNC_FAILED`. See [design-keycloak-users.md](design-keycloak-users.md).
+> `CurrentUserAuthenticationFilter` resolves the caller by the token's `sub` through `IdentityDirectory` (Keycloak Admin API, read on every request, no cache), refuses a disabled user, and takes the roles from the pocket `JWT_ROLES_CLAIM_PATH` names — only roles flagged `cce_console_role` count (Keycloak's own `default-roles-*` and roles made by hand are ignored). There is no local copy of the person: the id is the Keycloak id, the audit actor snapshot comes from this lookup, and the facility scope from the token's `facility_scope` claim. A person with no console role is still let through (`/me` answers with empty roles); every other endpoint needs `SUPER_ADMIN` (Milestone 7). A Keycloak failure answers `502 KEYCLOAK_SYNC_FAILED`. See [design-keycloak-users.md](design-keycloak-users.md).
 
 See [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)
 for the gateway → admin-service sequence diagram. Every flow below happens *after* that check passes.
@@ -137,10 +137,62 @@ sequenceDiagram
     KC->>KC: caller's roles → composite menu roles menu-<key>
     KC-->>UI: access token (resource_access.<client>.roles = menu-…)
     UI->>UI: menu keys from the token, fixed label/icon/order list in code
-    UI->>UI: render sidebar; a page without its key is not drawn and redirects
-    Note over UI,AS: no call to the admin service for menus; renewed with the token (about 5 min, or on tab focus)
+    UI->>UI: render sidebar, a page without its key is not drawn and redirects
+    Note over UI,AS: no call to the admin service for menus, renewed with the token (about 5 min, or on tab focus)
     AS->>KC: (admin console only) PUT /roles/:id/menus adds/removes the composite menu roles
 ```
 
 The admin service is involved only when an admin changes what a role holds (Keycloak composite roles, paired with their
 reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).
+
+---
+
+## Flow 7 — Users list (a read)
+
+`GET /admin/v1/users` (B-30). Every list is read from Keycloak on the spot: nothing is cached and no database table is read. The page, the filters and the sort are applied by this service, in memory, after Keycloak has returned the people.
+
+```mermaid
+sequenceDiagram
+    participant UI as cce-admin-ui
+    participant GW as gateway-service
+    participant AS as cce-admin-service
+    participant KC as Keycloak
+
+    UI->>GW: GET /admin/v1/users?status&roleId&facilityScope&q&page&pageSize, Bearer JWT
+    GW->>GW: JWT valid? does a row of the caller's role allow GET /admin/v1/** ?
+    Note over UI,GW: deployed. The local dev server sends the call straight to the service (:8085), skipping the gateway.
+    GW->>AS: forward, Bearer kept
+    AS->>AS: re-validate the JWT (signature, issuer, expiry)
+    AS->>KC: read the caller: user, enabled?, roles
+    Note over AS: not enabled, or no such user: 403. Not SUPER_ADMIN: 403.
+    AS->>KC: list roles, keep those flagged cce_console_role
+    loop each console role (N)
+        AS->>KC: members of the role (up to 1000)
+    end
+    AS->>KC: search users, up to 1000
+    AS->>AS: filter (status, facility scope, role, text), sort newest first, take the page
+    AS-->>UI: 200 { data: users, pagination }
+```
+
+Keycloak is asked for at most 1000 users and 1000 members per role in one call; a larger realm would show only the first 1000.
+
+---
+
+## Flow 8 — Roles list (a read)
+
+`GET /admin/v1/roles`. The same entry and identity check as Flow 7, then one Keycloak call. No database is read: a role's permission rows (`api_permissions`) are fetched only by `GET /roles/:id/permissions`.
+
+```mermaid
+sequenceDiagram
+    participant UI as cce-admin-ui
+    participant GW as gateway-service
+    participant AS as cce-admin-service
+    participant KC as Keycloak
+
+    UI->>GW: GET /admin/v1/roles, Bearer JWT
+    GW->>AS: forward, after the same token and api_permissions check as Flow 7
+    AS->>KC: read the caller (the identity check of Flow 7)
+    AS->>KC: list roles
+    AS->>AS: keep roles flagged cce_console_role, sort by name
+    AS-->>UI: 200 { data: roles }
+```

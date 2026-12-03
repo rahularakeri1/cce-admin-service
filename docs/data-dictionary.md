@@ -3,7 +3,7 @@
 Reference for the tables this service uses: `admin_audit_log` (its own — the only table it owns) and `api_permissions` (owned by
 `gateway-service`; this service reads and writes its rows but does not create it). People, roles and menus are not tables: they live in
 Keycloak (§1.1, §1.2, §1.3). The PRD's `roles` table was created by V1 and dropped by V10. It
-describes what the migrations V1–V9 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
+describes what the migrations V1–V10 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
 Appendix A/B, and every place this differs from the PRD is marked.
 
 **Menus are not stored here.** Which pages a role may see is kept in Keycloak as composite roles (each page is a client role
@@ -122,7 +122,8 @@ Who holds which role is recorded only in Keycloak's role mappings, in the pocket
 ### 1.6 `api_permissions` — Gateway Authorization Rules
 
 One `(HTTP method, URI pattern)` rule a role may call. Hard control (architecture-overview.md §2):
-`gateway-service` reads this table directly via R2DBC on every proxied request. **This service does
+`gateway-service` reads this table directly via R2DBC **once, when it starts**, and keeps the rules in memory (a changed rule
+reaches it after its next restart). **This service does
 not own this table's shape** — `gateway-service` does, via its own migration
 (`DATABASE_PERMISSIONS_MIGRATION.md`). Columns below mirror that existing contract; do not add or
 rename columns here without checking against it first (PRD §5 "Fixed constraints you cannot change").
@@ -133,7 +134,7 @@ reads/writes rows into it, same as `gateway-service` does.**
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|
 | `id` | `BIGSERIAL` | No | — | Matches `gateway-service`'s existing `Long id` — the one odd one out among the tables here, kept intentionally rather than migrated to UUID (architecture-overview.md §9.1) |
-| `permission_name` | `VARCHAR(255)` | No | — | `= roles.name` (architecture-overview.md §3). The Keycloak role of the same name is created by this service |
+| `permission_name` | `VARCHAR(255)` | No | — | The role's name (architecture-overview.md §3) — the role itself is a Keycloak role, created by this service |
 | `http_method` | `VARCHAR(10)` | No | — | `GET` \| `POST` \| `PUT` \| `PATCH` \| `DELETE` |
 | `uri_pattern` | `VARCHAR(512)` | No | — | Ant-style path pattern gateway-service matches against. This service requires it to start with `/` and contain no spaces |
 | `description` | `TEXT` | Yes | — | — |
@@ -251,7 +252,7 @@ Applied in order to `ccedb`'s `public` schema, ledger `flyway_schema_history_adm
 | Version | File | Covers |
 |---|---|---|
 | V1 | `V1__create_admin_service_schema.sql` | The PRD's six tables: `roles`, `menus`, `role_menus`, `admin_audit_log` (§1.2–1.4, §1.7) and `users`, `user_roles` (removed again by V8). Does **not** touch `api_permissions` — that table already exists (§1.6) |
-| V2 | `V2__seed.sql` | (`menus`, `role_menus` below are dropped by V9.) The **7** real `cce-insights-ui` sidebar menus (§1.3 — Dashboard, Facilities, Compliance, Deviations, Patients, Events, Ingestion, matching `Sidebar.tsx`; the PRD's 12-menu NAV/DETAIL model is not used), the `SUPER_ADMIN` system role (§1.2) linked to all 7, and 7 bootstrap `api_permissions` rows (`permission_name = 'SUPER_ADMIN'`, category `Admin`: `GET /admin/v1/me`, `GET /admin/v1/me/menus`, and `GET/POST/PUT/PATCH/DELETE /admin/v1/**`) — inserted as rows into the existing table, not a schema change. Idempotent (`ON CONFLICT` / `WHERE NOT EXISTS`). Seeds **no named admin account** — the first `SUPER_ADMIN` is provisioned per environment by `scripts/bootstrap-admin.sh` (see [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet)) |
+| V2 | `V2__seed.sql` | (`menus`, `role_menus` below are dropped by V9.) The **7** real `cce-insights-ui` sidebar menus (§1.3 — Dashboard, Facilities, Compliance, Deviations, Patients, Events, Ingestion, matching `Sidebar.tsx`; the PRD's 12-menu NAV/DETAIL model is not used), the `SUPER_ADMIN` system role (§1.2) linked to all 7, and 7 bootstrap `api_permissions` rows (`permission_name = 'SUPER_ADMIN'`, category `Admin`: `GET /admin/v1/me`, `GET /admin/v1/me/menus` (that endpoint no longer exists, so the row is unused and harmless), and `GET/POST/PUT/PATCH/DELETE /admin/v1/**`) — inserted as rows into the existing table, not a schema change. Idempotent (`ON CONFLICT` / `WHERE NOT EXISTS`). Seeds **no named admin account** — the first `SUPER_ADMIN` is provisioned per environment by `scripts/bootstrap-admin.sh` (see [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet)) |
 | V3 | `V3__users_system_flag.sql` | Added `users.is_system`. Gone with the table (V8); a system account is now the Keycloak attribute `cce_system` (§1.1) |
 | V4 | `V4__console_menus.sql` | Adds `menus.console` (`VARCHAR(20) NOT NULL DEFAULT 'INSIGHTS'`, `CHECK` in `INSIGHTS`/`ADMIN`, indexed), seeds the four `ADMIN` menu entries and links them to `SUPER_ADMIN` (§1.3). The 7 existing menus take the default. Idempotent. |
 | V5 | `V5__seed_super_admin_protocol_rows.sql` | `api_permissions` rows for `SUPER_ADMIN`: `GET` and `POST /v1/protocol/protocol-definitions/**` (category `Protocol`) — inserted into gateway's existing table, idempotent. Nothing else is seeded: **no `PROTOCOL_MANAGER` role** — other roles are made by a `SUPER_ADMIN`. Restart the gateway afterwards so it reloads its rules. `PUT`/`PATCH`/`DELETE` are deliberately not granted (this release has no edit or delete). |
