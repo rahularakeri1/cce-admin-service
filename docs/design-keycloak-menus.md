@@ -35,7 +35,13 @@ prefixed with `menu-`:
 | Client | Menu roles |
 |---|---|
 | `cce-insights-ui` | `menu-dashboard`, `menu-facilities`, `menu-compliance`, `menu-deviations`, `menu-patients`, `menu-events`, `menu-ingestion` |
-| `cce-admin-ui` | `menu-admin-users`, `menu-admin-roles`, `menu-admin-menus`, `menu-admin-protocols` |
+| `cce-admin-ui` | `menu-admin-users`, `menu-admin-roles`, `menu-admin-protocols` |
+
+> **Update 2026-12-03.** The admin console's own read-only **Menus** tab was removed: the pages are static data (fixed in code), so
+> listing them added nothing. Each role's menus are shown on the console's Roles list instead and still edited on the role's Menus tab.
+> The page `admin-menus` therefore left the catalog, and `menu-admin-menus` is no longer created. A role made before this change may
+> still contain it: nothing reads it (the console ignores unknown keys) and it can be deleted by hand in Keycloak (client `cce-admin-ui`,
+> role `menu-admin-menus`; deleting it also removes it from every role that contained it).
 
 **Composite roles.** A console role contains its menu roles, e.g. `FACILITY_ADMIN` → `menu-dashboard`, `menu-facilities`. People
 are never given menu roles directly; they get them through their console roles. In UAT/production, where console roles are client

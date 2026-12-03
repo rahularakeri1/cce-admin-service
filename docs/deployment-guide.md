@@ -104,7 +104,9 @@ there is no UI path to create the first admin:
 1. Prepare the realm: `python3 -I scripts/setup-realm-attributes.py` (attributes, `cce-profile` scope) and the service-account client `cce-admin-service` with the roles above; `JWT_ROLES_CLAIM_PATH` set identically here and on gateway-service.
 2. Start the service; Flyway runs `V1`–`V9` (schema, seed — menus, `SUPER_ADMIN` role, bootstrap `api_permissions`
    rows for `/admin/v1/**` and `/admin/v1/me` — and the audit changes; V8 removes the PRD's `users` / `user_roles` tables that V1 creates, V9 removes `menus` / `role_menus`).
-   On startup the service also creates the menu roles `menu-<key>` in Keycloak and gives `SUPER_ADMIN` every page.
+   On startup the service also creates the menu roles `menu-<key>` in Keycloak and gives `SUPER_ADMIN` every page. (The console's Menus tab was
+   removed, so `menu-admin-menus` is no longer created; if an earlier release made it, it is harmless and can be deleted by hand: client
+   `cce-admin-ui` → Roles → `menu-admin-menus`.)
 3. Provision the first `SUPER_ADMIN` user — create the user in Keycloak, then run
    `scripts/bootstrap-admin.sh <email>` (set `KC_URL`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` for the target
    environment). It creates the `SUPER_ADMIN` role in the right pocket, assigns it, enables the account and sets the Keycloak attribute `cce_system=true`
