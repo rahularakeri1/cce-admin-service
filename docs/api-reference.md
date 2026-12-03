@@ -434,7 +434,7 @@ then method:
 1. In **one transaction**: rows are diffed on `(httpMethod, uriPattern)` — kept rows keep their `id` and
    get the new description/category, removed rows are deleted, new rows inserted — and
    `ROLE_PERMISSIONS_UPDATED` is audited. This commits.
-2. **Then** this service creates (or updates) the role definition in Keycloak, in the configured pocket (never inside that transaction, so it cannot roll it back). gateway-service is **not** called; it loads `api_permissions` at startup, so a changed rule reaches the gateway after its next restart.
+2. **Then** this service creates (or updates) the role definition in Keycloak, in the configured pocket (never inside that transaction, so it cannot roll it back). gateway-service is **not** called; each replica re-reads `api_permissions` on its own timer (default 15 s, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so a changed rule reaches every replica within that interval (an older gateway build needs a restart).
 
 `200` with `{ "permissions": [...], "syncStatus": "SYNCED" }` when both succeed. If creating the Keycloak role fails:
 `502 KEYCLOAK_SYNC_FAILED`, the rows **and** the audit row stay saved — see
@@ -451,6 +451,8 @@ then method:
 ### `POST /admin/v1/roles/:id/sync`
 
 Re-saves this role's definition (its description = display name) in Keycloak, without changing any row — the manual "Re-sync" action `cce-admin-ui` shows after a `KEYCLOAK_SYNC_FAILED` (F-14). Since the role already lives in Keycloak this is now a safety net rather than a repair. `200` on success with the same `{ permissions, syncStatus: "SYNCED" }` shape as `PUT`, `502 KEYCLOAK_SYNC_FAILED` if it fails. Changes no data, so it writes no audit row. Creating a role creates it in Keycloak, deleting a role removes exactly that role from Keycloak; no other Keycloak role is ever deleted. gateway-service is not called (see [design-keycloak-users.md](design-keycloak-users.md)); the service account needs `manage-realm` (realm roles) or `manage-clients` (client roles) for this.
+
+**`SYNCED` describes the Keycloak step only.** It does not mean the gateway has the new rules yet; the gateway picks the rows up on its own timer (see above).
 
 **There is no stored sync status.** The API does not keep one: `syncStatus` appears only on a response that follows a successful sync, and
 `cce-admin-ui` shows "status unknown" until the first Save or Re-sync in a session.

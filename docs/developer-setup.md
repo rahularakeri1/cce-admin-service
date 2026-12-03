@@ -163,7 +163,7 @@ back with `scripts/setup-local-mail.sh`. Details and other providers are in the 
 
 ### Running the gateway locally (needed to try gateway-level permissions)
 
-This service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway reads `api_permissions` **at startup** — restart it (or call its own `POST /api/permissions/sync-to-keycloak` by hand, which also deletes realm roles that have no permission rows) to apply a change.
+This service does not call the gateway; saving permissions creates the role in Keycloak, and the gateway re-reads `api_permissions` every 15 s by default (`PERMISSIONS_REFRESH_INTERVAL_MS`, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so no restart is needed. On an older gateway build, restart it to apply a change (calling its own `POST /api/permissions/sync-to-keycloak` by hand also reloads, but it deletes realm roles that have no permission rows).
 
 `gateway-service` is not in the compose stack, and its defaults point at another database and Keycloak.
 Build it once (`cd ../gateway-service && ./gradlew bootJar`), then:

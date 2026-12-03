@@ -24,7 +24,7 @@ the service itself is not internet-facing (PRD §9 Non-functional — Network). 
 
 The Protocols page calls `cce-protocol-service` through the gateway, so a deployment needs: (1) a gateway route
 for `/v1/protocol/**` to the protocol service with the JWT filter (the local script adds it; check the real
-environment has it); (2) a gateway restart after V5, so it loads `SUPER_ADMIN`'s protocol rows (the gateway reads `api_permissions` only at startup); (3) the
+environment has it); (2) the gateway loading `SUPER_ADMIN`'s protocol rows after V5 (a gateway with the refresh timer, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1), picks them up within 15 s; an older build reads `api_permissions` only at startup and needs a restart); (3) the
 admin UI's origin in the gateway's `ALLOWED_ORIGINS` (CORS). This is **required, not optional**, and it also applies
 behind a same-origin proxy such as the Vite dev server: a browser sends an `Origin` header on every `POST`, and
 the gateway refuses an origin that isn't listed with an **empty `403` before any permission check**. The trap is that
@@ -71,8 +71,9 @@ realm in production and UAT.)*
 ## Gateway reload
 
 This service does not call gateway-service (its old `GATEWAY_URL` / `GATEWAY_SYNC_TIMEOUT_SECONDS` settings are gone): it creates
-roles in Keycloak itself. gateway-service loads `api_permissions` only at startup, so **restart the gateway after saving a role's
-permissions** to apply them. gateway-service itself is unchanged.
+roles in Keycloak itself. gateway-service re-reads `api_permissions` on a timer (default 15 s, `PERMISSIONS_REFRESH_INTERVAL_MS`, from [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so a saved
+role's permissions reach **every replica within that interval, with no restart**. A gateway build without the timer loads them only at startup
+and must be restarted (every pod) after saving permissions.
 
 ## CI
 

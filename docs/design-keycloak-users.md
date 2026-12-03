@@ -32,7 +32,7 @@ The admin module serves tens of users. One source of truth for people beats a se
 
 **gateway-service is not changed** (decided 2026-12-01). Its sync endpoint stays in place but this service **stops calling it** — otherwise the
 sync would delete, on the next permission save, any realm role this service created that has no permission rows yet. gateway-service still
-loads `api_permissions` only at startup, so **after saving permissions the gateway must be restarted** to apply them (UAT already does this);
+loads `api_permissions` at startup and, on a build with the refresh timer ([gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), re-reads it every 15 s by default, so a saved change reaches every replica within that interval; a gateway build without the timer still has to be restarted (UAT does this);
 the admin console's Permissions tab does not say this yet (open). A timed reload in gateway-service remains a possible later improvement.
 
 **Role pocket.** `JWT_ROLES_CLAIM_PATH` is set to the same value on gateway-service and this service in every environment:

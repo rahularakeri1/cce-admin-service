@@ -78,7 +78,7 @@ which additionally ends the person's Keycloak sessions. Password reset is a sing
 
 ## Flow 4 — Permission replacement + role creation in Keycloak
 
-> This service creates the role in Keycloak itself; it does not call gateway-service's sync. gateway-service (unchanged) loads `api_permissions` at startup, so it applies a changed rule after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
+> This service creates the role in Keycloak itself; it does not call gateway-service's sync. gateway-service re-reads `api_permissions` on its own timer (default 15 s, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)); an older build loads it only at startup, so it applies a changed rule after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
 
 `PUT /admin/v1/roles/:id/permissions` (B-42, B-43, milestone B4). The database write and the Keycloak step are **not** one atomic operation — the database change is durable even if the Keycloak step fails.
 
