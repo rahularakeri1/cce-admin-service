@@ -70,7 +70,7 @@ are today (`KeycloakChangeSet`), and writes the audit row. The API speaks in men
 | Sidebar when the admin service is down | "Could not load your menus" | works |
 | Rename, re-icon, re-order a page | admin console Menus screen | a console release |
 | Hide a page for everyone temporarily (`is_active`) | Menus screen toggle | not offered (no on/off switch on a Keycloak role); remove the page from roles, or release |
-| Menus catalog screen in the admin console | edit label / icon / path / order / active | read-only list of the pages (or removed — phase 4) |
+| Menus catalog screen in the admin console | edit label / icon / path / order / active | read-only list of the pages (decided in phase 4: kept, read-only) |
 
 Decided (Rahul, 2026-12-02): labels, icons and order are fixed in each console's code; no catalog call.
 
@@ -90,8 +90,8 @@ Both consoles already renew silently (`updateToken(70)` every 60 s), so a renewa
 |---|---|
 | `admin_audit_log` | kept |
 | `api_permissions` | kept (gateway-service's) |
-| `role_menus` | **dropped (step 1)** — the mapping lives in Keycloak composites |
-| `menus` | **dropped (step 1)** — labels / icons / order in the consoles' code; the list of menus to tick = the menu roles in Keycloak |
+| `role_menus` | **dropped (step 1, V9)** — the mapping lives in Keycloak composites |
+| `menus` | **dropped (step 1, V9)** — labels / icons / order in the consoles' code; the list of menus to tick = the menu roles in Keycloak |
 | `roles` | **dropped (step 2, separate decision)** — see below |
 
 **Step 2 — `roles` into Keycloak** (optional, decided separately after step 1). Its columns would become: name → the Keycloak role
@@ -129,10 +129,10 @@ End state after both steps: Keycloak holds people, roles, role assignments and r
 | # | Branch | What | Test |
 |---|---|---|---|
 | 1 | `improve/keycloak-menus` | this design, reviewed and agreed | review |
-| 2 | `…-02-short-token` | realm setting 12 h → 300 s (local, realm seed); optional renew-on-focus in both consoles | consoles stay signed in; gateway refuses a removed role within 5 min |
+| 2 | `…-02-short-token` | **built, not merged** (deploy-scripts). Realm seed 12 h → 300 s; consoles renew on tab focus (phase 4). Local demo realm unchanged: the branch consoles use test copies of the clients with a 300 s lifespan | consoles stay signed in; a menu change shows within 5 min |
 | 3 | `…-03-menu-roles` | **built, not merged.** Page list fixed in code (`MenuCatalog`); `PUT /roles/:id/menus` saves composites in Keycloak, in menu keys; `GET /menus` read-only (`PUT /menus/:id`, `/menus/order` removed); one-time startup copy of `role_menus`, SUPER_ADMIN always holds every page; `/me/menus` still answers (reads composites, `id` = menu key) | tokens carry the menu roles; Insights unchanged; the admin console's Role → Menus tab and Menus screen need phase 4 (menu keys instead of ids) |
-| 4 | `…-04-consoles-read-token` | Insights and admin console draw menus from the token; Menus catalog screen removed | role menu change shows after refresh; e2e |
-| 5 | `…-05-drop-menu-tables` | `/me/menus` and menu code removed; Flyway V9 drops `role_menus`, `menus`; docs | full test suite on a fresh database; e2e |
+| 4 | `…-04-consoles-read-token` | **built, not merged** (cce-insights-ui, cce-admin-ui). Both consoles draw menus from the token (`VITE_MENU_ROLES_CLIENT`), fixed label/icon/order lists in code; renew on tab focus; the admin console's Role → Menus tab uses menu keys and the Menus screen is a read-only list | role menu change shows after refresh |
+| 5 | `…-05-drop-menu-tables` | **built, not merged.** `/me/menus` and the menu entities removed; Flyway V9 drops `role_menus`, `menus`; startup copy removed (phase 3 must run once before); docs; e2e runner reads the token | full test suite on a copy and on an empty database (V1–V9); e2e |
 | 6 | `…-06-roles-in-keycloak` (optional, separate decision) | `roles` → Keycloak roles + attributes; V10 drops `roles` | e2e |
 
 ## 9. Open questions

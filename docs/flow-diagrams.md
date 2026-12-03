@@ -132,18 +132,19 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant User as Console user
-    participant IUI as cce-insights-ui (future integration)
-    participant GW as gateway-service
+    participant UI as cce-insights-ui / cce-admin-ui
+    participant KC as Keycloak
     participant AS as cce-admin-service
 
-    User->>IUI: login (Keycloak PKCE)
-    IUI->>GW: GET /admin/v1/me/menus, Bearer JWT
-    GW->>GW: authorize GET /admin/v1/me/menus against caller's role
-    GW->>AS: proxy
-    AS->>AS: caller's roles from Keycloak (by token sub), union menus across them
-    AS-->>IUI: flat menu list
-    IUI->>IUI: render sidebar from response, not a static list
+    User->>UI: login (Keycloak PKCE)
+    UI->>KC: authorization code + PKCE
+    KC->>KC: caller's roles → composite menu roles menu-<key>
+    KC-->>UI: access token (resource_access.<client>.roles = menu-…)
+    UI->>UI: menu keys from the token, fixed label/icon/order list in code
+    UI->>UI: render sidebar; a page without its key is not drawn and redirects
+    Note over UI,AS: no call to the admin service for menus; renewed with the token (about 5 min, or on tab focus)
+    AS->>KC: (admin console only) PUT /roles/:id/menus adds/removes the composite menu roles
 ```
 
-This flow describes the target state. `cce-insights-ui` does not call `GET /me/menus` today — wiring
-it up is explicitly a separate change in that repository (PRD §12).
+The admin service is involved only when an admin changes what a role holds (Keycloak composite roles, paired with their
+reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).

@@ -9,7 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** What V4 and V5 left in the real local ccedb (Flyway applies them at context start). */
+/** What the migrations left in the real local ccedb (Flyway applies them at context start). */
 @SpringBootTest
 class SeedMigrationsIntegrationTest {
 
@@ -30,19 +30,19 @@ class SeedMigrationsIntegrationTest {
   }
 
   @Test
-  void v4LeftTheSevenInsightsMenusAndFourAdminTabsAllLinkedToSuperAdmin() {
-    // The seeded entries must still be there under the right console. Not "exactly seven": admins can add their own
-    // insights menus from the Menus screen, and may arrange any of them, and this runs against the shared local ccedb.
-    assertThat(jdbc.queryForList("select menu_key from menus where console = 'INSIGHTS'", String.class))
-        .contains("dashboard", "facilities", "compliance", "deviations", "patients", "events", "ingestion");
-    // The admin tabs only ever come from a migration, so that set IS exact (in any order: they can be arranged too).
-    assertThat(jdbc.queryForList("select menu_key from menus where console = 'ADMIN'", String.class))
-        .containsExactlyInAnyOrder("admin-users", "admin-roles", "admin-menus", "admin-protocols");
+  void v9DroppedTheMenuTablesTheMenusLiveInKeycloakNow() {
     assertThat(
-            jdbc.queryForObject(
-                "select count(*) from role_menus rm join roles r on r.id = rm.role_id join menus m on m.id = rm.menu_id"
-                    + " where r.name = 'SUPER_ADMIN' and m.console = 'ADMIN'",
-                Integer.class))
-        .isEqualTo(4);
+            jdbc.queryForList(
+                "select table_name from information_schema.tables where table_schema = 'public'"
+                    + " and table_name in ('menus', 'role_menus', 'users', 'user_roles')",
+                String.class))
+        .isEmpty();
+    // what this service still owns
+    assertThat(
+            jdbc.queryForList(
+                "select table_name from information_schema.tables where table_schema = 'public'"
+                    + " and table_name in ('roles', 'admin_audit_log')",
+                String.class))
+        .containsExactlyInAnyOrder("roles", "admin_audit_log");
   }
 }

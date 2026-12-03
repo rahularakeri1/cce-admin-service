@@ -15,7 +15,7 @@ What it touches (and removes again in `finally`):
 Usage:  ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=... python3 -I scripts/e2e/run_e2e.py [--json out.json]
 Needs: docker (container cce-local-postgres), the stack already running, gateway jar built.
 """
-import argparse, json, os, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, base64, json, os, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
 KC = os.environ.get("KC", "http://localhost:8081")
 ADMIN = os.environ.get("ADMIN", "http://localhost:8085")
@@ -144,6 +144,22 @@ class Keycloak:
 kc = Keycloak()
 
 
+# The pages, fixed in code like the consoles' own lists (docs/design-keycloak-menus.md): key -> (console, label), in sidebar order.
+MENU_LABELS = [("dashboard", "INSIGHTS", "Dashboard"), ("facilities", "INSIGHTS", "Facilities"), ("compliance", "INSIGHTS", "Compliance"),
+               ("deviations", "INSIGHTS", "Deviations"), ("patients", "INSIGHTS", "Patients"), ("events", "INSIGHTS", "Events"),
+               ("ingestion", "INSIGHTS", "Ingestion"), ("admin-users", "ADMIN", "Users"), ("admin-roles", "ADMIN", "Roles"),
+               ("admin-menus", "ADMIN", "Menus"), ("admin-protocols", "ADMIN", "Protocols")]
+MENU_CLIENT = {"INSIGHTS": "cce-insights-ui", "ADMIN": "cce-admin-ui"}
+
+
+def token_menus(tok, console):
+    """The menus a console would draw from this LOGIN TOKEN: resource_access.<client>.roles named menu-<key>, in the fixed order."""
+    p = tok.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+    held = {r[len("menu-"):] for r in claims.get("resource_access", {}).get(MENU_CLIENT[console], {}).get("roles", []) if r.startswith("menu-")}
+    return [label for key, con, label in MENU_LABELS if con == console and key in held]
+
+
 def bearer(t):
     return {"Authorization": "Bearer " + t}
 
@@ -246,7 +262,7 @@ def role_id(name):
     return psql(f"select id from roles where name='{name}'")[0]
 
 
-ME_ROWS = [("GET", "/admin/v1/me"), ("GET", "/admin/v1/me/menus")]
+ME_ROWS = [("GET", "/admin/v1/me")]  # /me/menus is gone: menus come from the login token
 
 
 def create_user(prefix, role_ids):
@@ -276,13 +292,15 @@ def s1():
     check("S1", "user created with that role", s == 201, b)
     kc.set_password(kc.user_id(uname))
     tok, _, _ = kc.token(uname)
+    labels = token_menus(tok, "INSIGHTS")
+    check("S1", "the login token carries exactly the role's 2 Insights menus (resource_access.cce-insights-ui.roles)", labels == ["Dashboard", "Facilities"], labels)
+    check("S1", "...and no admin console tab", token_menus(tok, "ADMIN") == [], token_menus(tok, "ADMIN"))
+    s, b = api("GET", "/admin/v1/me", tok, base=GW_A)
+    check("S1", "GET /me through the gateway (realm-role path) works", s == 200, f"{s} {b}")
+    check("S1", "SUPER_ADMIN's login token has the 4 admin console tabs", token_menus(c.sup, "ADMIN") == ["Users", "Roles", "Menus", "Protocols"], token_menus(c.sup, "ADMIN"))
+    check("S1", "SUPER_ADMIN's login token has all 7 Insights pages", len(token_menus(c.sup, "INSIGHTS")) == 7, token_menus(c.sup, "INSIGHTS"))
     s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)
-    labels = [m["label"] for m in b.get("data", [])] if s == 200 else b
-    check("S1", "GET /me/menus (service direct) returns exactly the role's 2 menus", s == 200 and labels == ["Dashboard", "Facilities"], labels)
-    s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok, base=GW_A)
-    check("S1", "same call through the gateway (realm-role path) works", s == 200 and len(b.get("data", [])) == 2, f"{s} {b}")
-    s, b = api("GET", "/admin/v1/me/menus?console=ADMIN", c.sup)
-    check("S1", "SUPER_ADMIN's admin console sidebar has the 4 admin tabs", s == 200 and [m["label"] for m in b["data"]] == ["Users", "Roles", "Menus", "Protocols"], b)
+    check("S1", "the old GET /me/menus is gone (a limited user is refused, no longer an open path)", s == 403, f"{s}")
     c.s1 = dict(rid=rid, uname=uname, email=email)
 
 
@@ -410,13 +428,12 @@ def s7_s8():
     rid = b["data"]["id"]
     s1, _ = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": ["admin-protocols"]})
     s2, b2 = api("PUT", f"/admin/v1/roles/{rid}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in rows]})
-    check("S7", "custom role with the Protocols tab and the 4 permission rows saved + synced", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
+    check("S7", "custom role with the Protocols tab and the 3 permission rows saved + synced", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
     c.gwa.reload()
     uname, email, s, b = create_user("s7", [rid])
     kuid = kc.user_id(uname); kc.created_users.append(kuid); kc.set_password(kuid)
     tok, _, _ = kc.token(uname)
-    s, b = api("GET", "/admin/v1/me/menus?console=ADMIN", tok)
-    check("S7", "signed-in user's admin sidebar is ONLY Protocols", s == 200 and [m["label"] for m in b["data"]] == ["Protocols"], b)
+    check("S7", "signed-in user's admin sidebar (from the login token) is ONLY Protocols", token_menus(tok, "ADMIN") == ["Protocols"], token_menus(tok, "ADMIN"))
     s, b = api("GET", "/v1/protocol/protocol-definitions", tok, base=GW_A)
     check("S7", "GET protocols through the gateway is allowed", s == 200, f"{s} {str(b)[:120]}")
     s, b = http("POST", f"{GW_A}/v1/protocol/protocol-definitions", body={"resourceType": "PlanDefinition"}, headers=bearer(tok))
@@ -438,16 +455,16 @@ def s9():
     uname, email, s, b = create_user("s9", [rid])
     kuid = kc.user_id(uname); kc.created_users.append(kuid); kc.set_password(kuid)
     tok, _, _ = kc.token(uname)
-    s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)
-    check("S9", "user holding only Dashboard gets exactly [Dashboard]", s == 200 and [m["label"] for m in b["data"]] == ["Dashboard"], b)
+    check("S9", "user holding only Dashboard has exactly [Dashboard] in the login token", token_menus(tok, "INSIGHTS") == ["Dashboard"], token_menus(tok, "INSIGHTS"))
     s, b = api("GET", "/v1/insights/lookups/protocols", tok, base=GW_A)
     check("S9", "an Insights data call through the gateway works for that role", s == 200 and "data" in b, f"{s} {str(b)[:100]}")
     s, b = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": ["dashboard", "events"]})
-    s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)  # SAME token: no re-login
-    check("S9", "after an admin ticks Events, the SAME token sees [Dashboard, Events] (database, not the login ticket)", s == 200 and [m["label"] for m in b["data"]] == ["Dashboard", "Events"], b)
+    check("S9", "after an admin ticks Events, the OLD token still shows [Dashboard] (a token only changes when it is refreshed)", token_menus(tok, "INSIGHTS") == ["Dashboard"], token_menus(tok, "INSIGHTS"))
+    tok_new, _, _ = kc.token(uname)
+    check("S9", "a freshly issued token (what a refresh gives) shows [Dashboard, Events]", token_menus(tok_new, "INSIGHTS") == ["Dashboard", "Events"], token_menus(tok_new, "INSIGHTS"))
     api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": []})
-    s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok)
-    check("S9", "a user whose role has no menus gets an empty list (the UI shows 'No access')", s == 200 and b["data"] == [], b)
+    tok_none, _, _ = kc.token(uname)
+    check("S9", "a user whose role has no menus has none in a fresh token (the UI shows 'No access')", token_menus(tok_none, "INSIGHTS") == [], token_menus(tok_none, "INSIGHTS"))
     c.s9 = dict(rid=rid, uname=uname, kuid=kuid)
 
 
@@ -470,10 +487,11 @@ def failures():
     uname2, _, s, b = create_user("norows", [rid])
     k2 = kc.user_id(uname2); kc.created_users.append(k2); kc.set_password(k2)
     tok2, _, _ = kc.token(uname2)
-    s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok2, base=GW_A)
-    check("F2", "a role WITHOUT the /me permission rows is refused at the gateway (empty sidebar in the UI)", s in (401, 403), f"{s} {str(b)[:100]}")
-    s, b = api("GET", "/admin/v1/me/menus?console=INSIGHTS", tok2)
+    s, b = api("GET", "/admin/v1/me", tok2, base=GW_A)
+    check("F2", "a role WITHOUT the /me permission row is refused at the gateway", s in (401, 403), f"{s} {str(b)[:100]}")
+    s, b = api("GET", "/admin/v1/me", tok2)
     check("F2", "the same call straight to the admin service works (why local never shows the problem)", s == 200, f"{s}")
+    check("F2", "its sidebar still works: the menus are in the token, no call to the admin service is needed", token_menus(tok2, "INSIGHTS") == ["Dashboard"], token_menus(tok2, "INSIGHTS"))
     # unknown route, unauthenticated, CORS
     s, b = http("GET", f"{GW_A}/v1/does-not-exist", headers=bearer(tok2))
     note("F3", "unknown gateway route answers", f"{s} {str(b)[:80]}")
@@ -532,7 +550,6 @@ def cleanup():
         names = ",".join(f"'{n}'" for n in kc.created_roles)
         if names:
             psql(f"delete from api_permissions where permission_name in ({names})")
-            psql(f"delete from role_menus where role_id in (select id from roles where name in ({names}))")
             psql(f"delete from roles where name in ({names})")
     except Exception as e:
         print("  db cleanup problem:", e)

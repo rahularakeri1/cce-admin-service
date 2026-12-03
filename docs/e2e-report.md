@@ -1,5 +1,7 @@
 # End-to-end report (Milestone 11)
 
+> **Note (improve/keycloak-menus).** This is the Milestone 11 run, kept as it was. Since the menus moved into the login token, scenarios S1, S7, S9 and F2 of `scripts/e2e/run_e2e.py` check the token's menu roles instead of `GET /me/menus` (removed); re-run the runner for current results.
+
 Run date: 2026-11-27 · Result: **55 checks passed, 0 failed, 4 informational** · Runtime: about 30 seconds.
 
 This is a deliberate full run of scenarios S1–S9, the failure paths and the open question Q3, against the **real local

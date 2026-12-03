@@ -1,14 +1,14 @@
 # CCE Admin Service — Data Dictionary
 
-Reference for the **four** tables this service owns — `roles`, `menus`, `role_menus`, `admin_audit_log` — plus
+Reference for the **two** tables this service owns — `roles`, `admin_audit_log` — plus
 `api_permissions` (owned by `gateway-service`; this service reads and writes its rows but does not create it). It
-describes what the migrations V1–V8 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
+describes what the migrations V1–V9 build today; the starting point was `CCE_Admin_Module_PRD.pdf` §4, §7 and
 Appendix A/B, and every place this differs from the PRD is marked.
 
-**Menus are moving to Keycloak** ([design-keycloak-menus.md](design-keycloak-menus.md), improve/keycloak-menus
-phase 3). Which pages a role holds is now kept in Keycloak as composite roles, and the page list is fixed in code
-(`MenuCatalog`). `menus` and `role_menus` (§1.3, §1.4) are still here but are read only once, by the startup copy into
-Keycloak; nothing writes them any more, and phase 5 drops them.
+**Menus are not stored here.** Which pages a role may see is kept in Keycloak as composite roles (each page is a client role
+`menu-<key>` on its console's client; a console role contains the pages it may see), and the list of pages is fixed in code
+(`MenuCatalog`, `GET /menus`). The PRD's `menus` and `role_menus` tables were created by V1 and dropped by V9. See
+[design-keycloak-menus.md](design-keycloak-menus.md) and §1.3 below.
 
 **People are not stored here.** People, whether they are enabled, and which roles they hold live only in Keycloak
 (realm `cce`); §1.1 and §1.5 say where each piece of a person's data is kept. The PRD's `users` and `user_roles`
@@ -82,75 +82,26 @@ constraint-violation 500 (B-40, "checked in service layer, not via FK error").
 
 ---
 
-### 1.3 `menus` — Console Screen Catalog
+### 1.3 Menus — in Keycloak and in code, no table
 
-> **Milestone 7 (V4).** `menus` has a `console` column (`INSIGHTS` or `ADMIN`) so the admin console's own tabs live in the same catalog as `cce-insights-ui`'s. V4 seeded four `ADMIN` entries — Users `/users`, Roles `/roles`, Menus `/menus`, Protocols `/protocols` (`menu_key` `admin-users`, `admin-roles`, `admin-menus`, `admin-protocols`) — and linked them all to `SUPER_ADMIN`; no other role gets any. `GET /me/menus` filters by `console` (default `INSIGHTS`). The Users, Roles and Menus `ADMIN` entries may only be assigned to `SUPER_ADMIN`, and `SUPER_ADMIN` must keep all four — both rules are enforced in code by `PUT /roles/:id/menus` (`409`), not by a database constraint.
+The PRD's `menus` table (the catalog of console screens) and `role_menus` table (which role sees which screen) were created by V1,
+extended by V4 (a `console` column and the four admin console tabs) and **dropped by V9** (improve/keycloak-menus). Today:
 
-One screen of `cce-insights-ui` (or a future console) that can appear as a sidebar link. A flat
-catalog — no parent/child nesting.
+| What | Where |
+|---|---|
+| The pages, their key, label, path, icon and order | fixed in code: `MenuCatalog` here (served read-only by `GET /menus`) and each console's own list |
+| Which pages a role may see | Keycloak: the role is a composite containing the client roles `menu-<key>` of its pages |
+| What a person sees | the menu roles in their login token, `resource_access.<client>.roles` |
+| Who changed what | `admin_audit_log`, action `ROLE_MENUS_UPDATED` with `{ menuKeys }` |
 
-> **Simplified from the PRD.** The PRD's `type` (`NAV`/`DETAIL`) and `parent_id` columns are dropped.
-> They modeled sidebar-vs-drill-down screens as a tree, but that distinction isn't required by this
-> module's stated goal (role-based sidebar visibility, PRD §2) or any of its six scenarios — and real
-> UAT evidence shows at least one of the PRD's two intended `DETAIL` entries (`Protocol Analytics`)
-> isn't an independently-routable screen at all (it's a dropdown-filtered view on the same `/compliance`
-> page). Flagged to the PRD owner as a deviation from B-02/B-21/B-41/F-13, not a silent change.
+The pages (key → console, label, path, icon): `dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`,
+`ingestion` (console `INSIGHTS`, `cce-insights-ui`) and `admin-users`, `admin-roles`, `admin-menus`, `admin-protocols`
+(console `ADMIN`, this console's own tabs) — the full table is in [api-reference.md → Menus](api-reference.md#menus). The
+PRD's `NAV`/`DETAIL` type and `parent_id` were never kept: a flat list, no nesting.
 
-| Column | Type | Nullable | Default | Description |
-|---|---|---|---|---|
-| `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
-| `menu_key` | `VARCHAR(100)` | No | — | Stable identifier, unique. Rows come from migrations; the API no longer creates them |
-| `label` | `VARCHAR(150)` | No | — | Display text |
-| `path` | `VARCHAR(255)` | No | — | Route path in the console |
-| `icon` | `VARCHAR(100)` | Yes | — | Icon identifier (console-specific, e.g. a Heroicons outline name such as `ChartBarIcon`). Stored and returned by `GET /me/menus` / `GET /menus` for any console to draw. As of Milestone 9c (the `cce-admin-ui` icons PR) `cce-admin-ui` draws a curated set of Heroicons (sidebar, Menus table and form); since Milestone 10 `cce-insights-ui` draws it in its sidebar too (an unknown name draws a blank of the same size) |
-| `console` | `VARCHAR(20)` | No | `'INSIGHTS'` | Which console shows it: `INSIGHTS` (`cce-insights-ui`) or `ADMIN` (this console's own tabs). `CHECK` constraint `ck_menus_console`. Added by V4 |
-| `sort_order` | `INTEGER` | No | `0` | Position among the menus **of the same `console`**, ascending. `PUT /menus/order` (the Menus screen's drag-and-drop) renumbers a console to `1..n`; Equal values fall back to `label` |
-| `is_active` | `BOOLEAN` | No | `true` | Inactive menus are excluded from `GET /me/menus` (B-21) |
-| `created_at` | `TIMESTAMPTZ` | No | `now()` | — |
-| `updated_at` | `TIMESTAMPTZ` | No | `now()` | — |
-
-**Constraints:**
-- `PK`: `id`
-- `UNIQUE`: `menu_key`
-- `CHECK` `ck_menus_console`: `console IN ('INSIGHTS', 'ADMIN')` (V4)
-
-**Indexes:**
-| Index | Columns | Purpose |
-|---|---|---|
-| `idx_menus_active` | `is_active` | Filtering inactive rows |
-| `idx_menus_console` | `console` | Per-console menu lookups (V4) |
-
-**No longer used by the API (improve/keycloak-menus phase 3).** The page list is fixed in code (`MenuCatalog`,
-`GET /menus`), and nothing edits this table any more; it is read only by the one-time startup copy into Keycloak, which
-maps `menu_key` to the menu role `menu-<menu_key>`. The rest of this section describes the table as it was used before.
-
-The catalog was **edit-only** (Milestone 9 follow-up): the API had no create or delete, so rows are added only by a
-migration, together with the page they point to. Deleting a row by hand still cascades to its `role_menus` rows
-(`ON DELETE CASCADE`), but that is a database operation, not an API one. **Business rules, not database constraints**
-(`MenuService`): a menu's `menu_key` never changes; the four `ADMIN` entries cannot be deactivated or have their `path`
-changed (`409 ADMIN_MENU_PROTECTED`) — the admin console's own sidebar is built from them. Deactivating
-(`is_active = false`) keeps the `role_menus` rows.
-
----
-
-### 1.4 `role_menus` — Role → Menu Assignment
-
-Soft control (architecture-overview.md §2): which menus a role's sidebar shows.
-
-**Replaced by Keycloak composite roles (improve/keycloak-menus phase 3).** `PUT /roles/:id/menus` now writes the role's
-menus into Keycloak (the role contains the client roles `menu-<key>`), and `GET /roles/:id/menus` and `GET /me/menus` read
-them from there. At startup, the first time only — while `SUPER_ADMIN` holds no menu role in Keycloak yet — the service
-copies each role's rows from this table into Keycloak (`MenuRoleProvisioner`). It never writes this table and never
-copies again, so a later change made in the admin console is not overwritten. Phase 5 drops the table.
-
-| Column | Type | Nullable | Default | Description |
-|---|---|---|---|---|
-| `role_id` | `UUID` | No | — | FK → `roles.id`, `ON DELETE CASCADE` |
-| `menu_id` | `UUID` | No | — | FK → `menus.id`, `ON DELETE CASCADE` |
-| `created_at` | `TIMESTAMPTZ` | No | `now()` | — |
-
-**Constraints:**
-- `PK`: `(role_id, menu_id)` — composite, prevents duplicate assignment
+**Business rules** (`RoleService`, not database constraints): `SUPER_ADMIN` always holds every page (a page added in a release is
+given to it at startup), and the Users, Roles and Menus tabs can only be held by `SUPER_ADMIN`. Deleting a role deletes its Keycloak
+role and with it its menus.
 
 ---
 
@@ -277,7 +228,7 @@ exhaustive — any future mutating endpoint needs its own value here.
 | `ROLE_CREATED` | `POST /roles` |
 | `ROLE_UPDATED` | `PUT /roles/:id` |
 | `ROLE_DELETED` | `DELETE /roles/:id` |
-| `ROLE_MENUS_UPDATED` | `PUT /roles/:id/menus` (B-41). `before` / `after` are `{ menuKeys }` since the menus moved to Keycloak (improve/keycloak-menus phase 3); older rows have `{ menuIds }` (ids of `menus` rows) |
+| `ROLE_MENUS_UPDATED` | `PUT /roles/:id/menus` (B-41). `before` / `after` are `{ menuKeys }` since the menus moved to Keycloak (improve/keycloak-menus); older rows have `{ menuIds }` (ids of the dropped `menus` table) |
 | `ROLE_PERMISSIONS_UPDATED` | `PUT /roles/:id/permissions` (B-42) |
 | `MENU_UPDATED` | Written by `PUT /menus/:id` (B-44) until the page list became fixed in code (improve/keycloak-menus phase 3); no longer produced. Likewise `MENU_CREATED` / `MENU_DELETED` from earlier releases. Old rows stay in the log |
 | `MENU_ORDER_UPDATED` | Written by `PUT /menus/order` until phase 3; no longer produced. `entity_id` is the console (`INSIGHTS` / `ADMIN`); `before` / `after` are `{ console, menuIds }` in the old and new order |
@@ -292,13 +243,14 @@ Applied in order to `ccedb`'s `public` schema, ledger `flyway_schema_history_adm
 | Version | File | Covers |
 |---|---|---|
 | V1 | `V1__create_admin_service_schema.sql` | The PRD's six tables: `roles`, `menus`, `role_menus`, `admin_audit_log` (§1.2–1.4, §1.7) and `users`, `user_roles` (removed again by V8). Does **not** touch `api_permissions` — that table already exists (§1.6) |
-| V2 | `V2__seed.sql` | The **7** real `cce-insights-ui` sidebar menus (§1.3 — Dashboard, Facilities, Compliance, Deviations, Patients, Events, Ingestion, matching `Sidebar.tsx`; the PRD's 12-menu NAV/DETAIL model is not used), the `SUPER_ADMIN` system role (§1.2) linked to all 7, and 7 bootstrap `api_permissions` rows (`permission_name = 'SUPER_ADMIN'`, category `Admin`: `GET /admin/v1/me`, `GET /admin/v1/me/menus`, and `GET/POST/PUT/PATCH/DELETE /admin/v1/**`) — inserted as rows into the existing table, not a schema change. Idempotent (`ON CONFLICT` / `WHERE NOT EXISTS`). Seeds **no named admin account** — the first `SUPER_ADMIN` is provisioned per environment by `scripts/bootstrap-admin.sh` (see [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet)) |
+| V2 | `V2__seed.sql` | (`menus`, `role_menus` below are dropped by V9.) The **7** real `cce-insights-ui` sidebar menus (§1.3 — Dashboard, Facilities, Compliance, Deviations, Patients, Events, Ingestion, matching `Sidebar.tsx`; the PRD's 12-menu NAV/DETAIL model is not used), the `SUPER_ADMIN` system role (§1.2) linked to all 7, and 7 bootstrap `api_permissions` rows (`permission_name = 'SUPER_ADMIN'`, category `Admin`: `GET /admin/v1/me`, `GET /admin/v1/me/menus`, and `GET/POST/PUT/PATCH/DELETE /admin/v1/**`) — inserted as rows into the existing table, not a schema change. Idempotent (`ON CONFLICT` / `WHERE NOT EXISTS`). Seeds **no named admin account** — the first `SUPER_ADMIN` is provisioned per environment by `scripts/bootstrap-admin.sh` (see [architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet)) |
 | V3 | `V3__users_system_flag.sql` | Added `users.is_system`. Gone with the table (V8); a system account is now the Keycloak attribute `cce_system` (§1.1) |
 | V4 | `V4__console_menus.sql` | Adds `menus.console` (`VARCHAR(20) NOT NULL DEFAULT 'INSIGHTS'`, `CHECK` in `INSIGHTS`/`ADMIN`, indexed), seeds the four `ADMIN` menu entries and links them to `SUPER_ADMIN` (§1.3). The 7 existing menus take the default. Idempotent. |
 | V5 | `V5__seed_super_admin_protocol_rows.sql` | `api_permissions` rows for `SUPER_ADMIN`: `GET` and `POST /v1/protocol/protocol-definitions/**` (category `Protocol`) — inserted into gateway's existing table, idempotent. Nothing else is seeded: **no `PROTOCOL_MANAGER` role** — other roles are made by a `SUPER_ADMIN`. Restart the gateway afterwards so it reloads its rules. `PUT`/`PATCH`/`DELETE` are deliberately not granted (this release has no edit or delete). |
 | V6 | `V6__audit_actor_snapshot.sql` | `admin_audit_log.actor_keycloak_id`, `actor_username` (§1.7); backfilled `actor_username` from `users` |
 | V7 | `V7__audit_actor_no_users_link.sql` | Drops the foreign key `admin_audit_log_actor_id_fkey`, so an audit row's actor is a Keycloak id, not a row of `users` |
 | V8 | `V8__drop_users_tables.sql` | Drops `user_roles` and `users` (`IF EXISTS`): people and role assignments live only in Keycloak (§1.1, §1.5). On a new database V1 creates them and V8 removes them straight away |
+| V9 | `V9__drop_menu_tables.sql` | Drops `role_menus` and `menus` (`IF EXISTS`): the menus live in Keycloak and in code (§1.3). **Run the phase-3 version, which copies `role_menus` into Keycloak at startup, once before this one** — see [deployment-guide.md](deployment-guide.md#moving-the-menus-into-keycloak-improvekeycloak-menus) |
 
 `pgcrypto` must be enabled in V1 before any `gen_random_uuid()` default is used — check first whether
 another service sharing `ccedb` has already enabled it.

@@ -90,7 +90,7 @@ flowchart LR
 
     AUI -- "1. PKCE login" --> KC
     AUI -- "2. Bearer /admin/v1/**" --> GW
-    IUI -- "GET /me/menus" --> GW
+    IUI -- "PKCE login (menus ride in the token)" --> KC
     GW -- "3. proxy" --> AS
     AS -- "Keycloak Admin API" --> KC
     AS -- "JPA r/w" --> PG
@@ -205,8 +205,8 @@ Two decisions, confirmed together:
 Verified directly against a live dev `ccedb` instance: `api_permissions` already sits there, in
 `public`, alongside `protocol_definition`, `deviation`, `facility`, `matcher_event_log`, and every
 other service's tables — each with its own `flyway_schema_history_<service>` ledger (e.g.
-`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's four tables
-(`roles`, `menus`, `role_menus`, `admin_audit_log`) follow the same convention: they
+`flyway_schema_history_protocol`, `_compliance`, `_scheduler`). This service's two tables
+(`roles`, `admin_audit_log`) follow the same convention: they
 go into `ccedb`'s `public` schema, with their own `flyway_schema_history_admin` ledger — **not** a
 new database, and not a dedicated schema either, since no other service in this platform namespaces
 its tables that way.
@@ -256,17 +256,16 @@ Two bootstrap problems are listed as risks in the PRD (§12) without an owner:
   `/admin/v1/**`, before anyone can use `cce-admin-ui` at all. This can't be created through the UI
   it gates — it has to be seeded (Flyway `V2__seed.sql`, per milestone B1/B2) or provisioned by a
   one-off script per environment.
-- **Every console user's `GET /admin/v1/me/menus` permission row.** Without a permission row for that
-  exact endpoint, no role can load a sidebar in any console, including `cce-insights-ui`'s future
-  integration. This should be seeded alongside the `SUPER_ADMIN` bootstrap, not left to be discovered
-  per environment.
+- **Every console user's `GET /admin/v1/me` permission row** (the admin console calls it for the signed-in person's roles).
+  Menus need no row any more: they come from the login token (§9.13). This should be seeded alongside the `SUPER_ADMIN`
+  bootstrap, not left to be discovered per environment.
 
 **Resolved (Milestone 2):** both are handled by a split, matching `cce-insights-service`'s
 `onboard-insights-user.sh` pattern.
 
-- **Migration-seeded (`V2__seed.sql`)** — the `SUPER_ADMIN` role, the 7 menus, the `role_menus` links,
-  and the `api_permissions` rows (including the exact `GET /admin/v1/me` and `GET /admin/v1/me/menus`
-  rows). Reference data, identical in every environment, no personal data.
+- **Migration-seeded (`V2__seed.sql`)** — the `SUPER_ADMIN` role, (the 7 menus and their `role_menus` links — dropped again by V9;
+  the menus now live in Keycloak, §9.13), and the `api_permissions` rows (including the exact `GET /admin/v1/me` and
+  `GET /admin/v1/me/menus` rows; the second is no longer used). Reference data, identical in every environment, no personal data.
 - **Per-environment script (`scripts/bootstrap-admin.sh [email]`)** — the first `SUPER_ADMIN`
   *account*: creates the `SUPER_ADMIN` role in Keycloak if it is missing (in the pocket `JWT_ROLES_CLAIM_PATH` names), assigns it to an
   existing Keycloak user, enables the user and sets the Keycloak attribute `cce_system=true` so the console treats it as a read-only system account (Milestone 6: otherwise any other
@@ -289,7 +288,7 @@ they came up during this review:
 
 ### 9.6 Authorization is enforced at the gateway, not in this service
 
-> **Superseded by Milestone 7 (built)** — the service now enforces roles itself (everything but `/me`, `/me/menus` and health needs `SUPER_ADMIN`, on the roles Keycloak holds for the caller); see [§9.9](#99-milestones-78--role-aware-console-and-protocol-management). What follows describes the behaviour **before** Milestone 7 and is kept for the reasoning; the gateway rows are still the first layer.
+> **Superseded by Milestone 7 (built)** — the service now enforces roles itself (everything but `/me` and health needs `SUPER_ADMIN`, on the roles Keycloak holds for the caller); see [§9.9](#99-milestones-78--role-aware-console-and-protocol-management). What follows describes the behaviour **before** Milestone 7 and is kept for the reasoning; the gateway rows are still the first layer.
 
 Every `/admin/v1/**` endpoint in this service requires a valid JWT and a local `ACTIVE` user — nothing
 more. *Which role may call which endpoint* is enforced by `gateway-service` against `api_permissions`
@@ -361,7 +360,7 @@ service and seeded a `PROTOCOL_MANAGER` role)
 3. **v1 = list, view, upload, retire.** Not delete, not rebuild-index, not action definitions.
 4. **The admin console's tabs become menu entries.** `menus.console` distinguishes `INSIGHTS` from `ADMIN`
    entries (Users, Roles, Menus, Protocols); `cce-admin-ui` builds its sidebar from
-   `GET /me/menus?console=ADMIN`. **This reverses the earlier F-03 decision** that the admin sidebar is
+   its login token (originally from `GET /me/menus?console=ADMIN`, removed in §9.13). **This reverses the earlier F-03 decision** that the admin sidebar is
    static: a link a user can't use is no longer shown. Menus stay the *soft* control; permission rows and
    the checks below stay the *hard* one.
 5. **Authorization in this service**, closing §9.6:
@@ -369,7 +368,7 @@ service and seeded a `PROTOCOL_MANAGER` role)
 | Endpoints | Required |
 |---|---|
 | `/admin/v1/health`, Swagger | none |
-| `/admin/v1/me`, `/admin/v1/me/menus` | any signed-in user enabled in Keycloak |
+| `/admin/v1/me` | any signed-in user enabled in Keycloak |
 | everything else under `/admin/v1/**` (users, roles, menus, permissions) | `SUPER_ADMIN` |
 
    The check reads the roles **Keycloak holds for the caller** (read on every request), not the token's role claim. Two reasons:
@@ -413,10 +412,9 @@ Roles screens:
 
 1. Create the role (any name).
 2. **Menus tab:** tick **Protocols**.
-3. **Permissions tab:** add four rows —
-   `GET /admin/v1/me`, `GET /admin/v1/me/menus` (without these the gateway blocks the sidebar from loading
-   for that role in a gateway-fronted environment; the local dev server skips the gateway, so the omission
-   only shows up in production) and `GET`, `POST /v1/protocol/protocol-definitions/**` (retire is a
+3. **Permissions tab:** add three rows —
+   `GET /admin/v1/me` (without it the gateway blocks the console's profile call for that role in a gateway-fronted
+   environment; the local dev server skips the gateway, so the omission only shows up in production) and `GET`, `POST /v1/protocol/protocol-definitions/**` (retire is a
    `POST`, so it is covered). Saving creates the role in Keycloak; the gateway reads the rows after its next restart.
 4. Map the role to users.
 
@@ -448,20 +446,19 @@ requests. Only the mailbox credentials need to stay valid.
 
 ### 9.11 Milestone 10 — role-aware Insights sidebar
 
-> **Built.** The code is in the `cce-insights-ui` repository; nothing in this service changed for it.
+> **Built, then changed.** The code is in the `cce-insights-ui` repository. Milestone 10 first drew the sidebar from
+> `GET /admin/v1/me/menus`; since improve/keycloak-menus (§9.13) it draws it from the login token instead.
 
-`cce-insights-ui` is the second consumer of the menu catalog (after `cce-admin-ui`), so what an admin ticks on a role's Menus tab decides what Insights shows:
+`cce-insights-ui` is a consumer of the menus, so what an admin ticks on a role's Menus tab decides what Insights shows:
 
 1. The user signs in to Insights through Keycloak (the login already exists; it is off only in local development).
-2. Insights calls `GET /admin/v1/me/menus?console=INSIGHTS` with that token, through the gateway (`/admin/**` is routed to this service).
-3. The sidebar is drawn from the answer (labels, saved icons, saved order) and a page the user has no menu for redirects to their first allowed one. This is the *soft* control: the data endpoints behind Insights are still protected by gateway permission rows.
+2. The access token carries the person's menu roles (`resource_access.cce-insights-ui.roles`, `menu-<key>`), because their console roles contain them (§9.13). Insights keeps no call to this service for menus.
+3. The sidebar is drawn from those keys (fixed labels, icons and order in Insights' code) and a page the user has no menu for redirects to their first allowed one. This is the *soft* control: the data endpoints behind Insights are still protected by gateway permission rows.
 
 **What this relies on, and where it can go wrong**
 - The caller must be an enabled Keycloak user. People onboarded outside this console are fine: they get the menus of the console roles Keycloak gives them (none → "No access").
-- Roles are read from Keycloak on every call, not from the token, so a role change shows on the next call; the gateway, which guards the data calls, still uses the token's roles until it refreshes.
-- Every role that should use Insights needs the two gateway rows `GET /admin/v1/me` and `GET /admin/v1/me/menus` (the same rows a custom role needs for this console).
-- The deployment must route `/admin/**` from the Insights origin to the gateway (Q5), and the gateway's `ALLOWED_ORIGINS` must list the Insights origin.
-- Menu paths in the catalog are the paths Insights routes on; an `INSIGHTS` menu whose path Insights has no page for is simply not shown there.
+- A menu change reaches the sidebar at the token's next refresh (about 5 minutes with the 300 s access token, immediately when the tab regains focus or after signing in again). The gateway, which guards the data calls, uses the same token, so the sidebar and what the person may call never disagree.
+- Menu paths in the fixed list are the paths Insights routes on.
 
 ### 9.12 Keycloak is the source of truth for people (improve/keycloak-users)
 
@@ -475,17 +472,12 @@ Keycloak directly on each request, so changes apply on the next click. gateway-s
 
 ### 9.13 Menus come from the login token (improve/keycloak-menus)
 
-**Phase 3 built on branch `improve/keycloak-menus-03-menu-roles` (not merged).** Which pages a role may see moves from
-the `role_menus` / `menus` tables into Keycloak; full design, behaviour changes and phases:
+**Built on stacked branches `improve/keycloak-menus-02…05` (not merged).** Which pages a role may see moved from the
+`role_menus` / `menus` tables into Keycloak, and Flyway V9 drops both tables; full design, behaviour changes and phases:
 [design-keycloak-menus.md](design-keycloak-menus.md).
 
-- The page list is fixed in code (`MenuCatalog`: key, console, label, path, icon, order); `GET /menus` is read-only.
-- Each page is a Keycloak client role `menu-<key>` on its console's client (`cce-insights-ui`, `cce-admin-ui`). A console
-  role **contains** the menu roles of its pages (a composite role), so Keycloak puts them in the token of everyone holding
-  it (`resource_access.<client>.roles`).
-- `PUT /roles/:id/menus` (menu keys) adds/removes those composites, each paired with its reversal (`MenuRoles`);
-  `GET /roles/:id/menus` and `GET /me/menus` read them.
-- At startup `MenuRoleProvisioner` creates missing menu roles, copies `role_menus` into Keycloak the first time only,
-  and gives SUPER_ADMIN every page (best effort; a failure is logged and retried at the next start).
-- Next phases: the consoles read the menu keys from the token (4); `/me/menus` and the two tables go (5).
-
+- The page list is fixed in code (`MenuCatalog`: key, console, label, path, icon, order); `GET /menus` is read-only. Each console keeps its own copy of label, icon and order.
+- Each page is a Keycloak client role `menu-<key>` on its console's client (`cce-insights-ui`, `cce-admin-ui`). A console role **contains** the menu roles of its pages (a composite role), so Keycloak puts them in the token of everyone holding it (`resource_access.<client>.roles`).
+- `PUT /roles/:id/menus` (menu keys) adds/removes those composites, each paired with its reversal (`MenuRoles`); `GET /roles/:id/menus` reads them. There is no `GET /me/menus` any more.
+- At startup `MenuRoleProvisioner` creates missing menu roles and gives `SUPER_ADMIN` every page (best effort; a failure is logged and retried at the next start). The one-time copy of `role_menus` into Keycloak was done by the phase-3 version, which must run once before V9 ([deployment-guide.md](deployment-guide.md#moving-the-menus-into-keycloak-improvekeycloak-menus)).
+- The realm's access token lifespan is 300 s (was 12 h), so a change reaches a token within about 5 minutes and the gateway stops trusting a removed role or disabled account just as fast.
