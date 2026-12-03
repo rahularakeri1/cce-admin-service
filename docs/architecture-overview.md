@@ -71,7 +71,7 @@ role, per `JWT_ROLES_CLAIM_PATH`), and as `api_permissions.permission_name`. Tha
 | Password reset / required actions | `cce-admin-service` |
 
 `cce-admin-service` creates and deletes the role definition in Keycloak itself, and writes the `api_permissions` rows
-that gateway-service reads at startup. It does **not** call gateway-service's sync endpoint any more: that endpoint
+that gateway-service reads at startup and then every 15 s (an older build only at startup, see [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)). It does **not** call gateway-service's sync endpoint any more: that endpoint
 deletes every Keycloak role without `api_permissions` rows, including the ones this service creates
 (see [design-keycloak-users.md](design-keycloak-users.md)).
 
@@ -94,7 +94,7 @@ flowchart LR
     GW -- "3. proxy" --> AS
     AS -- "Keycloak Admin API as a service account:<br/>users, role assignments, roles,<br/>menu roles, invite and reset emails" --> KC
     AS -- "reads and writes<br/>admin_audit_log, api_permissions" --> PG
-    GW -. "R2DBC reads api_permissions<br/>(at startup only)" .-> PG
+    GW -. "R2DBC reads api_permissions<br/>(at startup, then every 15 s)" .-> PG
 ```
 
 **In Postgres** this service touches two tables: `admin_audit_log` (insert only, one row per change) and `api_permissions` (read, and replace a role's rows; `gateway-service` owns the table). Nothing else.
@@ -155,7 +155,7 @@ sequenceDiagram
 
     C->>GW: Bearer <JWT>, /admin/v1/...
     GW->>GW: validate JWT (JWKS, iss, aud, exp)
-    GW->>GW: role in JWT allowed for (method, path)? (rules from api_permissions, loaded at startup)
+    GW->>GW: role in JWT allowed for (method, path)? (rules from api_permissions, loaded at startup and refreshed every 15 s)
     alt not allowed
         GW-->>C: 403 (gateway-level)
     else allowed

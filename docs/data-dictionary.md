@@ -122,8 +122,8 @@ Who holds which role is recorded only in Keycloak's role mappings, in the pocket
 ### 1.6 `api_permissions` — Gateway Authorization Rules
 
 One `(HTTP method, URI pattern)` rule a role may call. Hard control (architecture-overview.md §2):
-`gateway-service` reads this table directly via R2DBC **once, when it starts**, and keeps the rules in memory (a changed rule
-reaches it after its next restart). **This service does
+`gateway-service` reads this table directly via R2DBC **when it starts and then every 15 s** (`PERMISSIONS_REFRESH_INTERVAL_MS`), and keeps the rules in memory (a changed rule
+reaches every replica within that interval; a build without the refresh timer, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1), only after its next restart). **This service does
 not own this table's shape** — `gateway-service` does, via its own migration
 (`DATABASE_PERMISSIONS_MIGRATION.md`). Columns below mirror that existing contract; do not add or
 rename columns here without checking against it first (PRD §5 "Fixed constraints you cannot change").
@@ -156,8 +156,8 @@ reads/writes rows into it, same as `gateway-service` does.**
 `PUT /roles/:id/permissions` replaces the full set for a role, then makes sure the role exists in Keycloak
 (this service creates it itself; `gateway-service`'s sync is no longer called — B-42, B-43). A Keycloak
 failure leaves the DB change in place and returns `502 KEYCLOAK_SYNC_FAILED` — see
-[architecture-overview.md §7](architecture-overview.md#7-consistency-model). `gateway-service` loads this
-table at startup, so a changed rule reaches it after its next restart.
+[architecture-overview.md §7](architecture-overview.md#7-consistency-model). `gateway-service` re-reads this
+table every 15 s ([gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so a changed rule reaches every replica within that interval; an older build loads it only at startup and needs a restart.
 
 ---
 

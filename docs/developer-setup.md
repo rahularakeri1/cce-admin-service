@@ -183,8 +183,8 @@ cd ../cce-protocol-service && SERVER_PORT=8091 ./gradlew bootRun
 `PROTOCOL_SERVICE_URI` overrides where the route points. The script also sets the gateway's `ALLOWED_ORIGINS` to
 `http://localhost:3000,http://localhost:3002` (override with the env var): a browser sends `Origin` on every `POST`,
 and without the admin UI's `:3002` in that list upload and retire fail with an empty `403` while list and detail
-still work. After V5 has run (start this service once), **restart the
-gateway** so it reloads its rules and `SUPER_ADMIN` can use the protocol calls. Testing upload: `emr-service-protocol.json` is
+still work. After V5 has run (start this service once), the gateway picks up the new rules within 15 s ([gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1); on an older build **restart the
+gateway**) so `SUPER_ADMIN` can use the protocol calls. Testing upload: `emr-service-protocol.json` is
 usually already loaded locally, so upload a **copy with a different `version`** (and only retire that copy:
 retiring the real one stops it matching events).
 
