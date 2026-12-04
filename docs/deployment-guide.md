@@ -1,171 +1,192 @@
 # Deployment Guide — Admin Service
 
-Design-stage. Both `cce-admin-service` and `cce-admin-ui` are new deployables; nothing below has been
-run in a real environment yet.
+How to deploy `cce-admin-service` (and the console that uses it, `cce-admin-ui`) to an environment.
 
 ## Images
 
-| Component | Build | Runtime | Port |
-|---|---|---|---|
-| `cce-admin-service` | Multi-stage Maven build | JRE image | `8085` |
-| `cce-admin-ui` | `node:20-alpine` build → static assets | `caddy:2-alpine` | `3002` |
+| Component | Build | Port |
+|---|---|---|
+| `cce-admin-service` | `mvn package` → `target/cce-admin-service-0.1.0-SNAPSHOT.jar` (Spring Boot 3.3.5, Java 21), run with `java -jar` | `8085` |
+| `cce-admin-ui` | `npm run build` (`tsc -b` then Vite) → static assets | `3002` in dev |
 
-`cce-admin-ui`'s `VITE_*` values are baked in at build time (developer-setup.md §3), so — like
-`cce-insights-ui` — **each environment needs its own image build**, not a shared image with
-runtime-injected config.
+This repository has no Dockerfile; the container image is built by the platform's own pipeline.
+
+`cce-admin-ui`'s `VITE_*` values are baked in at build time ([developer-setup.md §3](developer-setup.md#3-frontend--cce-admin-ui)),
+so each environment needs its own UI build, not one shared image with config injected at runtime.
 
 ## Network
 
-In every non-local environment, both apps reach `cce-admin-service` only through `gateway-service`;
-the service itself is not internet-facing (PRD §9 Non-functional — Network). Do not expose port
-`8085` directly outside the cluster/VM network `gateway-service` also sits on.
+Outside local development, both consoles reach `cce-admin-service` only through `gateway-service`. The service is not
+internet-facing: do not expose port `8085` outside the network the gateway sits on.
 
-## Protocol management (Milestone 8)
+Endpoints that are open without a token: `GET /admin/v1/health` (for monitoring) and the API docs at `/swagger-ui.html` and
+`/v3/api-docs`.
 
-The Protocols page calls `cce-protocol-service` through the gateway, so a deployment needs: (1) a gateway route
-for `/v1/protocol/**` to the protocol service with the JWT filter (the local script adds it; check the real
-environment has it); (2) the gateway loading `SUPER_ADMIN`'s protocol rows after V5 (a gateway with the refresh timer, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1), picks them up within 15 s; an older build reads `api_permissions` only at startup and needs a restart); (3) the
-admin UI's origin in the gateway's `ALLOWED_ORIGINS` (CORS). This is **required, not optional**, and it also applies
-behind a same-origin proxy such as the Vite dev server: a browser sends an `Origin` header on every `POST`, and
-the gateway refuses an origin that isn't listed with an **empty `403` before any permission check**. The trap is that
-`GET`s keep working (browsers omit `Origin` on same-origin `GET`s), so the Protocols list and detail open fine while
-upload and retire fail — and a `curl` without `Origin` works too. Check with
-`curl -i -X POST -H "Origin: <the UI's origin>" -H "Authorization: Bearer <token>" <gateway>/v1/protocol/protocol-definitions`:
-an empty `403` means the origin is missing.
-`cce-protocol-service` itself is unchanged and, like every service behind the gateway, does not check tokens —
-keep it unreachable except through the gateway (open question Q2).
+<a id="protocol-management-milestone-8"></a>
 
-## Config parity with gateway-service
+## Protocol management
 
-> `JWT_ROLES_CLAIM_PATH` must be set to the same value here and on gateway-service — it decides where this service reads and writes roles (`realm_access.roles` → realm roles; `resource_access.<client>.roles` → client roles on that client; any other shape refuses to start). See [design-keycloak-users.md](design-keycloak-users.md).
+The console's Protocols page calls `cce-protocol-service` through the gateway, with the user's own token. A deployment needs:
 
-`JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ROLES_CLAIM_PATH` must match `gateway-service`'s configuration for
-the same realm (PRD §9). A mismatch here means this service and the gateway disagree about who a
-caller is even though both validated the same token successfully — confirm these three values first
-whenever standing up a new environment, and see
-[architecture-overview.md §9.2](architecture-overview.md#92-role-claim-path--confirm-before-keycloak-provisioning)
-for why `JWT_ROLES_CLAIM_PATH` specifically needs a live check, not just copying the default.
+1. **A gateway route** for `/v1/protocol/**` to the protocol service, with the JWT filter. `scripts/run-gateway-local.sh` adds it
+   locally; check the real environment has it.
+2. **`SUPER_ADMIN`'s protocol rows** in `api_permissions`. Flyway V5 inserts them; the gateway picks them up within its refresh
+   interval (see [Gateway reload](#gateway-reload)).
+3. **The admin UI's origin in the gateway's `ALLOWED_ORIGINS`** (CORS). This is required, also behind a same-origin proxy such as
+   the Vite dev server. A browser sends an `Origin` header on every `POST`, and the gateway refuses an unlisted origin with an
+   empty `403` before any permission check. `GET`s keep working (browsers omit `Origin` on same-origin `GET`s), so the list and
+   detail pages open while upload and retire fail. Check with:
 
-## Keycloak Admin API and invitation email
+   ```bash
+   curl -i -X POST -H "Origin: <the UI's origin>" -H "Authorization: Bearer <token>" <gateway>/v1/protocol/protocol-definitions
+   ```
 
-> Run `python3 -I scripts/setup-realm-attributes.py` once per environment, **before** starting the service (needs a Keycloak admin login; idempotent) — it declares the admin-only user attributes `facility_scope`, `cce_system` (values `true`/`false` only), `cce_invite_sent_at`, `cce_reset_sent_at`, creates the client scope `cce-profile` with the `facility_scope` mapper and adds it as a default scope of `cce-insights-ui` and `cce-admin-ui`. Keycloak is the only place people live, so the attributes are **required**: Keycloak refuses undeclared attributes, and creating a person with a facility scope fails (`502`, the half-created account is removed) without them. The service-account client `cce-admin-service` needs these `realm-management` roles: `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus **`manage-realm`** when roles are realm roles (`JWT_ROLES_CLAIM_PATH=realm_access.roles`); with client roles on `gateway-service` `manage-clients` is the one for creating roles. After changing the service account's roles, **restart the service** — it keeps its access token until it expires. See [design-keycloak-users.md](design-keycloak-users.md).
+   An empty `403` means the origin is missing.
+
+`cce-protocol-service` does not check tokens itself, so keep it reachable only through the gateway.
+
+## Configuration
+
+Every setting is an environment variable read by `src/main/resources/application.yml`. The defaults are for local
+development only.
+
+### Database connection
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/ccedb` | The shared `ccedb` database (see [Database](#database)) |
+| `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `cce_user` / `cce_pass` | Local defaults; always set real values in a shared environment |
+| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so V1–V10 all run on a schema that already holds other services' tables |
+
+### Tokens (must match gateway-service)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `JWT_ISSUER` | `http://localhost:8081/realms/cce` | Issuer of the tokens; the JWKS URL is `<JWT_ISSUER>/protocol/openid-connect/certs` |
+| `JWT_ROLES_CLAIM_PATH` | `realm_access.roles` | Where roles are in the token, and where this service reads and writes roles in Keycloak |
+| `JWT_AUDIENCE` | `account` | Present in `application.yml`, but the service code does not read it: the audience is not checked |
+
+`JWT_ROLES_CLAIM_PATH` must have the same value here and on gateway-service:
+
+- `realm_access.roles` → roles are realm roles.
+- `resource_access.<client>.roles` → roles are client roles on that client (for example `resource_access.gateway-service.roles`).
+- Any other value stops the service at startup.
+
+If the two services disagree, a role assigned in the console is not the role the gateway checks, and users are refused at the
+gateway. Confirm `JWT_ISSUER` and `JWT_ROLES_CLAIM_PATH` against the gateway's configuration first when setting up a new
+environment. Background: [design-keycloak-users.md](design-keycloak-users.md) and
+[architecture-overview.md](architecture-overview.md) (role claim path).
+
+### Keycloak Admin API and invitation email
 
 | Variable | Default | Notes |
 |---|---|---|
 | `KEYCLOAK_SERVER_URL` | `http://localhost:8081` | |
-| `KEYCLOAK_TARGET_REALM` | `cce` | Realm users and roles are managed in |
-| `KEYCLOAK_ADMIN_CLIENT_ID` / `KEYCLOAK_ADMIN_CLIENT_SECRET` | `admin-cli` / *(empty)* | **Set the secret in real environments**: then a service-account client (roles above) is used via `client_credentials` |
-| `KEYCLOAK_ADMIN_REALM` / `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` | `master` / `admin` / `admin` | Password-grant fallback when no secret is set — local only, never a shared environment (B-13) |
-| `KEYCLOAK_INVITE_LIFESPAN_SECONDS` | `259200` (72 h) | Validity of the invitation link |
-| `KEYCLOAK_INVITE_CLIENT_ID` / `KEYCLOAK_INVITE_REDIRECT_URI` | `cce-admin-ui` / `http://localhost:3002/` | Where the user lands after finishing the link; the redirect must be a valid redirect URI of that client |
+| `KEYCLOAK_TARGET_REALM` | `cce` | Realm where people and roles are managed |
+| `KEYCLOAK_ADMIN_CLIENT_ID` | `admin-cli` | Set to `cce-admin-service` in a real environment |
+| `KEYCLOAK_ADMIN_CLIENT_SECRET` | *(empty)* | **Set it in every real environment.** When set, the service signs in as the client's service account (`client_credentials`) in `KEYCLOAK_TARGET_REALM` |
+| `KEYCLOAK_ADMIN_REALM` / `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` | `master` / `admin` / `admin` | Used only when no secret is set: password login as the Keycloak admin. Local development only |
+| `KEYCLOAK_INVITE_LIFESPAN_SECONDS` | `259200` (72 h) | How long the invitation link is valid |
+| `KEYCLOAK_INVITE_CLIENT_ID` / `KEYCLOAK_INVITE_REDIRECT_URI` | `cce-admin-ui` / `http://localhost:3002/` | Where the user lands after finishing the email link. The URI must be a valid redirect URI of that client |
+| `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` | `cce-insights-ui` | Client that holds the Insights pages as `menu-<key>` client roles. Must equal that console's `VITE_MENU_ROLES_CLIENT` |
+| `KEYCLOAK_ADMIN_MENU_CLIENT_ID` | `cce-admin-ui` | The same for the admin console's tabs |
+| `SPRING_PROFILES_ACTIVE` | *(unset)* | Set to `prod` in real environments: the service then refuses to start without `KEYCLOAK_ADMIN_CLIENT_SECRET`, so it can never fall back to `admin`/`admin` |
 
-> **Milestone 7:** in the `prod` Spring profile (`SPRING_PROFILES_ACTIVE=prod`) the service refuses to
-> start unless `KEYCLOAK_ADMIN_CLIENT_SECRET` is set, so it can never silently run on the `admin`/`admin` fallback.
-> Prerequisite for a Keycloak admin: a service-account client in the production `cce` realm with the user and role
-> management rights it needs.
+Never write the secret into a file in the repository; supply it from the environment's secret store.
 
-The realm itself must have **SMTP configured** (Realm settings → Email) or every invitation fails with a
-warning; this service cannot do that for you. *(Production already has it: the handover documents SMTP on the `cce`
-realm in production and UAT.)*
+### Keycloak realm setup (once per environment)
+
+1. **Realm attributes and scope.** Run `python3 -I scripts/setup-realm-attributes.py` before starting the service. It needs a
+   Keycloak admin login (env `KC`, `REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD`) and is safe to re-run. It:
+   - declares the admin-only user attributes `facility_scope`, `cce_system` (values `true`/`false` only), `cce_invite_sent_at`
+     and `cce_reset_sent_at`;
+   - creates the client scope `cce-profile` with a `facility_scope` mapper and adds it as a default scope of `cce-insights-ui`
+     and `cce-admin-ui`.
+
+   This is required. Keycloak refuses undeclared attributes, so without it creating a person with a facility scope fails
+   (`502`; the half-created account is removed).
+2. **Service-account client `cce-admin-service`** (confidential, service accounts on) with these `realm-management` roles:
+   `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus `manage-realm` when roles are realm roles
+   (`JWT_ROLES_CLAIM_PATH=realm_access.roles`). `manage-clients` also lets it create the `menu-<key>` client roles on the two
+   console clients. After changing these roles, restart the service: it keeps its access token until it expires.
+3. **Access token lifespan** (Realm settings → Tokens, `accessTokenLifespan`). A role's pages are in the login token, so a change
+   reaches a user when their token is renewed, and a token already issued stays valid at the gateway until it expires. The demo
+   realm uses 12 hours. A few minutes (for example `300`) makes changes and deactivation apply sooner, at the cost of more
+   refresh traffic. Check the console clients keep *Full scope allowed* (the default), so the token carries the menu roles.
+4. **SMTP** (Realm settings → Email). Keycloak sends the invitation and password-reset emails itself. Without SMTP every
+   invitation fails with a warning; this service cannot configure it for you.
 
 ## Gateway reload
 
-This service does not call gateway-service (its old `GATEWAY_URL` / `GATEWAY_SYNC_TIMEOUT_SECONDS` settings are gone): it creates
-roles in Keycloak itself. gateway-service re-reads `api_permissions` on a timer (default 15 s, `PERMISSIONS_REFRESH_INTERVAL_MS`, from [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)), so a saved
-role's permissions reach **every replica within that interval, with no restart**. A gateway build without the timer loads them only at startup
-and must be restarted (every pod) after saving permissions.
+This service never calls gateway-service. Saving a role's permissions writes the `api_permissions` rows and creates the role in
+Keycloak. gateway-service re-reads `api_permissions` on a timer in every replica (`PERMISSIONS_REFRESH_INTERVAL_MS`, default
+15000 ms, minimum 1000), so a change takes effect within that interval with no restart. With `PERMISSIONS_REFRESH_ENABLED=false`
+the gateway loads the rules only once at startup.
 
 ## CI
 
-Jenkins CI (per PRD §6). Definition of done per PRD §11 — required before merge, not just before
-deploy:
-- `npm run build` / `npm run lint` / `mvn verify` pass.
-- No secrets, `.env` files, or local Keycloak exports committed.
-- Tests cover the happy path and at least one error code per endpoint/screen touched that PR.
+Jenkins CI. Required before merge, not only before deploy:
+
+- `mvn verify` (service) and `npm run build` / `npm run lint` (UI) pass.
+- No secrets, `.env` files or Keycloak exports committed.
+- Tests cover the happy path and at least one error code per endpoint or screen touched.
 
 ## Database
 
-`ccedb`, `public` schema — the same shared database/schema every other CCE service already deploys
-into, confirmed against the real dev instance (not the separate `admin_service` database the PRD's
-diagram shows — see
-[architecture-overview.md §9.1](../docs/architecture-overview.md#91-schema-target-and-api_permissionsid-type--resolved)).
-This service's own `flyway_schema_history_admin` ledger tracks only the table it owns (`admin_audit_log`); it does
-not migrate `api_permissions`, which `gateway-service` already owns in the same schema. Deploying this
-service therefore needs the **same** `POSTGRES_HOST`/`POSTGRES_PORT`/`POSTGRES_DB` (`ccedb`) config
-every other service already gets from the shared `cce-config` ConfigMap — no new database
-provisioning step.
+Database `ccedb`, schema `public`: the same database and schema every other CCE service uses, not a separate one. Point
+`DATABASE_URL` at it; there is no new database to provision.
+
+Flyway runs at startup and keeps its own history in `flyway_schema_history_admin`. After V10 this service uses only two tables:
+
+- `api_permissions`: owned by gateway-service (this service never creates or alters it); this service writes its rows.
+- `admin_audit_log`: owned by this service.
+
+People, roles and which pages a role sees all live in Keycloak. Details and the list of migrations:
+[data-dictionary.md](data-dictionary.md#5-migrations). V1 runs `CREATE EXTENSION IF NOT EXISTS pgcrypto`, so unless the
+extension already exists the database user needs the right to create it.
 
 ## First deploy to a new environment
 
-Order matters because of the bootstrap gap noted in
-[architecture-overview.md §9.4](architecture-overview.md#94-bootstrap-sequencing--no-concrete-owner-yet) —
-there is no UI path to create the first admin:
+There is no UI path to create the first admin, so the order matters:
 
-1. Prepare the realm: `python3 -I scripts/setup-realm-attributes.py` (attributes, `cce-profile` scope) and the service-account client `cce-admin-service` with the roles above; `JWT_ROLES_CLAIM_PATH` set identically here and on gateway-service.
-2. Start the service; Flyway runs `V1`–`V9` (schema, seed — menus, `SUPER_ADMIN` role, bootstrap `api_permissions`
-   rows for `/admin/v1/**` and `/admin/v1/me` — and the audit changes; V8 removes the PRD's `users` / `user_roles` tables that V1 creates, V9 removes `menus` / `role_menus`).
-   On startup the service also creates the menu roles `menu-<key>` in Keycloak and gives `SUPER_ADMIN` every page. (The console's Menus tab was
-   removed, so `menu-admin-menus` is no longer created; if an earlier release made it, it is harmless and can be deleted by hand: client
-   `cce-admin-ui` → Roles → `menu-admin-menus`.)
-3. Provision the first `SUPER_ADMIN` user — create the user in Keycloak, then run
-   `scripts/bootstrap-admin.sh <email>` (set `KC_URL`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` for the target
-   environment). It creates the `SUPER_ADMIN` role in the right pocket, assigns it, enables the account and sets the Keycloak attribute `cce_system=true`
-   (a read-only **system account**); it only talks to Keycloak (no database step) and is idempotent, so it doubles as the recovery
-   tool for a disabled bootstrap admin. There is no self-service path.
-4. Confirm `GET /health` is reachable and unauthenticated (B-05) before wiring up monitoring that
-   depends on it.
-5. Log in to `cce-admin-ui` as the bootstrap `SUPER_ADMIN` and run scenario S1 (sidebar loads) as the
-   smoke test for the whole chain: Keycloak → gateway → admin-service → DB.
+1. **Prepare the realm**: [Keycloak realm setup](#keycloak-realm-setup-once-per-environment) above, and `JWT_ROLES_CLAIM_PATH`
+   set the same here and on gateway-service.
+2. **Start the service.** Flyway runs V1–V10. They create `admin_audit_log`, seed the `api_permissions` rows `SUPER_ADMIN` needs
+   (`/admin/v1/**`, `/admin/v1/me`, the protocol calls), and drop the old tables V1 also created. At startup the service also
+   makes sure `SUPER_ADMIN` exists in Keycloak as a system console role, creates the 10 menu roles `menu-<key>` and gives
+   `SUPER_ADMIN` every page. Both steps are best effort: a failure is logged and retried at the next start.
+3. **Create the first `SUPER_ADMIN` user.** Create the user in Keycloak, then run `scripts/bootstrap-admin.sh <email>` with
+   `KC_URL`, `KC_REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` set for the target environment. It creates the
+   `SUPER_ADMIN` role in the right place if missing, assigns it, enables the account and sets `cce_system=true`, which makes it a
+   read-only **system account**. It talks only to Keycloak and is safe to re-run, so it is also the recovery tool for a disabled
+   first admin.
+4. **Check `GET /admin/v1/health`** answers without a token (`{"status":"UP"}`, or `DEGRADED` when the database is unreachable)
+   before wiring monitoring to it.
+5. **Smoke test**: sign in to `cce-admin-ui` as that admin and check the sidebar loads. This exercises Keycloak → gateway →
+   admin service → database.
 
-## An environment that ran an older version
+<a id="moving-the-menus-into-keycloak-improvekeycloak-menus"></a>
+<a id="moving-the-roles-into-keycloak-improvekeycloak-menus-phase-6"></a>
 
-Only a database that ran a version before the Keycloak-users change has rows in `users` / `user_roles`. **V8 drops them at startup**, so
-before deploying, make sure everything only those tables knew is in Keycloak: each person's `facility_scope` and system flag as the
-attributes `facility_scope` / `cce_system`, and the same role mappings. The local demo database was moved this way (2026-12-02); no other
-environment ran the admin service, so the one-time copy script was removed afterwards (still in git history:
-`git log --all -- scripts/migrate-users-to-keycloak.py`).
+## Upgrading a database that ran an older version
 
-## Moving the menus into Keycloak (improve/keycloak-menus)
+Only needed for a database where an older release of this service already ran. A new environment can skip it.
 
-Which pages a role sees is kept in Keycloak (composite roles) and the page list is fixed in the consoles; Flyway **V9 drops
-`menus` and `role_menus`**. Do it in this order, once per environment — V9 cannot be undone and the new version does not copy
-the old settings itself:
+Earlier releases kept people, menus and roles in tables. V8, V9 and V10 drop those tables and **do not copy** anything:
 
-1. **Realm.** Set the access token lifespan to 5 minutes (Realm settings → Tokens, or `PUT /admin/realms/cce` with
-   `"accessTokenLifespan": 300`; new realms get it from `k8s/seeds/cce-realm.json`). Check the consoles' Keycloak clients keep
-   *Full scope allowed*, so the token carries the menu roles (the default).
-2. **Run the version with the startup copy once** (improve/keycloak-menus phase 3, still has the tables). It creates the 11 menu
-   roles (client roles `menu-<key>` on `cce-insights-ui` and `cce-admin-ui`; the client names are
-   `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` / `KEYCLOAK_ADMIN_MENU_CLIENT_ID`, and must equal each console's `VITE_MENU_ROLES_CLIENT`)
-   and copies each role's menus from `role_menus` into Keycloak. Check the log lines `Copied menus of role …`, or a role's
-   *Associated roles* tab in Keycloak.
-3. **Then deploy this version** (V9), together with the consoles that read the menus from the token. With a pocket on the
-   `gateway-service` client (`JWT_ROLES_CLAIM_PATH=resource_access.gateway-service.roles`), the console roles are client roles
-   there; they can contain roles of other clients, so the same composites work.
+| Migration | Drops | Must be in Keycloak first |
+|---|---|---|
+| V8 | `users`, `user_roles` | Each person's `facility_scope` and system flag (attributes `facility_scope`, `cce_system`) and their role mappings |
+| V9 | `menus`, `role_menus` | Each role's pages, as composite roles holding the `menu-<key>` client roles |
+| V10 | `roles` | Each console role, as a Keycloak role with the attribute `cce_console_role=true` ([design-keycloak-menus.md](design-keycloak-menus.md)) |
 
-The deployment needs the admin service's Keycloak service account to be allowed to create client roles and edit composites on the
-two console clients (`manage-clients`, as it already needs for client-role pockets).
+The copy into Keycloak was done by the releases just before V9 and V10, at startup. So on such a database:
 
-## Moving the roles into Keycloak (improve/keycloak-menus phases 6–7)
+1. **Back up both databases**: the app database (`ccedb`) and Keycloak's own, which now holds the roles. Confirm the latest backup
+   exists; do not assume a restore has been tested.
+2. Run the last release before V9 once, then the last release before V10 once. Check every role shows in Keycloak with the
+   `cce_console_role` attribute and the console lists them.
+3. Then deploy the current version. V9 and V10 cannot be undone from the service; a restore is the only way back.
 
-The console's roles are Keycloak roles flagged `cce_console_role=true` (details: [data-dictionary.md §1.2](data-dictionary.md)). Two releases,
-in this order, once per environment — the **phase-6** build copies the `roles` table into Keycloak at startup and leaves the table in place;
-the **phase-7** build (Flyway V10) drops it and does **not** copy, so skipping phase 6 loses the roles:
-
-1. **Back up first.** Both databases — the app database (`ccedb`) and **Keycloak's own** (it now holds the roles and their attributes).
-   Production has backups of both; confirm the latest one exists, and do not assume a restore has been tested.
-2. **Deploy the phase-6 build** (after the menus step above). At startup `RoleBootstrap` flags `SUPER_ADMIN` as a system console role and copies
-   every `roles` row into Keycloak. Check the log lines `Copied role … from the roles table into Keycloak` (and, if SUPER_ADMIN was not
-   flagged yet, `Role SUPER_ADMIN is set up in Keycloak as the system console role`), or the role's *Attributes* tab in Keycloak.
-   Running it again changes nothing, and nothing already set on a Keycloak role is overwritten. If Keycloak is unreachable at that moment
-   the service still starts and the next start retries — roles are simply not listed until then.
-3. **Role ids change.** The console now uses the Keycloak role id; a role copied from the table gets a new id. People keep their roles
-   (assignments are by role name in Keycloak) and `api_permissions` rows are untouched (they are keyed by name). Bookmarked
-   `/roles/<old id>` links stop working.
-4. **The service account** needs to create roles and edit role attributes: `manage-realm` for realm roles, `manage-clients` for client
-   roles on the `gateway-service` pocket (as the earlier steps already require).
-5. **Going back** is possible until phase 7 ships: the old version still finds its `roles` table. Roles created
-   or edited after the switch exist only in Keycloak, so they would be missing there — copy them by hand if you roll back after real use.
-6. **Deploy the phase-7 build** only after checking that every role shows in Keycloak with the `cce_console_role` attribute and the console
-   lists them (with a fresh backup of both databases). V10 cannot be undone from the service; a restore is the only way back.
-
+After the move, roles have new ids (the Keycloak role id), so bookmarked `/roles/<old id>` links stop working. People keep their
+roles, and `api_permissions` rows are untouched, because both are keyed by role name.

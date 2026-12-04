@@ -1,63 +1,83 @@
 # Flow Diagrams — Admin Service
 
-The PRD (`CCE_Admin_Module_PRD.pdf`) references "flow diagram 2" (B-31) and "flow diagram 4" (B-43,
-milestone B4) as if they exist in the team's design documentation. They weren't included in the PRD
-pages themselves, so this document reconstructs them from the written requirements — treat these as
-a first draft to check against that source, not a replacement for it (PRD §1 golden rule).
+These diagrams show what the service does today, step by step, for its main requests. They are drawn from the code. For each
+endpoint's fields, rules and error codes, see [api-reference.md](api-reference.md).
 
 ---
 
 ## Flow 1 — Authenticated request lifecycle
 
-> `CurrentUserAuthenticationFilter` resolves the caller by the token's `sub` through `IdentityDirectory` (Keycloak Admin API, read on every request, no cache), refuses a disabled user, and takes the roles from the pocket `JWT_ROLES_CLAIM_PATH` names — only roles flagged `cce_console_role` count (Keycloak's own `default-roles-*` and roles made by hand are ignored). There is no local copy of the person: the id is the Keycloak id, the audit actor snapshot comes from this lookup, and the facility scope from the token's `facility_scope` claim. A person with no console role is still let through (`/me` answers with empty roles); every other endpoint needs `SUPER_ADMIN` (Milestone 7). A Keycloak failure answers `502 KEYCLOAK_SYNC_FAILED`. See [design-keycloak-users.md](design-keycloak-users.md).
+See [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints) for the
+gateway → admin-service sequence diagram. Every flow below starts after these checks pass:
 
-See [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)
-for the gateway → admin-service sequence diagram. Every flow below happens *after* that check passes.
+1. **Token.** Spring Security validates the JWT (signature, issuer, expiry). A missing, invalid or expired token is
+   `401 UNAUTHENTICATED`.
+2. **Caller.** `CurrentUserAuthenticationFilter` reads the caller from Keycloak by the token's `sub`, on every request, with no
+   cache: the user, whether they are enabled, and their roles in the location `JWT_ROLES_CLAIM_PATH` names. Only roles flagged
+   `cce_console_role` count; Keycloak's own roles (`default-roles-*`) and roles made by hand are ignored.
+   - No such user, or a disabled one: `403 FORBIDDEN`.
+   - Keycloak cannot be read: `502 KEYCLOAK_SYNC_FAILED`.
+3. **Role.** `/me` needs no role. Every other endpoint needs `SUPER_ADMIN` among those Keycloak roles
+   (`SuperAdminAuthorizationManager`); otherwise `403 FORBIDDEN`.
+
+The service keeps no copy of the person: the id is the Keycloak id, the audit row's actor snapshot comes from this lookup, and
+the facility scope comes from the token's `facility_scope` claim. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ---
 
 ## Flow 2 — User creation
 
-> Keycloak only — create the account, set its attribute, assign the roles, send the invite; a half-created account is deleted on failure. No database transaction wraps the Keycloak calls (the only database write is the audit row). See [design-keycloak-users.md](design-keycloak-users.md).
-
-`POST /admin/v1/users` (B-31, B-32). Everything that can be refused is refused **before Keycloak is touched**; then the account, its attribute and roles are created, undone if a step fails; the audit row and the invitation email come last.
+`POST /admin/v1/users`. Only `username` and `email` are required; first and last name are optional. Everything that can be
+refused is refused **before Keycloak is changed**. Then the account, its attribute and its roles are created, and removed
+again if a step fails. The audit row and the invitation email come last. No database transaction wraps the Keycloak calls; the
+audit row is the only database write. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ```mermaid
 flowchart TD
-    A["POST /admin/v1/users"] --> B["validate body, lower-case email + username — 400 VALIDATION_ERROR"]
-    B --> C{"unknown roleId?"}
-    C -->|yes| D["400 VALIDATION_ERROR — Keycloak not touched"]
-    C -->|no| F["create the Keycloak account"]
-    F -->|Keycloak says it already has that username/email| G0["409 USERNAME_IN_USE / EMAIL_IN_USE<br/>(a definitive no: nothing created)"]
-    F -->|fails| G["502 KEYCLOAK_SYNC_FAILED — no audit row<br/>(ambiguous/timeout failure here = accepted residual risk, see note)"]
+    A["POST /admin/v1/users"] --> B["validate body: username + email required, names optional;<br/>lower-case username + email — else 400 VALIDATION_ERROR"]
+    B --> C{"every roleId a console role?<br/>(read from Keycloak)"}
+    C -->|no| D["400 VALIDATION_ERROR — Keycloak not changed"]
+    C -->|yes| F["create the Keycloak account"]
+    F -->|Keycloak already has that username/email| G0["409 USERNAME_IN_USE / EMAIL_IN_USE<br/>(nothing created)"]
+    F -->|fails| G["502 KEYCLOAK_SYNC_FAILED — no audit row<br/>(after a timeout the account may exist anyway, see note)"]
     F -->|succeeds| H["set attribute facility_scope (only if given),<br/>then assign the roles"]
-    H -->|fails| I["delete the account again (best effort),<br/>audit USER_PROVISIONING_FAILED in its OWN transaction,<br/>entity_id = Keycloak account id — 502 KEYCLOAK_SYNC_FAILED"]
+    H -->|fails| I["delete the account again (best effort),<br/>audit USER_PROVISIONING_FAILED in its own transaction,<br/>entity_id = Keycloak account id — 502 KEYCLOAK_SYNC_FAILED"]
     H -->|succeeds| J["audit USER_CREATED (entity_id = Keycloak id)"]
-    J --> K["send combined VERIFY_EMAIL + UPDATE_PASSWORD<br/>action email (72h link)"]
-    K -->|email send fails| L["201 Created, with warnings: invite email not sent — non-fatal<br/>audit row gets inviteEmailSent:false; attention = INVITE_EXPIRED"]
+    J --> K["send VERIFY_EMAIL + UPDATE_PASSWORD<br/>action email (72 h link)"]
+    K -->|send fails| L["201 Created with a warning: invitation not sent<br/>audit row gets inviteEmailSent:false; attention = INVITE_EXPIRED"]
     K -->|succeeds| N["stamp attribute cce_invite_sent_at<br/>(a failure to stamp is only logged)"]
     N --> M["201 Created, attention = INVITE_PENDING"]
 ```
 
-Validation and the role checks happen **before any Keycloak change**, so a client error never touches Keycloak. Duplicate username/email is decided by **Keycloak** itself. Past that point, two failure shapes:
+Duplicate usernames and emails are decided by **Keycloak** itself. Past the checks there are two failure shapes:
 
-- **The account-creation call fails** — a definitive rejection (bad input, Keycloak-side duplicate) leaves nothing behind. An **ambiguous** failure (a timeout — not a confirmed "no") may mean Keycloak created the account anyway; there is no audit row for it, but the account is simply visible in the Users list, where an admin can use or remove it. This is an accepted residual risk — see [architecture-overview.md §7](architecture-overview.md#7-consistency-model).
-- **Setting the attribute or assigning the roles fails** — the account's creation is **confirmed**, so this is always traceable: the account is deleted again and a `USER_PROVISIONING_FAILED` row is written in its own, immediately-committed transaction (`entity_id` = the Keycloak account's id). If the delete fails too, the stray account is still there and that audit row is how it is found. A realm that never declared the `facility_scope` attribute (`scripts/setup-realm-attributes.py` not run) fails here whenever a facility scope was sent.
+- **Creating the account fails.** A definite refusal leaves nothing behind. An **ambiguous** failure (a timeout, not a clear
+  "no") may mean Keycloak created the account anyway. There is no audit row for it, but the account shows in the Users list,
+  where an admin can use or remove it. This is an accepted risk; see
+  [architecture-overview.md §7](architecture-overview.md#7-consistency-model).
+- **Setting the attribute or assigning the roles fails.** The account is known to exist, so this case is always traceable: the
+  account is deleted again and a `USER_PROVISIONING_FAILED` row is committed in its own transaction (`entity_id` = the Keycloak
+  account id). If the delete fails too, the stray account remains and that audit row is how it is found. A realm that never
+  declared the `facility_scope` attribute (`scripts/setup-realm-attributes.py` not run) fails here whenever a facility scope
+  is sent.
 
-**Why the invitation email is the very last step:** sending it earlier would mean a late failure leaves a real, working "set your password" link pointing at an account that is then deleted. After the account, attribute and roles are all in place — and `USER_CREATED` is audited — nobody can receive a working link to an account that isn't fully usable.
+**Why the invitation email is the last step:** sent earlier, a later failure would leave a working "set your password" link to
+an account that is then deleted. Once the account, attribute and roles are in place and `USER_CREATED` is audited, nobody can
+receive a link to an account that is not fully usable.
 
 ---
 
 ## Flow 3 — Role assignment diff
 
-`PUT /users/:id/roles` (B-35). The request carries the **full desired set**; this service computes the delta against the roles Keycloak holds for the person (only roles this console manages) rather than touching Keycloak role-by-role for the whole set. All changes are made in Keycloak, each paired with its reversal (`KeycloakChangeSet`); the audit row is written only after they succeed.
-
-> No database rows and no database transaction except the audit row; the current roles are read from Keycloak.
+`PUT /admin/v1/users/:id/roles`. The request carries the **full desired set**. The service compares it with the console roles
+Keycloak holds for the person and changes only the difference. Each Keycloak change is paired with its reversal
+(`KeycloakChangeSet`); the audit row is written only after all changes succeed. No database row is read; the only database
+write is the audit row.
 
 ```mermaid
 flowchart TD
     A["PUT /users/:id/roles { roleIds: [...] }"] --> B["read the person from Keycloak (404 if none);<br/>system account? → 409 SYSTEM_USER_IMMUTABLE;<br/>unknown roleId → 400"]
-    B --> C["current = Keycloak roles of the person that this console manages<br/>added = requested − current, removed = current − requested"]
+    B --> C["current = console roles Keycloak holds for the person<br/>added = requested − current, removed = current − requested"]
     C --> D{"added or removed non-empty?"}
     D -->|no| E["200 — no Keycloak change, no audit row"]
     D -->|yes| F3{"removing SUPER_ADMIN from the<br/>last active holder? (asked of Keycloak)"}
@@ -68,62 +88,92 @@ flowchart TD
     I -->|a reversal failed too| M["USER_SYNC_FAILED audit row, own transaction"]
 ```
 
-Only the changed roles are touched in Keycloak — a person with 5 roles who gains a 6th causes one
-Keycloak role-assignment call, not six. The same shape (apply changes, each with its reversal → audit
-after success) is used by profile edits (profile + `facility_scope` attribute) and by deactivate/reactivate,
-which additionally ends the person's Keycloak sessions. Password reset is a single call (the email), then the
-`cce_reset_sent_at` stamp (only logged if it fails) and the audit row.
+Only the changed roles are touched: a person with 5 roles who gains a 6th costs one Keycloak assign call, not six.
+
+The same pattern (apply changes, each with its reversal, then audit) is used by:
+
+- **profile edits:** profile, then the `facility_scope` attribute;
+- **deactivate / reactivate:** enable or disable the account; deactivating also ends the person's Keycloak sessions.
+
+Password reset is simpler: one call (the email), then the `cce_reset_sent_at` stamp (only logged if it fails), then the audit
+row.
 
 ---
 
-## Flow 4 — Permission replacement + role creation in Keycloak
+## Flow 4 — Permission replacement
 
-> This service creates the role in Keycloak itself; it does not call gateway-service's sync. gateway-service re-reads `api_permissions` on its own timer (default 15 s, [gateway-service PR #1](https://github.com/rahularakeri1/gateway-service/pull/1)); an older build loads it only at startup, so it applies a changed rule after a restart. See [design-keycloak-users.md](design-keycloak-users.md).
-
-`PUT /admin/v1/roles/:id/permissions` (B-42, B-43, milestone B4). The database write and the Keycloak step are **not** one atomic operation — the database change is durable even if the Keycloak step fails.
+`PUT /admin/v1/roles/:id/permissions`. The database write and the Keycloak step are **not** one atomic operation: the database
+change is kept even if the Keycloak step fails. The service never calls gateway-service; each gateway replica re-reads
+`api_permissions` on its own timer (default every 15 seconds), so no restart is needed.
 
 ```mermaid
 flowchart TD
-    A["PUT /roles/:id/permissions { permissions: [...] }"] --> A2{"empty set while people still hold the role<br/>(asked of Keycloak)?"}
+    A["PUT /roles/:id/permissions { permissions: [...] }"] --> V{"body valid?"}
+    V -->|no| V1["400 VALIDATION_ERROR"]
+    V -->|yes| R{"role exists?"}
+    R -->|no| R1["404 ROLE_NOT_FOUND"]
+    R -->|yes| S{"system role?"}
+    S -->|yes| S1["409 SYSTEM_ROLE_IMMUTABLE — nothing changed"]
+    S -->|no| D{"same (httpMethod, uriPattern) twice?"}
+    D -->|yes| D1["400 VALIDATION_ERROR — nothing changed"]
+    D -->|no| A2{"empty set while people still hold the role?<br/>(asked of Keycloak)"}
     A2 -->|yes| A3["409 ROLE_IN_USE — nothing changed"]
-    A2 -->|no| B["replace api_permissions rows for this role<br/>+ audit ROLE_PERMISSIONS_UPDATED (one DB transaction)"]
-    B -->|DB write fails| C["400/500 — Keycloak not touched, nothing changed"]
-    B -->|commits| E["create (or update) the role in Keycloak, in the configured pocket<br/>(only this role; no other role is ever deleted)"]
-    E -->|fails| F["502 KEYCLOAK_SYNC_FAILED<br/>DB change is KEPT — not rolled back"]
+    A2 -->|no| B["replace the role's api_permissions rows<br/>+ audit ROLE_PERMISSIONS_UPDATED (one DB transaction)"]
+    B -->|DB write fails| C["500 INTERNAL_ERROR — rolled back, Keycloak not touched"]
+    B -->|commits| E["make sure the role exists in Keycloak,<br/>with its display name as Keycloak's description"]
+    E -->|fails| F["502 KEYCLOAK_SYNC_FAILED<br/>DB change is KEPT"]
     E -->|succeeds| G["200 — permissions saved, syncStatus SYNCED"]
 ```
 
-The database change surviving a Keycloak failure is deliberate (PRD §9 "Consistency" — "DB changes remain saved"): a role's **intended** permission set is still correct in the database even if Keycloak hasn't caught up. `cce-admin-ui` shows a distinct "sync failed, retry" state (F-05) and a manual **Re-sync** action (`POST /roles/:id/sync`, Flow 5) rather than silently discarding the edit.
+Keeping the database change when the Keycloak step fails is deliberate: the role's intended rules are saved, and the gateway
+loads them on its timer either way. `cce-admin-ui` shows a "sync failed, retry" state and a **Re-sync** action
+(`POST /roles/:id/sync`, Flow 5) instead of discarding the edit.
 
-Roles live in Keycloak since phase 6 ([architecture-overview.md §9.14](architecture-overview.md)), so a role is always there and "role not in Keycloak yet" no longer exists (`ROLE_NOT_SYNCED` is gone; a role deleted in Keycloak is simply unknown here). **Creating** a role is Keycloak first, then the audit row (the Keycloak role is removed again if the audit write fails); **deleting** one writes the audit row and removes its `api_permissions` rows, then deletes exactly that role from Keycloak **last**, in the same transaction — a Keycloak failure rolls all of it back (`502`) — and is refused (`ROLE_IN_USE`) while people hold it. The service account needs `manage-realm` (realm roles) or `manage-clients` (client roles).
+A role that people still hold must keep at least one rule, or they would lose all gateway access. A system role's rules
+(`SUPER_ADMIN`'s `/admin/v1/**` rows) cannot be changed, so no one can lock every admin out.
+
+Related role changes:
+
+- **Creating** a role: Keycloak first, then the audit row. If the audit write fails, the Keycloak role is removed again.
+- **Deleting** a role: refused while people hold it (`ROLE_IN_USE`). Otherwise, in one transaction: its `api_permissions` rows
+  are deleted, the audit row is written, and that one Keycloak role is deleted **last**. A Keycloak failure rolls all of it
+  back (`502`).
+
+The service account needs `manage-realm` (realm roles) or `manage-clients` (client roles).
 
 ---
 
-## Flow 5 — Manual re-sync (scenario S6, retired in the e2e runner)
+## Flow 5 — Manual re-sync
 
-> Re-sync re-saves the role's definition in Keycloak (the role already lives there since phase 6); it no longer calls gateway-service, so the e2e runner's "gateway down" scenario S6 is retired. See [design-keycloak-users.md](design-keycloak-users.md).
+`POST /admin/v1/roles/:id/sync` repeats only the Keycloak step of Flow 4: it makes sure the role exists in Keycloak with its
+display name as the description. It changes no row, writes no audit row and does not call the gateway. See
+[design-keycloak-users.md](design-keycloak-users.md).
 
 ```mermaid
 sequenceDiagram
     participant Admin as Admin (cce-admin-ui)
     participant AS as cce-admin-service
+    participant DB as api_permissions
     participant KC as Keycloak
 
     Admin->>AS: PUT /roles/:id/permissions
-    AS->>AS: replace api_permissions rows (committed)
-    AS--xKC: create role fails
+    AS->>DB: replace rows + audit (committed)
+    AS--xKC: make sure the role exists (fails)
     AS-->>Admin: 502 KEYCLOAK_SYNC_FAILED
-    Note over Admin: UI shows "sync failed, retry" (F-05)<br/>Admin must NOT assign this role to a person yet
+    Note over Admin: UI shows "sync failed, retry"
+    Note over DB: rows are saved, the gateway loads them on its own timer
     Admin->>AS: POST /roles/:id/sync
-    AS->>KC: create/update the role definition
+    AS->>KC: make sure the role exists, description = display name
     KC-->>AS: ok
-    AS-->>Admin: 200
-    Note over Admin: Role may now be assigned to people
+    AS-->>Admin: 200 { permissions, syncStatus: SYNCED }
+    Note over Admin,AS: SYNCED means the Keycloak step succeeded, nothing more
 ```
 
 ---
 
-## Flow 6 — Sidebar render (scenario S1)
+## Flow 6 — Sidebar render
+
+Each console builds its sidebar from the login token. It does not ask this service.
 
 ```mermaid
 sequenceDiagram
@@ -131,25 +181,34 @@ sequenceDiagram
     participant UI as cce-insights-ui / cce-admin-ui
     participant KC as Keycloak
     participant AS as cce-admin-service
+    participant Admin as SUPER_ADMIN (cce-admin-ui)
 
-    User->>UI: login (Keycloak PKCE)
+    User->>UI: sign in (Keycloak, PKCE)
     UI->>KC: authorization code + PKCE
-    KC->>KC: caller's roles → composite menu roles menu-<key>
-    KC-->>UI: access token (resource_access.<client>.roles = menu-…)
-    UI->>UI: menu keys from the token, fixed label/icon/order list in code
-    UI->>UI: render sidebar, a page without its key is not drawn and redirects
-    Note over UI,AS: no call to the admin service for menus, renewed with the token (about 5 min, or on tab focus)
-    AS->>KC: (admin console only) PUT /roles/:id/menus adds/removes the composite menu roles
+    KC->>KC: caller's roles → the menu roles menu-key they contain
+    KC-->>UI: access token (resource_access.client.roles = menu-…)
+    UI->>UI: menu keys from the token + fixed label/icon/order list in code
+    UI->>UI: draw the sidebar, a page without its key is not drawn and redirects
+    Note over UI,AS: no call to the admin service for menus
+
+    Admin->>AS: PUT /admin/v1/roles/:id/menus
+    AS->>KC: add / remove the role's composite menu roles
+    AS-->>Admin: 200 { menuKeys }
+    Note over UI,KC: people see the change at their next token renewal or sign-in
 ```
 
-The admin service is involved only when an admin changes what a role holds (Keycloak composite roles, paired with their
-reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).
+A menu change reaches people at their next token renewal or sign-in. The realm's access-token lifespan is 12 hours today; both
+consoles force a renewal when their browser tab regains focus, at most every 30 seconds.
+
+The admin service takes part only when an admin changes which pages a role holds (Keycloak composite roles, each change paired
+with its reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).
 
 ---
 
 ## Flow 7 — Users list (a read)
 
-`GET /admin/v1/users` (B-30). Every list is read from Keycloak on the spot: nothing is cached and no database table is read. The page, the filters and the sort are applied by this service, in memory, after Keycloak has returned the people.
+`GET /admin/v1/users`. Every list is read from Keycloak on the spot: nothing is cached and no database table is read. The
+filters, the sort and the page are applied by this service, in memory, after Keycloak has returned the people.
 
 ```mermaid
 sequenceDiagram
@@ -159,28 +218,35 @@ sequenceDiagram
     participant KC as Keycloak
 
     UI->>GW: GET /admin/v1/users?status&roleId&facilityScope&q&page&pageSize, Bearer JWT
-    GW->>GW: JWT valid? does a row of the caller's role allow GET /admin/v1/** ?
-    Note over UI,GW: deployed. The local dev server sends the call straight to the service (:8085), skipping the gateway.
+    GW->>GW: JWT valid? does an api_permissions row of the caller's roles allow the call?
     GW->>AS: forward, Bearer kept
-    AS->>AS: re-validate the JWT (signature, issuer, expiry)
+    AS->>AS: validate the JWT again (signature, issuer, expiry)
     AS->>KC: read the caller: user, enabled?, roles
-    Note over AS: not enabled, or no such user: 403. Not SUPER_ADMIN: 403.
+    Note over AS: no such user or disabled: 403. Not SUPER_ADMIN: 403.
+    AS->>AS: check query params (400 on a bad one)
     AS->>KC: list roles, keep those flagged cce_console_role
     loop each console role (N)
         AS->>KC: members of the role (up to 1000)
     end
-    AS->>KC: search users, up to 1000
+    AS->>KC: list users (up to 1000)
     AS->>AS: filter (status, facility scope, role, text), sort newest first, take the page
+    loop each person on the page who could need attention
+        AS->>KC: read the person's credentials (when was a password set?)
+    end
     AS-->>UI: 200 { data: users, pagination }
 ```
 
-Keycloak is asked for at most 1000 users and 1000 members per role in one call; a larger realm would show only the first 1000.
+Keycloak is asked for at most 1000 users and 1000 members per role, one call each; a larger realm would show only the first
+1000. The credentials are read only for people with an unverified email or an invitation or reset email still inside its
+72-hour lifespan; they decide the "needs attention" state (`attention`, see
+[api-reference.md](api-reference.md#attention)).
 
 ---
 
 ## Flow 8 — Roles list (a read)
 
-`GET /admin/v1/roles`. The same entry and identity check as Flow 7, then one Keycloak call. No database is read: a role's permission rows (`api_permissions`) are fetched only by `GET /roles/:id/permissions`.
+The Roles screen makes 1 + N calls: `GET /admin/v1/roles` once, then `GET /admin/v1/roles/:id/menus` for each role, to show
+that role's menus. No database is read: a role's gateway rules are fetched only by `GET /roles/:id/permissions`.
 
 ```mermaid
 sequenceDiagram
@@ -195,4 +261,15 @@ sequenceDiagram
     AS->>KC: list roles
     AS->>AS: keep roles flagged cce_console_role, sort by name
     AS-->>UI: 200 { data: roles }
+    loop each role (N)
+        UI->>GW: GET /admin/v1/roles/:id/menus
+        GW->>AS: forward
+        AS->>KC: read the caller, list roles (find this one)
+        AS->>KC: composites on cce-insights-ui
+        AS->>KC: composites on cce-admin-ui
+        AS-->>UI: 200 { data: { menuKeys } }
+    end
 ```
+
+Each `GET /roles/:id/menus` reads the role's composite menu roles on both console clients, one Keycloak read per client, on
+top of the caller check and the role lookup.
