@@ -18,34 +18,6 @@ separate `admin_service` database. This service's Flyway history is the table `f
 
 ## 1. How the two tables relate
 
-```mermaid
-erDiagram
-    api_permissions {
-        bigint id PK "owned by gateway-service"
-        varchar permission_name "role name"
-        varchar http_method "GET POST PUT PATCH DELETE"
-        varchar uri_pattern "Ant-style path pattern"
-        text description
-        varchar resource_category
-        timestamp created_at
-        timestamp updated_at
-    }
-
-    admin_audit_log {
-        uuid id PK
-        uuid actor_id "Keycloak id of the caller"
-        varchar actor_keycloak_id "snapshot"
-        varchar actor_username "snapshot"
-        varchar action "see section 4"
-        varchar entity_type "USER or ROLE"
-        varchar entity_id "id of the affected person or role"
-        jsonb before
-        jsonb after
-        varchar ip_address
-        timestamptz created_at
-    }
-```
-
 The two tables have no link to each other and no foreign key to anything. Both point at things that live in Keycloak, by value only:
 
 | Column | Points at | How it stays true |
