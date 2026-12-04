@@ -6,7 +6,7 @@ This document is the contract of the service: every endpoint, its fields, its ru
 behind each rule. The service serves no Swagger UI or OpenAPI spec
 ([architecture-overview.md §10.6](architecture-overview.md#106-no-swagger)).
 
-The service has 17 operations over 10 paths: 7 on users, 9 on roles, plus `GET /health`.
+The service has 18 operations over 11 paths: 7 on users, 9 on roles, plus `GET /dashboard` and `GET /health`.
 
 Keycloak is the only store of users, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`). See [data-dictionary.md](data-dictionary.md) for their columns, and
@@ -38,6 +38,8 @@ Keycloak is the only store of users, roles and menus. The service's database hol
   - [`GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`](#get-adminv1rolesidpermissions-put-adminv1rolesidpermissions)
 - [Menu keys](#menu-keys)
 - [Payload reference: what each field becomes in Keycloak](#payload-reference-what-each-field-becomes-in-keycloak)
+- [Home dashboard](#home-dashboard)
+  - [`GET /admin/v1/dashboard`](#get-adminv1dashboard)
 - [Health](#health)
   - [`GET /admin/v1/health`](#get-adminv1health)
 - [Operational endpoints](#operational-endpoints)
@@ -55,7 +57,7 @@ JWT again on its own and applies its own role check, so it never relies on the g
 |---|---|---|
 | `/admin/v1/health` | nothing | |
 | `/actuator/health` (with `/liveness` and `/readiness`), `/actuator/info`, `/actuator/prometheus`, `/actuator/metrics` | nothing | |
-| every other `/admin/v1/**` path (users, and roles with their menus and permissions) | a valid token whose user exists and is enabled in Keycloak, and the `SUPER_ADMIN` role | `401` / `403 FORBIDDEN` |
+| every other `/admin/v1/**` path (users, roles with their menus and permissions, and the dashboard) | a valid token whose user exists and is enabled in Keycloak, and the `SUPER_ADMIN` role | `401` / `403 FORBIDDEN` |
 
 The role check uses the console roles **Keycloak holds for the caller**, read from Keycloak on every request by the token's
 `sub`, not the role claim inside the token. So a deactivation or a role change applies to this service from the caller's next
@@ -190,19 +192,21 @@ Query parameters, all optional and combined with AND:
 |---|---|
 | `status` | `ACTIVE` or `INACTIVE`, any letter case |
 | `roleId` | Only users who hold this role. A role id that matches no console role gives an empty page |
+| `attention` | Only users in this [`attention`](#attention) state (`INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING` or `EMAIL_UNVERIFIED`), any letter case. The Home page's counts link here |
 | `facilityScope` | Exact match, ignoring letter case |
 | `q` | Substring of username, email, first or last name, ignoring letter case. `%` and `_` are plain characters |
 | `page` | 0-based, default 0 |
 | `pageSize` | 1–100, default 20 |
 
-An unknown `status`, a non-UUID `roleId`, a negative `page` or a `pageSize` outside 1–100 is `400 VALIDATION_ERROR`.
+An unknown `status` or `attention`, a non-UUID `roleId`, a negative `page` or a `pageSize` outside 1–100 is `400 VALIDATION_ERROR`.
 
 The result is sorted newest first (by Keycloak's creation time) and carries `pagination: { page, pageSize, total }`.
 
 How it works: Keycloak cannot combine these filters in one search, so the service reads up to 1000 users in one call, and the
 members of each console role (up to 1000 per role) in one call per role. It then filters, sorts and pages in memory. For each
 user on the returned page who could need attention, it also reads that user's credentials (see [`attention`](#attention)).
-The list therefore covers at most the first 1000 users of the realm.
+With the `attention` filter the state must be known **before** paging, so the credentials are read for every user in the
+filtered set who could need attention, not only for one page. The list therefore covers at most the first 1000 users of the realm.
 
 ### `POST /admin/v1/users`
 
@@ -771,6 +775,95 @@ Where each claim comes from: `cce_insights_menus` is a mapper on the `cce-insigh
 on the `cce-admin-ui` client (each in that client's dedicated scope), so a console's token never carries the other
 console's menus. `facility_scope` comes from the shared `cce-profile` scope, which both clients have. In the Insights UI, a
 token with no `cce_insights_menus` value shows a "no access" screen.
+
+---
+
+## Home dashboard
+
+[Back to contents](#contents)
+
+`/admin/v1/dashboard`
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/` | One read-only summary for the console's Home page: users, roles, recent changes |
+
+### `GET /admin/v1/dashboard`
+
+Needs `SUPER_ADMIN`, like every path except `/health`. `SUPER_ADMIN` already holds the gateway rule `GET /admin/v1/**`, so no
+new rule is needed. It writes nothing and audits nothing.
+
+```json
+{ "data": {
+  "generatedAt": "2026-12-04T10:15:00Z",
+  "people": {
+    "total": 42, "active": 38, "inactive": 4,
+    "attention": { "INVITE_PENDING": 1, "INVITE_EXPIRED": 2, "RESET_PENDING": 0, "EMAIL_UNVERIFIED": 1 },
+    "capped": false
+  },
+  "roles": {
+    "total": 6,
+    "withoutMembers": [ { "id": "...", "name": "L2_SUPPORT", "displayName": "L2 support" } ]
+  },
+  "checks": { "database": "UP" },
+  "activity": {
+    "recent": [
+      { "id": "...", "createdAt": "2026-12-04T09:58:12Z", "actorUsername": "testadmin", "action": "USER_ROLES_UPDATED",
+        "entityType": "USER", "entityId": "...", "entityLabel": "mira.live" }
+    ],
+    "failed": [
+      { "id": "...", "createdAt": "2026-12-03T14:10:05Z", "actorUsername": "testadmin", "action": "USER_PROVISIONING_FAILED",
+        "entityId": "...", "username": "john.k", "operation": "creation",
+        "reason": "Keycloak could not assign the roles", "personExists": false }
+    ],
+    "failedLast30Days": 1
+  }
+} }
+```
+
+The key `people` holds the counts of users.
+
+| Field | What it is |
+|---|---|
+| `generatedAt` | When the summary was made. Nothing is cached: every call reads Keycloak and the database again |
+| `people.total`, `active`, `inactive` | Every user Keycloak returned, the same users as `GET /users`; `active` is `enabled: true` |
+| `people.attention` | How many users are in each [`attention`](#attention) state, always all four keys. Disabled users are never counted, as in the Users list. Each count is a link target: `GET /users?attention=<state>` |
+| `people.capped` | `true` when Keycloak returned 1000 users, its read limit here: there may be more, and every count above is then a lower bound |
+| `roles.total` | Console roles (flagged `cce_console_role`) |
+| `roles.withoutMembers` | Console roles nobody holds. Not an error: a new role, or one kept for later. Sorted by `name` |
+| `checks.database` | `UP` or `DOWN`. The only check: it tells the console why the parts read from the database are `null`. Nothing about Keycloak's own settings is reported |
+| `activity.recent` | The last 10 rows of `admin_audit_log`, newest first. `null` when the database could not be read |
+| `activity.recent[].entityLabel` | A readable name for the changed user or role: the current username or role name; for one that no longer exists, the `username` or `name` kept in the row's `before`/`after`; otherwise `null` |
+| `activity.failed` | Those failure rows themselves, at most 20, newest first, so Home can list them. `null` when the database could not be read |
+| `activity.failed[].operation` | What failed: `creation` for `USER_PROVISIONING_FAILED`; for `USER_SYNC_FAILED` the operation the row recorded: `profile update`, `deactivation`, `reactivation` or `role change` |
+| `activity.failed[].username`, `reason` | From the row's `after`: the user's username and Keycloak's error message |
+| `activity.failed[].personExists` | Whether Keycloak has a user with that id **now**. A failed creation is normally `false`: the half-created account was deleted again, so the fix is to create the user again. `true` means the user can be opened and checked |
+| `activity.failedLast30Days` | How many rows of the last 30 days have the action `USER_PROVISIONING_FAILED` or `USER_SYNC_FAILED`, the two "look at this user in Keycloak" actions ([data-dictionary.md §3](data-dictionary.md#3-admin_audit_log-who-changed-what)); it can be more than the 20 listed. `null` when the database could not be read |
+
+**What it does not include.**
+
+- **Protocols.** This service has no protocol endpoints. The Home page counts protocols itself, from `cce-protocol-service`
+  through the gateway, for anyone who has the Protocols tab (see [Protocols](#protocols)).
+- **Settings of Keycloak itself** (email server, brute-force protection) and "Keycloak reachable". The caller is read from
+  Keycloak before any endpoint runs, so when Keycloak cannot be read this call answers `502 KEYCLOAK_ERROR` as a whole, and
+  the Home page says Keycloak cannot be reached.
+
+**How it is built.** Keycloak: list roles, list users (up to 1000), the members of each console role (up to 1000 each), and
+the credentials of each user who could need attention (as in `GET /users`, but for everyone, not one page). Database: the
+last 10 audit rows, the failure rows of the last 30 days (at most 20) and their count. With N console roles and M users who
+could need attention, that is about N + M + 2 Keycloak reads per call; at the console's size (tens of users, a handful of
+roles) this is well under a second.
+
+**Partial answers.** A database failure does not fail the call: `checks.database` is `DOWN` and the parts read from the
+database are `null`. A failed credentials read counts that user as having no password yet, as in `GET /users`. Any other
+Keycloak failure is a `502`.
+
+| Status | Cause |
+|---|---|
+| `200` | The summary, possibly partial (above) |
+| `401` | `UNAUTHENTICATED` |
+| `403` | `FORBIDDEN`: the caller is not `SUPER_ADMIN` |
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not be read (users, roles or members) |
 
 ---
 
