@@ -18,7 +18,43 @@ Every endpoint except `GET /health` needs a Bearer JWT. In a deployed environmen
 Keycloak is the only store of people, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`); see [data-dictionary.md](data-dictionary.md) for their columns.
 
+## Contents
+
+- [Response envelope](#response-envelope)
+- [Error codes](#error-codes)
+- [Current user](#current-user)
+  - [`GET /me`](#get-me)
+  - [Menus are in the login token](#menus-are-in-the-login-token)
+- [Users](#users)
+  - [`GET /admin/v1/users`](#get-adminv1users)
+  - [`POST /admin/v1/users`](#post-adminv1users)
+  - [How changes to an existing person are applied](#how-changes-to-an-existing-person-are-applied)
+  - [`GET /admin/v1/users/:id`](#get-adminv1usersid)
+  - [`PUT /admin/v1/users/:id`](#put-adminv1usersid)
+  - [`PATCH /admin/v1/users/:id/status`](#patch-adminv1usersidstatus)
+  - [`PUT /admin/v1/users/:id/roles`](#put-adminv1usersidroles)
+  - [`POST /admin/v1/users/:id/reset-password`](#post-adminv1usersidreset-password)
+  - [`attention`](#attention)
+  - [Lockout guards](#lockout-guards)
+- [Roles](#roles)
+  - [`GET /admin/v1/roles` and `GET /admin/v1/roles/:id`](#get-adminv1roles-and-get-adminv1rolesid)
+  - [`POST /admin/v1/roles`](#post-adminv1roles)
+  - [`PUT /admin/v1/roles/:id`](#put-adminv1rolesid)
+  - [`DELETE /admin/v1/roles/:id`](#delete-adminv1rolesid)
+  - [`GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`](#get-adminv1rolesidmenus-put-adminv1rolesidmenus)
+  - [`GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`](#get-adminv1rolesidpermissions-put-adminv1rolesidpermissions)
+  - [`POST /admin/v1/roles/:id/sync`](#post-adminv1rolesidsync)
+- [Menus](#menus)
+- [Payload reference: what each field becomes in Keycloak](#payload-reference-what-each-field-becomes-in-keycloak)
+- [Operational endpoints](#operational-endpoints)
+  - [`GET /admin/v1/health`](#get-adminv1health)
+  - [Swagger / OpenAPI](#swagger--openapi)
+- [Authorization](#authorization)
+- [Protocols](#protocols)
+
 ## Response envelope
+
+[Back to contents](#contents)
 
 Success:
 ```json
@@ -37,6 +73,8 @@ Error:
 `GET /health` is the exception: it answers a bare `{ "status": ... }`.
 
 ## Error codes
+
+[Back to contents](#contents)
 
 | HTTP | Code | When |
 |---|---|---|
@@ -63,6 +101,8 @@ One exception handler (`GlobalExceptionHandler`) maps each domain exception to e
 ---
 
 ## Current user
+
+[Back to contents](#contents)
 
 ### `GET /me`
 
@@ -106,6 +146,8 @@ is harmless.
 ---
 
 ## Users
+
+[Back to contents](#contents)
 
 People are read from and written to Keycloak only; the service keeps no copy of them.
 
@@ -394,6 +436,8 @@ A system account that was disabled outside the console is restored by re-running
 
 ## Roles
 
+[Back to contents](#contents)
+
 `/admin/v1/roles`
 
 | Method | Path | Purpose |
@@ -622,6 +666,8 @@ its own timer (see above).
 
 ## Menus
 
+[Back to contents](#contents)
+
 `/admin/v1/menus`
 
 | Method | Path | Purpose |
@@ -656,6 +702,8 @@ the labels from `GET /menus`. Like everything under `/admin/v1` except `/me` and
 ---
 
 ## Payload reference: what each field becomes in Keycloak
+
+[Back to contents](#contents)
 
 Every field this service accepts, in one place. Each field goes to its own endpoint (shown in the table); they are combined here only to show the values.
 
@@ -737,6 +785,8 @@ Each UI reads only its own client's list. In the Insights UI, a token with no `m
 
 ## Operational endpoints
 
+[Back to contents](#contents)
+
 ### `GET /admin/v1/health`
 
 No token needed.
@@ -758,6 +808,8 @@ use a client that sends a Bearer token.
 
 ## Authorization
 
+[Back to contents](#contents)
+
 The service refuses what a role may not do, independent of the gateway. It uses the console roles **Keycloak holds for the
 caller**, read from Keycloak on every request by the token's `sub`, not the role claim inside the token. `JWT_ROLES_CLAIM_PATH`
 (default `realm_access.roles`) only says where the roles live in Keycloak: realm roles, or `resource_access.<client>.roles` for
@@ -774,6 +826,8 @@ A deactivation or role change therefore applies to this service from the caller'
 ---
 
 ## Protocols
+
+[Back to contents](#contents)
 
 **This service has no protocol endpoints.** `cce-admin-ui`'s Protocols tab calls `cce-protocol-service`'s own API **through the
 gateway**, with the user's token:
