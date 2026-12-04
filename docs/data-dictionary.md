@@ -96,7 +96,9 @@ Every change made through this service writes exactly one row. The table is appe
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
-There is no screen or endpoint to read the log yet. Query it with SQL.
+The only reader today is the Home page's `GET /dashboard`: the last 10 rows, and a count of the two failure actions below over
+the last 30 days ([api-reference.md § Home dashboard](api-reference.md#home-dashboard)). There is no screen to search the whole
+log yet; query it with SQL.
 
 **Rows that flag a problem.** Two actions mean "look at this person in Keycloak":
 - `USER_PROVISIONING_FAILED`: Keycloak created the account but a later step failed. The service deleted the account again and wrote

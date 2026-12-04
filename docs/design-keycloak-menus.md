@@ -50,6 +50,10 @@ prefix `menu-`. There are 10:
 The clients are configurable (`KEYCLOAK_INSIGHTS_MENU_CLIENT_ID`, `KEYCLOAK_ADMIN_MENU_CLIENT_ID`) and must match
 each console's `VITE_MENU_ROLES_CLIENT`.
 
+The admin console's **Home** page (improve/home-dashboard) is deliberately **not** a menu: it has no key and no menu role.
+Everyone who holds at least one admin tab sees it, and its cards follow the tabs they hold
+([architecture-overview.md §9.15](architecture-overview.md#915-home-dashboard-improvehome-dashboard)).
+
 A realm that ran an older version may still have the client role `menu-admin-menus` on `cce-admin-ui` (for a
 Menus tab the admin console no longer has). Nothing reads it, and the consoles ignore unknown keys. It can be
 deleted by hand in Keycloak; that also removes it from every role that contained it.
