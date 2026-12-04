@@ -163,14 +163,14 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant KC as Keycloak
 
-    C->>GW: Bearer <JWT>, /admin/v1/...
+    C->>GW: Bearer JWT, /admin/v1/...
     GW->>GW: validate JWT (JWKS, iss, aud, exp)
     GW->>GW: role in JWT allowed for (method, path)? (rules from api_permissions, held in memory, reloaded on a timer)
     alt not allowed
         GW-->>C: 403 (gateway-level)
     else allowed
         GW->>AS: proxy request, Bearer forwarded
-        AS->>AS: re-validate JWT (JWKS signature, iss, exp); aud is not checked (see below)
+        AS->>AS: re-validate JWT (JWKS signature, iss, exp), aud is not checked (see below)
         AS->>KC: read the user by the token's sub: enabled? roles in the pocket
         alt Keycloak unreachable
             AS-->>C: 502 KEYCLOAK_SYNC_FAILED
