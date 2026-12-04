@@ -34,7 +34,7 @@ Related: [design-keycloak-users.md](design-keycloak-users.md) (people in Keycloa
 
 ## 1. Responsibility
 
-`cce-admin-service` owns four things:
+`cce-admin-service` owns five things:
 
 1. **Users** — the people who can sign in to a CCE console. They live **only in Keycloak** (account, enabled flag, role assignments, a few admin-only attributes). This service reads and writes them there and keeps no copy.
 2. **Roles** — named bundles of access (`FACILITY_ADMIN`, `SUPER_ADMIN`, …), immutable by name once
@@ -43,6 +43,11 @@ Related: [design-keycloak-users.md](design-keycloak-users.md) (people in Keycloa
    in code; which role sees which is kept in Keycloak as composite roles, so it travels in the login token
    (§9.13).
 4. **API permissions** — the `(HTTP method, URI pattern)` rules `gateway-service` enforces per role.
+5. **Protocol management access** — who may use the Protocols tab of this console. The protocols themselves
+   (upload, list, retire) belong to `cce-protocol-service`; this service does not store or proxy them. It owns
+   only the access: the `admin-protocols` menu that shows the tab, and the `api_permissions` rows that let a role
+   call `/v1/protocol/**` through the gateway. A role is made a protocol manager by giving it both
+   (§9.9).
 
 `gateway-service` validates JWTs and checks `api_permissions` on every proxied call. This service lets an
 administrator *configure* that table and the Keycloak accounts behind it through a UI, instead of hand-editing
