@@ -14,6 +14,14 @@ They are described in [design-keycloak-users.md](design-keycloak-users.md) and
 **Where the tables live.** Database `ccedb`, schema `public`. This is the same database and schema as every other CCE service, not a
 separate `admin_service` database. This service's Flyway history is the table `flyway_schema_history_admin`.
 
+## Contents
+
+- [1. How the two tables relate](#1-how-the-two-tables-relate)
+- [2. `api_permissions`: gateway rules](#2-api_permissions-gateway-rules)
+- [3. `admin_audit_log`: who changed what](#3-admin_audit_log-who-changed-what)
+- [4. Audit actions](#4-audit-actions)
+- [5. Migrations](#5-migrations)
+
 ---
 
 ## 1. How the two tables relate

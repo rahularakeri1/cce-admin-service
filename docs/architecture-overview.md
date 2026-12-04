@@ -17,6 +17,19 @@ Related: [design-keycloak-users.md](design-keycloak-users.md) (people in Keycloa
 **At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 20 operations over 13 paths
 (users 7, roles 10, `/me` + `/menus` + `/health` 3).
 
+## Contents
+
+- [1. Responsibility](#1-responsibility)
+- [2. Why two independent axes](#2-why-two-independent-axes)
+- [3. One identifier, three systems](#3-one-identifier-three-systems)
+- [4. System context](#4-system-context)
+- [5. Request lifecycle (authenticated endpoints)](#5-request-lifecycle-authenticated-endpoints)
+- [6. Package layout](#6-package-layout)
+- [7. Consistency model](#7-consistency-model)
+- [8. Testability](#8-testability)
+- [9. Design decisions and open questions](#9-design-decisions-and-open-questions)
+- [10. Network assumption](#10-network-assumption)
+
 ---
 
 ## 1. Responsibility

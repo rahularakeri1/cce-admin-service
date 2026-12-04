@@ -5,6 +5,18 @@ roles themselves are Keycloak roles too (section 5). The database keeps only `ap
 `admin_audit_log`. Background write-up with the options that were compared:
 [Insights menus: from the admin service or from the login token?](https://claude.ai/artifact/FvfCFSjfUXq1KFyGW5uPd1).
 
+## Contents
+
+- [1. Why](#1-why)
+- [2. The design](#2-the-design)
+- [3. Behaviour](#3-behaviour)
+- [4. Token lifespan](#4-token-lifespan)
+- [5. Tables, and roles in Keycloak](#5-tables-and-roles-in-keycloak)
+- [6. Impact on other parts](#6-impact-on-other-parts)
+- [7. Moving existing data (one time, before the tables are dropped)](#7-moving-existing-data-one-time-before-the-tables-are-dropped)
+- [8. Delivery](#8-delivery)
+- [9. Open questions](#9-open-questions)
+
 ## 1. Why
 
 Each person's menus are **in the login token**, so the consoles read them directly:

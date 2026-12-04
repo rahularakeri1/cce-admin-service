@@ -5,6 +5,19 @@ Keycloak. This service keeps no copy. Covered by the service's integration tests
 and the end-to-end runner ([e2e-report.md](e2e-report.md)). One item is open: a realm seed for the attributes and
 mapper (section 7).
 
+## Contents
+
+- [1. Why](#1-why)
+- [2. The design](#2-the-design)
+- [3. Behaviour](#3-behaviour)
+- [4. Field mapping (`users` → Keycloak)](#4-field-mapping-users--keycloak)
+- [5. "Needs attention"](#5-needs-attention)
+- [6. Realm setup (per environment)](#6-realm-setup-per-environment)
+- [7. Delivery](#7-delivery)
+- [8. Moving an existing database](#8-moving-an-existing-database)
+- [9. Deviation from the PRD (`CCE_Admin_Module_PRD.pdf`)](#9-deviation-from-the-prd-cce_admin_module_prdpdf)
+- [10. Keycloak rights the service account needs](#10-keycloak-rights-the-service-account-needs)
+
 ## 1. Why
 
 Keeping people in both this service's database and Keycloak caused real problems:
