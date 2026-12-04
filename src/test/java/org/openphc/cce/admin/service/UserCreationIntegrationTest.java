@@ -358,10 +358,10 @@ class UserCreationIntegrationTest {
   }
 
   @Test
-  void theAuditRowKeepsAnActorSnapshotOfWhoActed() throws Exception {
+  void theAuditRowRecordsWhoActed() throws Exception {
     postUser(body("fay.audit", freshEmail(), role.getId())).andExpect(status().isCreated());
     AdminAuditLog created = auditRows().stream().filter(r -> "USER_CREATED".equals(r.getAction())).findFirst().orElseThrow();
-    assertThat(created.getActorKeycloakId()).isEqualTo(actor.keycloakId); // the test token's subject
+    assertThat(created.getActorId().toString()).isEqualTo(actor.keycloakId); // the test token's subject
     assertThat(created.getActorUsername()).isEqualTo(actor.username);
   }
 }

@@ -51,20 +51,19 @@ public class AuditLogWriter {
   }
 
   /**
-   * Who acted, as it was at this moment: the signed-in caller's Keycloak id and username when the write happens inside their
-   * request (every console action does); otherwise nothing more is known. A snapshot, so the row stays true
-   * if the person is later renamed, deactivated or removed.
+   * The caller's username as it was at this moment, when the write happens inside their request (every console action does);
+   * otherwise nothing more is known (the id is already in actor_id). Copied into the row, so it
+   * stays true if the person is later renamed, deactivated or removed.
    */
   private void snapshotActor(AdminAuditLog row, UUID actorId) {
     RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
     if (attributes != null
         && attributes.getAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST) instanceof CurrentUser caller
         && caller.id().equals(actorId)) {
-      row.setActorKeycloakId(caller.keycloakId());
       row.setActorUsername(caller.username());
       return;
     }
-    // Outside a request (a script, a test): the id is all we know.
+    // Outside a request (a script, a test): the id in actor_id is all we know.
   }
 
   /**

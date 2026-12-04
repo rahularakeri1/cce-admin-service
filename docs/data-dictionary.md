@@ -78,8 +78,7 @@ Every change made through this service writes exactly one row. The table is appe
 |---|---|---|---|---|
 | `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
 | `actor_id` | `UUID` | No | | Keycloak id of the caller (the token's `sub`) |
-| `actor_keycloak_id` | `VARCHAR(64)` | Yes | | Copy of the caller's Keycloak id taken when the row was written. Empty for rows written outside a request, such as by a script |
-| `actor_username` | `VARCHAR(100)` | Yes | | Copy of the caller's username at that moment |
+| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment. Empty for rows written outside a request, such as by a script |
 | `action` | `VARCHAR(50)` | No | | What happened, see [section 4](#4-audit-actions) |
 | `entity_type` | `VARCHAR(50)` | No | | `USER` or `ROLE` |
 | `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the person or role that was changed |
@@ -143,11 +142,12 @@ remove. On a new database the final result is just the two tables above.
 | V2 | Seeds the first menus and the `SUPER_ADMIN` role (both later moved out of the database), and 7 `api_permissions` rows for `SUPER_ADMIN`. One of them, `GET /admin/v1/me/menus`, points at an endpoint that no longer exists and is harmless |
 | V3, V4 | Changes to tables that V8 and V9 later drop |
 | V5 | Adds `api_permissions` rows so `SUPER_ADMIN` can call the protocol endpoints |
-| V6 | Adds `actor_keycloak_id` and `actor_username` to `admin_audit_log` |
+| V6 | Adds `actor_keycloak_id` and `actor_username` to `admin_audit_log` (V11 drops `actor_keycloak_id` again) |
 | V7 | Removes the foreign key from `actor_id`, so the actor is a Keycloak id |
 | V8 | Drops the `users` and `user_roles` tables. People live in Keycloak |
 | V9 | Drops the `menus` and `role_menus` tables. Menus live in Keycloak and in code |
 | V10 | Drops the `roles` table. Roles live in Keycloak |
+| V11 | Drops `admin_audit_log.actor_keycloak_id`. It repeated `actor_id`, which has held the Keycloak id since V7 |
 
 **Order when upgrading an old database.** V9 and V10 delete data, so run the release that copies menus and roles into Keycloak before the
 one that applies them. See the [deployment guide](deployment-guide.md).
