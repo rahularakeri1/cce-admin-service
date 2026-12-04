@@ -17,6 +17,7 @@ import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.admin.client.resource.RoleScopeResource;
 import org.keycloak.admin.client.resource.RolesResource;
 import org.keycloak.representations.idm.ClientRepresentation;
+import org.keycloak.representations.idm.RealmRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.openphc.cce.admin.config.KeycloakProperties;
@@ -358,7 +359,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public List<KeycloakUser> listUsers() {
     try {
-      return realm().users().search("*", 0, 1000, false).stream().map(AdminClientKeycloakGateway::toUser).toList();
+      return realm().users().search("*", 0, READ_LIMIT, false).stream().map(AdminClientKeycloakGateway::toUser).toList();
     } catch (RuntimeException e) {
       throw failure("reading users", e);
     }
@@ -377,7 +378,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public List<String> usersInRole(String roleName) {
     try {
-      return rolesResource(realm()).get(roleName).getUserMembers(0, 1000).stream().map(UserRepresentation::getId).toList();
+      return rolesResource(realm()).get(roleName).getUserMembers(0, READ_LIMIT).stream().map(UserRepresentation::getId).toList();
     } catch (NotFoundException e) {
       return List.of();
     } catch (RuntimeException e) {
@@ -407,6 +408,18 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
           .max(java.util.Comparator.naturalOrder());
     } catch (RuntimeException e) {
       throw failure("reading the user's credentials", e);
+    }
+  }
+
+  @Override
+  public RealmSettings realmSettings() {
+    try {
+      RealmRepresentation r = realm().toRepresentation();
+      java.util.Map<String, String> smtp = r.getSmtpServer();
+      String host = smtp == null ? null : smtp.get("host");
+      return new RealmSettings(host != null && !host.isBlank(), Boolean.TRUE.equals(r.isBruteForceProtected()));
+    } catch (RuntimeException e) {
+      throw failure("reading the realm settings", e);
     }
   }
 

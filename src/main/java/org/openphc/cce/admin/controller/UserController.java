@@ -52,10 +52,11 @@ public class UserController {
       @RequestParam(required = false) String status,
       @RequestParam(required = false) UUID roleId,
       @RequestParam(required = false) String facilityScope,
+      @RequestParam(required = false) String attention,
       @RequestParam(required = false) String q,
       @RequestParam(required = false) Integer page,
       @RequestParam(required = false) Integer pageSize) {
-    UserQueryService.Result result = queryService.list(status, roleId, facilityScope, q, page, pageSize);
+    UserQueryService.Result result = queryService.list(status, roleId, facilityScope, attention, q, page, pageSize);
     return ApiResponse.of(result.users(), result.pagination());
   }
 
