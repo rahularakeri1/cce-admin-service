@@ -555,6 +555,10 @@ attention, what changed recently". Endpoint: [api-reference.md § Home dashboard
 - **Two checks that catch real misconfigurations:** a role that holds an admin tab but has no gateway rule for
   `GET /admin/v1/me` (its people see a tab and are then refused), matched with the gateway's own `AntPathMatcher`;
   and, in the console, a protocol URL with more than one `ACTIVE` version (both versions keep enrolling patients).
+- **Failed changes are listed, not only counted.** The `USER_PROVISIONING_FAILED` and `USER_SYNC_FAILED` rows of the last
+  30 days come back with the username, the operation and Keycloak's reason, and whether the person exists now. A failed
+  creation has no account any more (it was deleted again), so it could never show up in a filtered Users list; listing the
+  rows on Home covers both kinds. A full, searchable history is the job of a later audit screen.
 - **Partial answers over failures.** The database parts and the realm settings are best effort (`DOWN` / `UNKNOWN` /
   `null`), so a database problem still shows the people and roles. Keycloak is required: without it the caller cannot
   be identified, so the call is a `502`.

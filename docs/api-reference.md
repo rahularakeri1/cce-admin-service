@@ -744,7 +744,12 @@ Needs `SUPER_ADMIN`, like every path except `/me` and `/health`. `SUPER_ADMIN` a
       { "id": "...", "createdAt": "2026-12-04T09:58:12Z", "actorUsername": "testadmin", "action": "USER_ROLES_UPDATED",
         "entityType": "USER", "entityId": "...", "entityLabel": "mira.live" }
     ],
-    "failedLast30Days": 0
+    "failed": [
+      { "id": "...", "createdAt": "2026-12-03T14:10:05Z", "actorUsername": "testadmin", "action": "USER_PROVISIONING_FAILED",
+        "entityId": "...", "username": "john.k", "operation": "creation",
+        "reason": "Keycloak could not assign the roles", "personExists": false }
+    ],
+    "failedLast30Days": 1
   }
 } }
 ```
@@ -763,7 +768,11 @@ Needs `SUPER_ADMIN`, like every path except `/me` and `/health`. `SUPER_ADMIN` a
 | `checks.bruteForceProtection` | The realm's `bruteForceProtected`: `ON`, `OFF` or `UNKNOWN` |
 | `activity.recent` | The last 10 rows of `admin_audit_log`, newest first. `null` when the database could not be read |
 | `activity.recent[].entityLabel` | A readable name for the changed person or role: the current username or role name; for one that no longer exists, the `username` or `name` kept in the row's `before`/`after`; otherwise `null` |
-| `activity.failedLast30Days` | Rows of the last 30 days whose action is `USER_PROVISIONING_FAILED` or `USER_SYNC_FAILED`, the two "look at this person in Keycloak" actions ([data-dictionary.md §3](data-dictionary.md#3-admin_audit_log-who-changed-what)). `null` when the database could not be read |
+| `activity.failed` | Those failure rows themselves, at most 20, newest first, so Home can list them. `null` when the database could not be read |
+| `activity.failed[].operation` | What failed: `creation` for `USER_PROVISIONING_FAILED`; for `USER_SYNC_FAILED` the operation the row recorded: `profile update`, `deactivation`, `reactivation` or `role change` |
+| `activity.failed[].username`, `reason` | From the row's `after`: the person's username and Keycloak's error message |
+| `activity.failed[].personExists` | Whether Keycloak has a person with that id **now**. A failed creation is normally `false`: the half-created account was deleted again, so the fix is to create the person again. `true` means the person can be opened and checked |
+| `activity.failedLast30Days` | How many rows of the last 30 days have the action `USER_PROVISIONING_FAILED` or `USER_SYNC_FAILED`, the two "look at this person in Keycloak" actions ([data-dictionary.md §3](data-dictionary.md#3-admin_audit_log-who-changed-what)); it can be more than the 20 listed. `null` when the database could not be read |
 
 **What it does not include.**
 
@@ -775,7 +784,7 @@ Needs `SUPER_ADMIN`, like every path except `/me` and `/health`. `SUPER_ADMIN` a
 **How it is built.** Keycloak: list roles, list users (up to 1000), the members of each console role (up to 1000 each), each
 console role's composites on `cce-admin-ui`, the credentials of each person who could need attention (as in `GET /users`, but for
 everyone, not one page), and the realm settings once. Database: the `api_permissions` rows of all console roles in one query,
-the last 10 audit rows, and one count. With N console roles and M people who could need attention, that is about 2N + M + 4
+the last 10 audit rows, the failure rows of the last 30 days (at most 20) and their count. With N console roles and M people who could need attention, that is about 2N + M + 4
 Keycloak reads per call; at the console's size (tens of people, a handful of roles) this is well under a second.
 
 **Partial answers.** A database failure does not fail the call: `checks.database` is `DOWN` and the parts read from the

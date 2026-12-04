@@ -96,8 +96,8 @@ Every change made through this service writes exactly one row. The table is appe
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
-The only reader today is the Home page's `GET /dashboard`: the last 10 rows, and a count of the two failure actions below over
-the last 30 days ([api-reference.md § Home dashboard](api-reference.md#home-dashboard)). There is no screen to search the whole
+The only reader today is the Home page's `GET /dashboard`: the last 10 rows, and the rows of the two failure actions below
+from the last 30 days (at most 20, with their count) ([api-reference.md § Home dashboard](api-reference.md#home-dashboard)). There is no screen to search the whole
 log yet; query it with SQL.
 
 **Rows that flag a problem.** Two actions mean "look at this person in Keycloak":

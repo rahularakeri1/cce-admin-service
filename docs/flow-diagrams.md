@@ -316,7 +316,7 @@ sequenceDiagram
     AS->>KC: realm settings (email server, brute-force protection)
     Note over AS: failure: email and bruteForceProtection UNKNOWN
     AS->>DB: api_permissions rows of the console roles
-    AS->>DB: last 10 admin_audit_log rows, and a count of failure rows of the last 30 days
+    AS->>DB: last 10 admin_audit_log rows, and the failure rows of the last 30 days (at most 20) with their count
     Note over AS: database failure: checks.database DOWN, those parts null
     AS->>AS: count people and attention states, find roles with no members<br/>and roles with an admin tab but no GET /admin/v1/me rule (AntPathMatcher)
     AS-->>UI: 200 { data: summary }
