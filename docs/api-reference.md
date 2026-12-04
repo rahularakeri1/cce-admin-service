@@ -731,7 +731,7 @@ gets a token like this (only the relevant claims are shown):
 | `realm_access.roles` | Gateway | The roles it matches against `api_permissions` |
 | `facility_scope` | Services | The user's `facility_scope` attribute |
 
-Each UI reads only its own client's list. A user with no menu for a console sees an empty sidebar there.
+Each UI reads only its own client's list. In the Insights UI, a token with no `menu-*` role shows a "no access" screen.
 
 ---
 
