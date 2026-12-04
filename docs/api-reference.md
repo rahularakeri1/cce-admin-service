@@ -596,7 +596,7 @@ fails: `502 KEYCLOAK_SYNC_FAILED`, and the rows **and** the audit row stay saved
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: a system role's rules cannot be changed (removing `SUPER_ADMIN`'s `/admin/v1/**` rules would lock every admin out) |
 | `409` | `ROLE_IN_USE`: an **empty** set while people still hold the role (asked of Keycloak); they would lose all gateway access. An empty set is allowed once nobody holds the role |
-| `502` | `KEYCLOAK_SYNC_FAILED`: rows saved, the Keycloak step failed (Re-sync retries it) |
+| `502` | `KEYCLOAK_SYNC_FAILED`: rows saved, the Keycloak step failed; the rules still apply |
 
 ### `POST /admin/v1/roles/:id/sync`
 

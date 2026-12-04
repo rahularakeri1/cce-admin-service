@@ -55,7 +55,7 @@ duplicate rule itself (`400`).
 **How this service writes it** (`PUT /roles/:id/permissions`):
 - It replaces the role's whole rule set as a difference: unchanged rules keep their row, removed rules are deleted, new rules are inserted.
 - The rows and the audit row are written in one transaction. After that, the service makes sure the role exists in Keycloak. If that step
-  fails, the rows stay saved and the answer is `502 KEYCLOAK_SYNC_FAILED`. Re-sync retries it.
+  fails, the rows stay saved, the rules still apply, and the answer is `502 KEYCLOAK_SYNC_FAILED`.
 - A role that people still hold cannot be saved with no rules. A system role's rules cannot be changed.
 - The service never calls the gateway.
 

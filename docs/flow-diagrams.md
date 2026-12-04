@@ -126,8 +126,7 @@ flowchart TD
 ```
 
 Keeping the database change when the Keycloak step fails is deliberate: the role's intended rules are saved, and the gateway
-loads them on its timer either way. `cce-admin-ui` shows a "sync failed, retry" state and a **Re-sync** action
-(`POST /roles/:id/sync`, Flow 5) instead of discarding the edit.
+loads them on its timer either way, so the edit is not discarded.
 
 A role that people still hold must keep at least one rule, or they would lose all gateway access. A system role's rules
 (`SUPER_ADMIN`'s `/admin/v1/**` rows) cannot be changed, so no one can lock every admin out.
