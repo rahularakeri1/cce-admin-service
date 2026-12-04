@@ -3,6 +3,17 @@
 These diagrams show what the service does today, step by step, for its main requests. They are drawn from the code. For each
 endpoint's fields, rules and error codes, see [api-reference.md](api-reference.md).
 
+## Contents
+
+- [Flow 1 — Authenticated request lifecycle](#flow-1--authenticated-request-lifecycle)
+- [Flow 2 — User creation](#flow-2--user-creation)
+- [Flow 3 — Role assignment diff](#flow-3--role-assignment-diff)
+- [Flow 4 — Permission replacement](#flow-4--permission-replacement)
+- [Flow 5 — Manual re-sync](#flow-5--manual-re-sync)
+- [Flow 6 — Sidebar render](#flow-6--sidebar-render)
+- [Flow 7 — Users list (a read)](#flow-7--users-list-a-read)
+- [Flow 8 — Roles list (a read)](#flow-8--roles-list-a-read)
+
 ---
 
 ## Flow 1 — Authenticated request lifecycle

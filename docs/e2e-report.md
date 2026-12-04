@@ -14,6 +14,15 @@ stack**: Keycloak, Postgres (`ccedb`), `cce-admin-service`, `gateway-service`, `
 `cce-insights-service`. Nothing is mocked. The runner is [`scripts/e2e/run_e2e.py`](../scripts/e2e/run_e2e.py)
 (how to run it: [developer-setup.md](developer-setup.md#end-to-end-run)).
 
+## Contents
+
+- [What was and was not covered](#what-was-and-was-not-covered)
+- [Findings](#findings)
+- [Results](#results)
+- [Re-run after people moved into Keycloak (2026-12-01)](#re-run-after-people-moved-into-keycloak-2026-12-01)
+- [How the run protects your data](#how-the-run-protects-your-data)
+- [Browser click-through (manual)](#browser-click-through-manual)
+
 ## What was and was not covered
 
 | Covered by the runner (API level) | Not covered — needs a person in a browser |

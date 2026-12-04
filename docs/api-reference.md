@@ -8,6 +8,9 @@ explorable spec.
 
 The service has 20 operations over 13 paths: 7 on users, 10 on roles, plus `GET /me`, `GET /menus` and `GET /health`.
 
+To see where each field is stored in Keycloak, and what it means, go to
+[Payload reference](#payload-reference-what-each-field-becomes-in-keycloak).
+
 Every endpoint except `GET /health` needs a Bearer JWT. In a deployed environment a request has already passed
 `gateway-service`'s permission check; this service validates the JWT again on its own and applies its own role check (see
 [Authorization](#authorization) and [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)).
@@ -15,7 +18,43 @@ Every endpoint except `GET /health` needs a Bearer JWT. In a deployed environmen
 Keycloak is the only store of people, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`); see [data-dictionary.md](data-dictionary.md) for their columns.
 
+## Contents
+
+- [Response envelope](#response-envelope)
+- [Error codes](#error-codes)
+- [Current user](#current-user)
+  - [`GET /me`](#get-me)
+  - [Menus are in the login token](#menus-are-in-the-login-token)
+- [Users](#users)
+  - [`GET /admin/v1/users`](#get-adminv1users)
+  - [`POST /admin/v1/users`](#post-adminv1users)
+  - [How changes to an existing person are applied](#how-changes-to-an-existing-person-are-applied)
+  - [`GET /admin/v1/users/:id`](#get-adminv1usersid)
+  - [`PUT /admin/v1/users/:id`](#put-adminv1usersid)
+  - [`PATCH /admin/v1/users/:id/status`](#patch-adminv1usersidstatus)
+  - [`PUT /admin/v1/users/:id/roles`](#put-adminv1usersidroles)
+  - [`POST /admin/v1/users/:id/reset-password`](#post-adminv1usersidreset-password)
+  - [`attention`](#attention)
+  - [Lockout guards](#lockout-guards)
+- [Roles](#roles)
+  - [`GET /admin/v1/roles` and `GET /admin/v1/roles/:id`](#get-adminv1roles-and-get-adminv1rolesid)
+  - [`POST /admin/v1/roles`](#post-adminv1roles)
+  - [`PUT /admin/v1/roles/:id`](#put-adminv1rolesid)
+  - [`DELETE /admin/v1/roles/:id`](#delete-adminv1rolesid)
+  - [`GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`](#get-adminv1rolesidmenus-put-adminv1rolesidmenus)
+  - [`GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`](#get-adminv1rolesidpermissions-put-adminv1rolesidpermissions)
+  - [`POST /admin/v1/roles/:id/sync`](#post-adminv1rolesidsync)
+- [Menus](#menus)
+- [Payload reference: what each field becomes in Keycloak](#payload-reference-what-each-field-becomes-in-keycloak)
+- [Operational endpoints](#operational-endpoints)
+  - [`GET /admin/v1/health`](#get-adminv1health)
+  - [Swagger / OpenAPI](#swagger--openapi)
+- [Authorization](#authorization)
+- [Protocols](#protocols)
+
 ## Response envelope
+
+[Back to contents](#contents)
 
 Success:
 ```json
@@ -34,6 +73,8 @@ Error:
 `GET /health` is the exception: it answers a bare `{ "status": ... }`.
 
 ## Error codes
+
+[Back to contents](#contents)
 
 | HTTP | Code | When |
 |---|---|---|
@@ -60,6 +101,8 @@ One exception handler (`GlobalExceptionHandler`) maps each domain exception to e
 ---
 
 ## Current user
+
+[Back to contents](#contents)
 
 ### `GET /me`
 
@@ -103,6 +146,8 @@ is harmless.
 ---
 
 ## Users
+
+[Back to contents](#contents)
 
 People are read from and written to Keycloak only; the service keeps no copy of them.
 
@@ -391,6 +436,8 @@ A system account that was disabled outside the console is restored by re-running
 
 ## Roles
 
+[Back to contents](#contents)
+
 `/admin/v1/roles`
 
 | Method | Path | Purpose |
@@ -619,6 +666,8 @@ its own timer (see above).
 
 ## Menus
 
+[Back to contents](#contents)
+
 `/admin/v1/menus`
 
 | Method | Path | Purpose |
@@ -652,7 +701,91 @@ the labels from `GET /menus`. Like everything under `/admin/v1` except `/me` and
 
 ---
 
+## Payload reference: what each field becomes in Keycloak
+
+[Back to contents](#contents)
+
+Every field this service accepts, in one place. Each field goes to its own endpoint (shown in the table); they are combined here only to show the values.
+
+```json
+{
+  "username": "mira.live",
+  "email": "mira@example.org",
+  "firstName": "Mira",
+  "lastName": "Live",
+  "facilityScope": "Kigali",
+  "roleIds": ["5f0c2d1e-8a41-4a53-9b0e-1c7d3f2a6e90"],
+  "status": "INACTIVE",
+
+  "name": "FACILITY_ADMIN",
+  "displayName": "Facility administrator",
+  "description": "Manages one facility's staff and data.",
+  "menuKeys": ["dashboard", "admin-users"],
+  "permissions": [
+    { "httpMethod": "GET", "uriPattern": "/v1/protocol/protocol-definitions", "description": "List protocols", "category": "Protocols" }
+  ]
+}
+```
+
+| Field | Allowed values | Sent to | Where it lives | What it means |
+|---|---|---|---|---|
+| `username` | Required. 3 to 100 characters: letters, digits and `. _ @ + -`. Example `mira.live` | `POST /users` | Keycloak user, field `username` | Sign-in name. Permanent. Lower-cased |
+| `email` | Required. A valid address, at most 255 | `POST` / `PUT /users` | Keycloak user, field `email` | Where the invitation goes. A changed email is marked unverified and a verification mail is sent |
+| `firstName`, `lastName` | Optional. Free text, at most 100. Blank or missing clears it | `POST` / `PUT /users` | Keycloak user, fields `firstName`, `lastName` | Display name |
+| `facilityScope` | Optional. Free text, at most 255, for example `Kigali`. Blank removes it | `POST` / `PUT /users` | Keycloak user attribute `facility_scope` | Facility or area the person works in. Carried in the token as the claim `facility_scope` |
+| `roleIds` | Required. A list of Keycloak role ids of existing console roles. `[]` means no roles | `POST /users`, `PUT /users/:id/roles` | Keycloak realm role mappings of the user | The console roles the person holds. Only the difference is applied |
+| `status` | `ACTIVE` or `INACTIVE` (exact upper case) | `PATCH /users/:id/status` | Keycloak user, field `enabled` | `ACTIVE` is `enabled: true`. `INACTIVE` is `enabled: false` and ends the person's sessions |
+| `name` | Required. `UPPER_SNAKE_CASE`, starting with a letter, at most 100. Examples `FACILITY_ADMIN`, `PROTOCOL_VIEWER` | `POST /roles` | Keycloak realm role, field `name` | The role's identity. Permanent. Also the `permission_name` of its gateway rules |
+| `displayName` | Required. Free text, at most 150 | `POST` / `PUT /roles` | Keycloak role attribute `cce_display_name` (also copied to the role's `description`) | What the consoles show |
+| `description` | Optional. Free text | `POST` / `PUT /roles` | Keycloak role attribute `cce_description` | Longer text for the role |
+| `menuKeys` | Any of the 10 keys from `GET /menus`: `dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`, `ingestion` (Insights), `admin-users`, `admin-roles`, `admin-protocols` (admin console). `[]` clears them | `PUT /roles/:id/menus` | Keycloak client roles `menu-<key>` inside the role (composites), on `cce-insights-ui` or `cce-admin-ui` | The menus users with this role see. They reach the token in `resource_access.<client>.roles` |
+| `permissions[]` | A list of rules, `[]` for none. See the four fields below | `PUT /roles/:id/permissions` | **Database**, table `api_permissions`, not Keycloak | The API calls this role may make |
+| `permissions[].httpMethod` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` | same | `http_method` | The method the rule allows |
+| `permissions[].uriPattern` | Required. Starts with `/`, no spaces, at most 512. `*` matches one path segment, `**` matches several. Example `/v1/protocol/protocol-definitions/*` | same | `uri_pattern` | The path the rule allows |
+| `permissions[].description` | Optional. Free text | same | `description` | Note for admins |
+| `permissions[].category` | Optional. Free text, at most 255, for example `Protocols` | same | `resource_category` | The group shown in the Permissions tab |
+
+Set by the service, not sent by the caller:
+
+| Where | Attribute | Meaning |
+|---|---|---|
+| Keycloak role | `cce_console_role` = `"true"` | Marks a role the console manages. Roles without it are not listed |
+| Keycloak role | `cce_system` = `"true"` / `"false"` | A system role cannot be changed or deleted |
+| Keycloak role | `cce_created_at`, `cce_updated_at` (a timestamp, for example `2026-12-04T09:00:00+00:00`) | When the role was made and last edited |
+| Keycloak user | `cce_system` = `"true"` | A system account is read-only in the console |
+| Keycloak user | `cce_invite_sent_at`, `cce_reset_sent_at` (a timestamp, for example `2026-12-04T09:30:00Z`) | When the last invitation or reset email went out. Keycloak does not record it, and the Users list uses it for [`attention`](#attention) |
+
+
+**What the UI receives.** After sign-in, a user whose role `FACILITY_ADMIN` holds the menus `dashboard`, `facilities` and `admin-users`
+gets a token like this (only the relevant claims are shown):
+
+```json
+{
+  "sub": "0b7e1c9a-3d52-4f6e-8a14-2c9d5e7f1b30",
+  "preferred_username": "mira.live",
+  "facility_scope": "Kigali",
+  "realm_access": { "roles": ["FACILITY_ADMIN"] },
+  "resource_access": {
+    "cce-insights-ui": { "roles": ["menu-dashboard", "menu-facilities"] },
+    "cce-admin-ui":    { "roles": ["menu-admin-users"] }
+  }
+}
+```
+
+| Claim | Used by | Meaning |
+|---|---|---|
+| `resource_access.cce-insights-ui.roles` | Insights UI | Its sidebar. Each `menu-<key>` is one entry; the UI drops the `menu-` prefix and looks the key up in its own list of label, icon and path |
+| `resource_access.cce-admin-ui.roles` | Admin console | Its tabs, the same way |
+| `realm_access.roles` | Gateway | The roles it matches against `api_permissions` |
+| `facility_scope` | Services | The user's `facility_scope` attribute |
+
+Each UI reads only its own client's list. In the Insights UI, a token with no `menu-*` role shows a "no access" screen.
+
+---
+
 ## Operational endpoints
+
+[Back to contents](#contents)
 
 ### `GET /admin/v1/health`
 
@@ -675,6 +808,8 @@ use a client that sends a Bearer token.
 
 ## Authorization
 
+[Back to contents](#contents)
+
 The service refuses what a role may not do, independent of the gateway. It uses the console roles **Keycloak holds for the
 caller**, read from Keycloak on every request by the token's `sub`, not the role claim inside the token. `JWT_ROLES_CLAIM_PATH`
 (default `realm_access.roles`) only says where the roles live in Keycloak: realm roles, or `resource_access.<client>.roles` for
@@ -691,6 +826,8 @@ A deactivation or role change therefore applies to this service from the caller'
 ---
 
 ## Protocols
+
+[Back to contents](#contents)
 
 **This service has no protocol endpoints.** `cce-admin-ui`'s Protocols tab calls `cce-protocol-service`'s own API **through the
 gateway**, with the user's token:

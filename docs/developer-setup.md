@@ -2,6 +2,14 @@
 
 How to run `cce-admin-service` and the admin console `cce-admin-ui` on your machine.
 
+## Contents
+
+- [Prerequisites](#prerequisites)
+- [1. Local environment](#1-local-environment)
+- [2. Backend — `cce-admin-service`](#2-backend--cce-admin-service)
+- [3. Frontend — `cce-admin-ui`](#3-frontend--cce-admin-ui)
+- [4. Running the full loop locally](#4-running-the-full-loop-locally)
+
 ## Prerequisites
 
 - Java 21, Maven
