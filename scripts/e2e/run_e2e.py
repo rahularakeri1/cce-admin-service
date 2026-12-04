@@ -417,9 +417,9 @@ def phase5():
     s, u = kc.call("GET", f"/users/{kuid}")
     check("P5", "changing the facility scope updates the Keycloak attribute", (u.get("attributes") or {}).get("facility_scope") == ["Huye-E2E"], u.get("attributes"))
 
-    rows = psql(f"select actor_keycloak_id, actor_username from admin_audit_log where actor_id='{c.super_id}' order by created_at desc limit 3")
+    rows = psql(f"select actor_id, actor_username from admin_audit_log where actor_id='{c.super_id}' order by created_at desc limit 3")
     ksuper = kc.user_id(c.super_name)
-    check("P5", "audit rows keep an actor snapshot (Keycloak id + username)", bool(rows) and all(r.split("|")[0] == ksuper and r.split("|")[1] == c.super_name for r in rows), rows)
+    check("P5", "audit rows record the actor (Keycloak id + username)", bool(rows) and all(r.split("|")[0] == ksuper and r.split("|")[1] == c.super_name for r in rows), rows)
 
 
 def s7_s8():

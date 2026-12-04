@@ -20,10 +20,7 @@ public class AdminAuditLog {
   @Column(name = "actor_id", nullable = false)
   private UUID actorId;
 
-  /** Snapshot of who acted, taken when the row was written (the Keycloak user id and username at that moment). */
-  @Column(name = "actor_keycloak_id")
-  private String actorKeycloakId;
-
+  /** The caller's username at the moment of the change, so the row stays true after a rename or removal. */
   @Column(name = "actor_username")
   private String actorUsername;
 
@@ -57,14 +54,6 @@ public class AdminAuditLog {
 
   public void setId(UUID id) {
     this.id = id;
-  }
-
-  public String getActorKeycloakId() {
-    return actorKeycloakId;
-  }
-
-  public void setActorKeycloakId(String actorKeycloakId) {
-    this.actorKeycloakId = actorKeycloakId;
   }
 
   public String getActorUsername() {

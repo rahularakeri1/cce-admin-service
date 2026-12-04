@@ -68,7 +68,7 @@ development only.
 |---|---|---|
 | `DATABASE_URL` | `jdbc:postgresql://localhost:5432/ccedb` | The shared `ccedb` database (see [Database](#database)) |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `cce_user` / `cce_pass` | Local defaults; always set real values in a shared environment |
-| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so V1–V10 all run on a schema that already holds other services' tables |
+| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so V1–V11 all run on a schema that already holds other services' tables |
 
 ### Tokens (must match gateway-service)
 
@@ -163,7 +163,7 @@ There is no UI path to create the first admin, so the order matters:
 
 1. **Prepare the realm**: [Keycloak realm setup](#keycloak-realm-setup-once-per-environment) above, and `JWT_ROLES_CLAIM_PATH`
    set the same here and on gateway-service.
-2. **Start the service.** Flyway runs V1–V10. They create `admin_audit_log`, seed the `api_permissions` rows `SUPER_ADMIN` needs
+2. **Start the service.** Flyway runs V1–V11. They create `admin_audit_log`, seed the `api_permissions` rows `SUPER_ADMIN` needs
    (`/admin/v1/**`, `/admin/v1/me`, the protocol calls), and drop the old tables V1 also created. At startup the service also
    makes sure `SUPER_ADMIN` exists in Keycloak as a system console role, creates the 10 menu roles `menu-<key>` and gives
    `SUPER_ADMIN` every page. Both steps are best effort: a failure is logged and retried at the next start.
