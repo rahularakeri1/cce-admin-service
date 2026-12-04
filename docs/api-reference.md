@@ -707,6 +707,32 @@ Set by the service, not sent by the caller:
 | Keycloak user | `cce_system` = `"true"` | A system account is read-only in the console |
 | Keycloak user | `cce_invite_sent_at`, `cce_reset_sent_at` (a timestamp, for example `2026-12-04T09:30:00Z`) | When the last invitation or reset email went out. Keycloak does not record it, and the Users list uses it for [`attention`](#attention) |
 
+
+**What the UI receives.** After sign-in, a user whose role `FACILITY_ADMIN` holds the menus `dashboard`, `facilities` and `admin-users`
+gets a token like this (only the relevant claims are shown):
+
+```json
+{
+  "sub": "0b7e1c9a-3d52-4f6e-8a14-2c9d5e7f1b30",
+  "preferred_username": "mira.live",
+  "facility_scope": "Kigali",
+  "realm_access": { "roles": ["FACILITY_ADMIN"] },
+  "resource_access": {
+    "cce-insights-ui": { "roles": ["menu-dashboard", "menu-facilities"] },
+    "cce-admin-ui":    { "roles": ["menu-admin-users"] }
+  }
+}
+```
+
+| Claim | Used by | Meaning |
+|---|---|---|
+| `resource_access.cce-insights-ui.roles` | Insights UI | Its sidebar. Each `menu-<key>` is one entry; the UI drops the `menu-` prefix and looks the key up in its own list of label, icon and path |
+| `resource_access.cce-admin-ui.roles` | Admin console | Its tabs, the same way |
+| `realm_access.roles` | Gateway | The roles it matches against `api_permissions` |
+| `facility_scope` | Services | The user's `facility_scope` attribute |
+
+Each UI reads only its own client's list. A user with no menu for a console sees an empty sidebar there.
+
 ---
 
 ## Operational endpoints
