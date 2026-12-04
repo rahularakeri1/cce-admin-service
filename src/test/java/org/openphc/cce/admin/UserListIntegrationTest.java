@@ -198,6 +198,43 @@ class UserListIntegrationTest {
   }
 
   @Test
+  void filtersByAttentionBeforePaging() throws Exception {
+    for (int i = 0; i < 3; i++) {
+      FakeRealm.Person p = tagged("waiting" + i, true, "Wait", "Ing" + i);
+      p.emailVerified = false;
+      p.passwordCreatedAt = null;
+      p.createdAt = Instant.now().minusSeconds(60L * i);
+    }
+    FakeRealm.Person expired = tagged("expired", true, "Ex", "Pired");
+    expired.emailVerified = false;
+    expired.passwordCreatedAt = null;
+    expired.createdAt = Instant.now().minus(java.time.Duration.ofDays(30));
+    FakeRealm.Person disabled = tagged("disabled", false, "Dis", "Abled"); // never flagged
+    disabled.emailVerified = false;
+    disabled.passwordCreatedAt = null;
+    tagged("fine", true, "Fine", "Person");
+
+    list("attention=INVITE_PENDING&pageSize=2")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.pagination.total").value(3))
+        .andExpect(jsonPath("$.data.length()").value(2))
+        .andExpect(jsonPath("$.data[0].username").value("waiting0-" + tag.toLowerCase()))
+        .andExpect(jsonPath("$.data[0].attention").value("INVITE_PENDING"));
+    list("attention=invite_expired") // case does not matter
+        .andExpect(jsonPath("$.pagination.total").value(1))
+        .andExpect(jsonPath("$.data[0].username").value("expired-" + tag.toLowerCase()));
+    list("attention=RESET_PENDING").andExpect(jsonPath("$.pagination.total").value(0));
+    list("attention=INVITE_PENDING&q=waiting1").andExpect(jsonPath("$.pagination.total").value(1));
+  }
+
+  @Test
+  void rejectsAnUnknownAttentionWith400() throws Exception {
+    list("attention=LOCKED")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+  }
+
+  @Test
   void requiresAToken() throws Exception {
     mockMvc.perform(get("/admin/v1/users")).andExpect(status().isUnauthorized());
   }

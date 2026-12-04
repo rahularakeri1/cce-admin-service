@@ -12,6 +12,9 @@ import java.util.Map;
  */
 public interface KeycloakGateway {
 
+  /** The most people {@link #listUsers()} and the most members {@link #usersInRole} return: one call each, no paging. */
+  int READ_LIMIT = 1000;
+
   /** Creates the role in the configured pocket if it is missing, or updates its description. Never deletes anything else. */
   void ensureRole(String roleName, String description);
 
@@ -52,7 +55,7 @@ public interface KeycloakGateway {
   /** One person by Keycloak id, or empty. */
   java.util.Optional<KeycloakUser> getUser(String keycloakUserId);
 
-  /** Everyone in the realm (up to 1000), in one call. */
+  /** Everyone in the realm (up to {@link #READ_LIMIT}), in one call. */
   List<KeycloakUser> listUsers();
 
   /** The roles this person holds in the configured pocket. */
@@ -72,6 +75,9 @@ public interface KeycloakGateway {
 
   /** Sends ONE email carrying all the given required actions, valid for {@code lifespanSeconds}. */
   void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds);
+
+  /** The realm's email server and brute-force settings (needs the service account's {@code view-realm} role). */
+  RealmSettings realmSettings();
 
   // Menus (docs/design-keycloak-menus.md): a page is a client role on its console's client; a console role (in the configured
   // pocket) CONTAINS the menu roles it may see, so Keycloak adds them to the token by itself.

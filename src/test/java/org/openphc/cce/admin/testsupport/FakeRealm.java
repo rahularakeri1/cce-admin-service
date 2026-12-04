@@ -65,6 +65,9 @@ public class FakeRealm {
   private final Set<String> clientRoles = new TreeSet<>();
   /** Realm role -> the client roles it contains (composite), as "clientId/name". */
   private final Map<String, Set<String>> composites = new HashMap<>();
+  /** The realm settings GET /dashboard reports; both on, as in a configured realm, until a test changes them. */
+  public boolean emailConfigured;
+  public boolean bruteForceProtected;
 
   public FakeRealm() {
     clear();
@@ -77,6 +80,8 @@ public class FakeRealm {
     addConsoleRole("SUPER_ADMIN", "Super Administrator", "Full access to the admin console and every menu.", true);
     clientRoles.clear();
     composites.clear();
+    emailConfigured = true;
+    bruteForceProtected = true;
   }
 
   public synchronized Person add(Person p) {

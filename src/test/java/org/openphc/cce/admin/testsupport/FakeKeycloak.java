@@ -14,6 +14,7 @@ import org.openphc.cce.admin.client.KeycloakUser;
 import org.openphc.cce.admin.client.KeycloakUserExistsException;
 import org.openphc.cce.admin.client.KeycloakUserProfile;
 import org.openphc.cce.admin.client.KeycloakUserSpec;
+import org.openphc.cce.admin.client.RealmSettings;
 import org.openphc.cce.admin.exception.SyncFailedException;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -250,7 +251,7 @@ public class FakeKeycloak implements KeycloakGateway {
   @Override
   public List<KeycloakUser> listUsers() {
     enter("listUsers", null);
-    return realm.all().stream().map(FakeKeycloak::toUser).toList();
+    return realm.all().stream().limit(READ_LIMIT).map(FakeKeycloak::toUser).toList(); // as Keycloak's search, capped
   }
 
   @Override
@@ -286,6 +287,12 @@ public class FakeKeycloak implements KeycloakGateway {
   public void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds) {
     enter("sendActionsEmail", String.join(",", actions));
     need(keycloakUserId);
+  }
+
+  @Override
+  public RealmSettings realmSettings() {
+    enter("realmSettings", null);
+    return new RealmSettings(realm.emailConfigured, realm.bruteForceProtected);
   }
 
   private static KeycloakRole toRole(FakeRealm.RealmRole r) {
