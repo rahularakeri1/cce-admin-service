@@ -8,6 +8,9 @@ explorable spec.
 
 The service has 20 operations over 13 paths: 7 on users, 10 on roles, plus `GET /me`, `GET /menus` and `GET /health`.
 
+To see what each field becomes in Keycloak, with one full sample request per endpoint, go to
+[Payload reference](#payload-reference-what-each-field-becomes-in-keycloak).
+
 Every endpoint except `GET /health` needs a Bearer JWT. In a deployed environment a request has already passed
 `gateway-service`'s permission check; this service validates the JWT again on its own and applies its own role check (see
 [Authorization](#authorization) and [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)).
@@ -649,6 +652,283 @@ within its console.
 
 Any key not in this table, `admin-menus` included, is `404 MENU_NOT_FOUND` in `PUT /roles/:id/menus`. The admin console reads
 the labels from `GET /menus`. Like everything under `/admin/v1` except `/me` and `/health`, it needs `SUPER_ADMIN`.
+
+---
+
+## Payload reference: what each field becomes in Keycloak
+
+For every endpoint that changes something, this section shows **one request with every field filled in**, what each field means,
+and **what the service sends to Keycloak because of it**. The endpoint sections above give the rules and error codes; this section
+answers "where does this value end up?".
+
+How to read it:
+
+- Keycloak paths are relative to `/admin/realms/cce`. The service signs in to Keycloak as its own service account
+  (`cce-admin-service`, `client_credentials`) and sends that token on every call.
+- Keycloak stores a custom attribute as a **list of strings**: `"facility_scope": ["Kigali"]`, even though the console treats it as one value.
+- The bodies below are taken from the service code (`AdminClientKeycloakGateway`, `UserCreationService`, `UserManagementService`,
+  `RoleDirectory`, `MenuRoles`). They were not captured from a live call, so a field Keycloak adds on its own (an `id`, a
+  timestamp, `access` flags) is left out.
+- A role is referred to by its **name** in Keycloak calls, and by its Keycloak **id** in this API. The service translates one
+  into the other.
+- Roles are realm roles when `JWT_ROLES_CLAIM_PATH` is `realm_access.roles` (the default). With a `resource_access.<client>.roles`
+  path the same calls go to that client's roles instead.
+
+Jump to: [create user](#post-users) · [edit user](#put-usersid) · [status](#patch-usersidstatus) · [user roles](#put-usersidroles) ·
+[reset password](#post-usersidreset-password) · [create role](#post-roles) · [edit role](#put-rolesid) ·
+[role menus](#put-rolesidmenus) · [role rules](#put-rolesidpermissions) · [delete role](#delete-rolesid)
+
+### POST /users
+
+Request, with every field:
+
+```json
+{
+  "username": "mira.live",
+  "email": "Mira@Example.org",
+  "firstName": "Mira",
+  "lastName": "Live",
+  "facilityScope": "Kigali",
+  "roleIds": ["5f0c2d1e-8a41-4a53-9b0e-1c7d3f2a6e90"]
+}
+```
+
+| Field | Required | Meaning | Becomes in Keycloak |
+|---|---|---|---|
+| `username` | Yes. 3 to 100 characters: letters, digits and `. _ @ + -` | The sign-in name. Permanent | User field `username`. Lower-cased first, as Keycloak does |
+| `email` | Yes. Valid address, at most 255 | Where the invitation goes | User field `email`. Lower-cased. `emailVerified` is set to `false` |
+| `firstName`, `lastName` | No. At most 100 each | Display name. Blank is "not set" | User fields `firstName`, `lastName` |
+| `facilityScope` | No. At most 255 | Which facility or area the person works in | User attribute `facility_scope` (a one-item list). The token carries it as the claim `facility_scope` |
+| `roleIds` | Yes. Can be empty | Console roles to give the person. Each id is a Keycloak role id | Realm role mappings. The service looks up each name, then assigns them |
+
+Not sent by the caller, but set by the service: `enabled: true`, and the attributes `cce_invite_sent_at` (see below). A new
+account has no password; the person sets one from the invitation link.
+
+What the service sends to Keycloak, in order:
+
+```text
+1  POST /users                                   create the account
+   {"username":"mira.live","email":"mira@example.org","firstName":"Mira","lastName":"Live",
+    "enabled":true,"emailVerified":false}
+   -> 201, Location: .../users/<keycloak-user-id>   (this id is the user's id everywhere in this API)
+
+2  GET  /users/<id>, then PUT /users/<id>        only when facilityScope was given
+   the full user as read, with   "attributes":{"facility_scope":["Kigali"]}   merged in
+
+3  GET  /roles/FACILITY_ADMIN                    once per role, to read its representation
+   POST /users/<id>/role-mappings/realm          the role representations as read, for example
+   [{"id":"5f0c2d1e-...","name":"FACILITY_ADMIN","composite":true,"clientRole":false,...}]
+
+4  PUT  /users/<id>/execute-actions-email?client_id=cce-admin-ui
+        &redirect_uri=http://localhost:3002/&lifespan=259200
+   ["VERIFY_EMAIL","UPDATE_PASSWORD"]            the invitation email
+
+5  GET  /users/<id>, then PUT /users/<id>        only when step 4 worked
+   attributes merged with   "cce_invite_sent_at":["2026-12-04T09:30:00Z"]
+```
+
+- `client_id`, `redirect_uri` and `lifespan` come from `KEYCLOAK_INVITE_CLIENT_ID`, `KEYCLOAK_INVITE_REDIRECT_URI` and
+  `KEYCLOAK_INVITE_LIFESPAN_SECONDS` (259200 s = 72 h).
+- `VERIFY_EMAIL` and `UPDATE_PASSWORD` are Keycloak's **required actions**: the person must verify the address and choose a
+  password before their first sign-in.
+- If step 2 or 3 fails, the service deletes the account again (`DELETE /users/<id>`). See
+  [How the service creates a user](#post-adminv1users).
+
+### PUT /users/:id
+
+Request, with every field:
+
+```json
+{ "firstName": "Mira", "lastName": "Live-Kamau", "email": "mira.new@example.org", "facilityScope": "Musanze" }
+```
+
+| Field | Required | Becomes in Keycloak |
+|---|---|---|
+| `firstName`, `lastName` | No. Missing, `null` or blank clears the name | User fields `firstName`, `lastName`. A cleared name is sent as `""`, because Keycloak ignores a field that is left out |
+| `email` | Yes | User field `email`. If it differs from the current one, `emailVerified` is set to `false` as well |
+| `facilityScope` | No. Missing, `null` or blank removes it | Attribute `facility_scope` set to `["Musanze"]`, or removed from `attributes` |
+
+`username` cannot be changed, and `status` and roles have their own endpoints.
+
+```text
+1  GET /users/<id>, then PUT /users/<id>
+   the full user as read, with   "firstName":"Mira","lastName":"Live-Kamau",
+   "email":"mira.new@example.org","emailVerified":false      (emailVerified only when the email changed)
+
+2  GET /users/<id>, then PUT /users/<id>
+   "attributes":{"facility_scope":["Musanze"], ...other attributes untouched...}
+
+3  PUT /users/<id>/execute-actions-email?client_id=cce-admin-ui&redirect_uri=...&lifespan=259200
+   ["VERIFY_EMAIL"]                              only when the email changed; a failure here is a warning
+```
+
+### PATCH /users/:id/status
+
+Request: `{ "status": "INACTIVE" }`
+
+| Field | Allowed values | Becomes in Keycloak |
+|---|---|---|
+| `status` | `ACTIVE`, `INACTIVE` | User field `enabled`: `true` for `ACTIVE`, `false` for `INACTIVE` |
+
+```text
+INACTIVE:  GET /users/<id>, then PUT /users/<id>   {"enabled":false, ...rest as read...}
+           POST /users/<id>/logout                  ends every session, so refresh tokens stop working
+ACTIVE:    GET /users/<id>, then PUT /users/<id>   {"enabled":true, ...rest as read...}
+```
+
+The person's role mappings are left alone. If the logout fails, the disable is reversed.
+
+### PUT /users/:id/roles
+
+Request: `{ "roleIds": ["5f0c2d1e-8a41-4a53-9b0e-1c7d3f2a6e90", "a1b2c3d4-0000-4000-8000-00000000abcd"] }`
+
+| Field | Meaning | Becomes in Keycloak |
+|---|---|---|
+| `roleIds` | The complete set of console roles the person should hold. `[]` removes them all | Only the **difference** is sent: roles added are assigned, roles removed are unassigned |
+
+```text
+added:    POST   /users/<id>/role-mappings/realm   [ {role representation}, ... ]
+removed:  DELETE /users/<id>/role-mappings/realm   [ {role representation}, ... ]
+```
+
+Keycloak's own roles (for example `default-roles-cce`) are never in the difference, so they are never removed. The same set
+sent again makes no Keycloak call.
+
+### POST /users/:id/reset-password
+
+No request body.
+
+```text
+PUT /users/<id>/execute-actions-email?client_id=cce-admin-ui&redirect_uri=...&lifespan=259200
+["VERIFY_EMAIL","UPDATE_PASSWORD"]
+
+GET /users/<id>, then PUT /users/<id>      only after the email was sent
+attributes merged with   "cce_reset_sent_at":["2026-12-04T09:45:00Z"]
+```
+
+The two attributes `cce_invite_sent_at` and `cce_reset_sent_at` exist because Keycloak records nothing when it sends these
+emails. The Users list compares them with the link lifespan to work out [`attention`](#attention).
+
+### POST /roles
+
+Request, with every field:
+
+```json
+{ "name": "FACILITY_ADMIN", "displayName": "Facility administrator", "description": "Manages one facility's staff and data." }
+```
+
+| Field | Required | Meaning | Becomes in Keycloak |
+|---|---|---|---|
+| `name` | Yes. `UPPER_SNAKE_CASE`, at most 100. Permanent | The role's identity. Also the `permission_name` of its gateway rules | Role field `name`. It must be free in Keycloak: a role of that name, console role or not, blocks it |
+| `displayName` | Yes. At most 150 | What the consoles show | Attribute `cce_display_name`. Also written to the role's own `description` field, so it reads well in Keycloak's admin console |
+| `description` | No | Longer text | Attribute `cce_description`. Left out when not given |
+
+Set by the service, not by the caller: `cce_console_role` = `true` (this is what marks it as a role the console manages),
+`cce_system` = `false`, `cce_created_at`, `cce_updated_at`.
+
+```text
+1  GET  /roles/FACILITY_ADMIN                   must answer 404, or the name is taken
+2  POST /roles
+   {"name":"FACILITY_ADMIN",
+    "description":"Facility administrator",
+    "attributes":{
+      "cce_console_role":["true"],
+      "cce_system":["false"],
+      "cce_display_name":["Facility administrator"],
+      "cce_description":["Manages one facility's staff and data."],
+      "cce_created_at":["2026-12-04T09:00:00+00:00"],
+      "cce_updated_at":["2026-12-04T09:00:00+00:00"]}}
+```
+
+A new role has no menus and no gateway rules until you set them with the two endpoints below.
+
+### PUT /roles/:id
+
+Request, with every field:
+
+```json
+{ "displayName": "Facility administrator (district)", "description": "Updated text." }
+```
+
+`name` in the body is ignored. The role keeps its name, `cce_system` and `cce_created_at`.
+
+```text
+GET /roles/FACILITY_ADMIN, then PUT /roles/FACILITY_ADMIN
+"description":"Facility administrator (district)",
+"attributes":{ "cce_display_name":["Facility administrator (district)"],
+               "cce_description":["Updated text."], "cce_updated_at":["..."], ...others as read... }
+```
+
+### PUT /roles/:id/menus
+
+Request, with every field:
+
+```json
+{ "menuKeys": ["dashboard", "facilities", "admin-users"] }
+```
+
+| Field | Meaning | Becomes in Keycloak |
+|---|---|---|
+| `menuKeys` | The complete set of menus the role should show. `[]` clears them. Keys come from `GET /menus` | Each key is a **client role** named `menu-<key>`. The console role **contains** it as a composite, so Keycloak puts it in the token of everyone who holds the role |
+
+| Menu key | Keycloak client | Keycloak client role |
+|---|---|---|
+| `dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`, `ingestion` | `cce-insights-ui` | `menu-dashboard`, `menu-facilities`, `menu-compliance`, `menu-deviations`, `menu-patients`, `menu-events`, `menu-ingestion` |
+| `admin-users`, `admin-roles`, `admin-protocols` | `cce-admin-ui` | `menu-admin-users`, `menu-admin-roles`, `menu-admin-protocols` |
+
+The menu client roles themselves are created once, at service startup, if they are missing
+(`POST /clients/<uuid>/roles {"name":"menu-dashboard","description":"Dashboard","clientRole":true}`).
+
+On each save only the difference is sent, once per client:
+
+```text
+GET  /clients?clientId=cce-insights-ui                      the client's internal id (cached after the first call)
+GET  /clients/<uuid>/roles/menu-dashboard                   once per menu role, to read its representation
+POST /roles/FACILITY_ADMIN/composites                       menus added:   [ {client role representation}, ... ]
+DELETE /roles/FACILITY_ADMIN/composites                     menus removed: [ {client role representation}, ... ]
+```
+
+The person's token then carries, for example:
+`"resource_access": { "cce-insights-ui": { "roles": ["menu-dashboard", "menu-facilities"] }, "cce-admin-ui": { "roles": ["menu-admin-users"] } }`.
+This service also writes the audit row `ROLE_MENUS_UPDATED`, before the Keycloak calls, in one transaction.
+
+### PUT /roles/:id/permissions
+
+Request, with every field:
+
+```json
+{
+  "permissions": [
+    { "httpMethod": "GET", "uriPattern": "/v1/protocol/protocol-definitions", "description": "List protocols", "category": "Protocols" },
+    { "httpMethod": "POST", "uriPattern": "/v1/protocol/protocol-definitions/*/retire", "description": "Retire a protocol", "category": "Protocols" }
+  ]
+}
+```
+
+These are **database rows, not Keycloak data**. Each one becomes a row of `api_permissions` for this role:
+
+| Field | Required | Becomes in `api_permissions` |
+|---|---|---|
+| `httpMethod` | Yes. `GET`, `POST`, `PUT`, `PATCH` or `DELETE` | `http_method` |
+| `uriPattern` | Yes. Starts with `/`, no spaces, at most 512. Ant-style: `*` matches one path segment, `**` matches several | `uri_pattern` |
+| `description` | No | `description` |
+| `category` | No. At most 255 | `resource_category` (the group shown in the Permissions tab) |
+| (the role's name) | | `permission_name` |
+
+The only Keycloak call is a safety check that the role exists: `GET /roles/FACILITY_ADMIN`, and a `POST /roles` or
+`PUT /roles/FACILITY_ADMIN` that fills in the description only if the role was missing or its description differs. The gateway
+then picks the rows up on its own timer. See [data-dictionary.md](data-dictionary.md#2-api_permissions-gateway-rules).
+
+### DELETE /roles/:id
+
+No request body.
+
+```text
+DELETE /roles/FACILITY_ADMIN
+```
+
+Run last, after the role's `api_permissions` rows and the audit row have been written in the same transaction. Deleting a role in
+Keycloak also removes its composites (the menus) and every assignment of it.
 
 ---
 
