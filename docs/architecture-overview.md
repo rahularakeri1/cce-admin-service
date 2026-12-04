@@ -14,8 +14,8 @@ Related: [design-keycloak-users.md](design-keycloak-users.md) (people in Keycloa
 [design-keycloak-menus.md](design-keycloak-menus.md) (menus and roles in Keycloak),
 [data-dictionary.md](data-dictionary.md) (the two database tables), [api-reference.md](api-reference.md).
 
-**At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 20 operations over 13 paths
-(users 7, roles 10, `/me` + `/menus` + `/health` 3).
+**At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 21 operations over 14 paths
+(users 7, roles 10, `/me` + `/menus` + `/dashboard` + `/health` 4).
 
 ## Contents
 
@@ -335,7 +335,7 @@ checks again, on the roles Keycloak holds for the caller (§5):
 |---|---|
 | `/admin/v1/health`, Swagger (`/swagger-ui/**`, `/v3/api-docs/**`) | none |
 | `/admin/v1/me` | any signed-in user who exists and is enabled in Keycloak |
-| everything else under `/admin/v1/**` (users, roles, menus, permissions) | `SUPER_ADMIN` |
+| everything else under `/admin/v1/**` (users, roles, menus, permissions, dashboard) | `SUPER_ADMIN` |
 
 Why check in this service as well:
 
@@ -535,6 +535,31 @@ The console's roles are Keycloak roles; there is no roles table. Design and deci
   `gateway-service` reads them.
 - Only `admin_audit_log` and `api_permissions` remain as database tables
   ([data-dictionary.md](data-dictionary.md)).
+
+### 9.15 Home dashboard (improve/home-dashboard)
+
+The console opens on a **Home** page instead of the first tab. It answers "what state is the console in, what needs
+attention, what changed recently". Endpoint: [api-reference.md § Home dashboard](api-reference.md#home-dashboard).
+
+- **One read, no new store.** `GET /dashboard` puts together what this service can already read: people and their
+  `attention` from Keycloak, roles and their admin tabs from Keycloak, the roles' `api_permissions` rows, the realm's
+  email and brute-force settings, and the last audit rows. It keeps nothing and caches nothing; every call reads again.
+- **`SUPER_ADMIN` only**, like every management endpoint (§9.6). No new gateway rule: `SUPER_ADMIN` already holds
+  `GET /admin/v1/**`.
+- **Home is not a menu.** It has no menu key and no Keycloak role. Every person with at least one admin tab sees it, and
+  its cards follow their tabs: the people, roles, checks and activity cards need the Users tab (which only `SUPER_ADMIN` can
+  hold, so only `SUPER_ADMIN` calls `GET /dashboard`); the protocols card needs the Protocols tab. A person with only the
+  Protocols tab sees only the protocols card.
+- **Protocols are counted by the console, not here.** This service does not store or proxy protocols (§1), so the
+  console reads `cce-protocol-service` through the gateway with the person's own token, as the Protocols tab does.
+- **Two checks that catch real misconfigurations:** a role that holds an admin tab but has no gateway rule for
+  `GET /admin/v1/me` (its people see a tab and are then refused), matched with the gateway's own `AntPathMatcher`;
+  and, in the console, a protocol URL with more than one `ACTIVE` version (both versions keep enrolling patients).
+- **Partial answers over failures.** The database parts and the realm settings are best effort (`DOWN` / `UNKNOWN` /
+  `null`), so a database problem still shows the people and roles. Keycloak is required: without it the caller cannot
+  be identified, so the call is a `502`.
+- **Known limit:** the people counts come from the same 1000-user read as the Users list; `people.capped` says when
+  that limit was reached.
 
 ## 10. Network assumption
 

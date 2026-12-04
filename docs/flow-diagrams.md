@@ -13,6 +13,7 @@ endpoint's fields, rules and error codes, see [api-reference.md](api-reference.m
 - [Flow 6 — Sidebar render](#flow-6--sidebar-render)
 - [Flow 7 — Users list (a read)](#flow-7--users-list-a-read)
 - [Flow 8 — Roles list (a read)](#flow-8--roles-list-a-read)
+- [Flow 9 — Home dashboard (a read)](#flow-9--home-dashboard-a-read)
 
 ---
 
@@ -283,3 +284,44 @@ sequenceDiagram
 
 Each `GET /roles/:id/menus` reads the role's composite menu roles on both console clients, one Keycloak read per client, on
 top of the caller check and the role lookup.
+
+---
+
+## Flow 9 — Home dashboard (a read)
+
+`GET /admin/v1/dashboard`, called by the console's Home page for a person who has the Users tab (so a `SUPER_ADMIN`). It
+writes nothing. Keycloak is required; the database and the realm settings are best effort.
+
+```mermaid
+sequenceDiagram
+    participant UI as cce-admin-ui
+    participant GW as gateway-service
+    participant AS as cce-admin-service
+    participant KC as Keycloak
+    participant DB as ccedb
+
+    UI->>GW: GET /admin/v1/dashboard, Bearer JWT
+    GW->>AS: forward, after the same token and api_permissions check as Flow 7
+    AS->>KC: read the caller (the identity check of Flow 7)
+    Note over AS: not SUPER_ADMIN: 403
+    AS->>KC: list roles, keep those flagged cce_console_role
+    AS->>KC: list users (up to 1000)
+    loop each console role (N)
+        AS->>KC: members of the role (up to 1000)
+        AS->>KC: composites on cce-admin-ui (its admin tabs)
+    end
+    loop each person who could need attention (M)
+        AS->>KC: read the person's credentials
+    end
+    AS->>KC: realm settings (email server, brute-force protection)
+    Note over AS: failure: email and bruteForceProtection UNKNOWN
+    AS->>DB: api_permissions rows of the console roles
+    AS->>DB: last 10 admin_audit_log rows, and a count of failure rows of the last 30 days
+    Note over AS: database failure: checks.database DOWN, those parts null
+    AS->>AS: count people and attention states, find roles with no members<br/>and roles with an admin tab but no GET /admin/v1/me rule (AntPathMatcher)
+    AS-->>UI: 200 { data: summary }
+```
+
+Any Keycloak failure other than the realm settings is `502 KEYCLOAK_SYNC_FAILED`, and the Home page shows that Keycloak
+cannot be reached. The protocols card is not part of this flow: the console reads `cce-protocol-service` through the gateway
+itself (see [api-reference.md § Protocols](api-reference.md#protocols)).
