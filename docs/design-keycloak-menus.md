@@ -111,8 +111,8 @@ example Keycloak's default of 300 s) would close that gap; see section 9.
 |---|---|
 | `admin_audit_log` | kept (this service) |
 | `api_permissions` | kept (gateway-service's table; this service writes rows) |
-| `role_menus`, `menus` | dropped by Flyway V9 — the mapping is Keycloak composites; labels / icons / order are in code |
-| `roles` | dropped by Flyway V10 — roles are Keycloak roles (below) |
+| `role_menus`, `menus` | dropped by an earlier release — the mapping is Keycloak composites; labels / icons / order are in code |
+| `roles` | dropped by an earlier release — roles are Keycloak roles (below) |
 
 Both tables are described in [data-dictionary.md](data-dictionary.md).
 
@@ -162,9 +162,9 @@ Same rule as for people: copy first, drop after.
 1. Create the menu roles.
 2. For each row of `role_menus`, add the menu role to that role's composite.
 3. Verify with Keycloak's client-scope *Evaluate* (generated token per user) and the e2e runner.
-4. Only then start the version whose Flyway V9 drops `role_menus` and `menus`.
+4. Only then start the release that drops `role_menus` and `menus` (old migration V9).
 5. Copy every `roles` row into Keycloak as a flagged role (never overwriting what Keycloak already holds); check the
-   log and a role's *Attributes* tab; only then deploy the version whose Flyway V10 drops `roles`.
+   log and a role's *Attributes* tab; only then deploy the release that drops `roles` (old migration V10).
 
 The current version no longer contains these copy steps: an environment that still has rows in those tables must
 first run the earlier builds ([deployment-guide.md](deployment-guide.md)). Both databases (app and Keycloak) have

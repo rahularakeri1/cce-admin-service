@@ -2,7 +2,7 @@
 
 > **Snapshot, not current results.** Two recorded runs: 2026-11-27 on `demo-client`, when people, roles and menus were still in
 > database tables, and 2026-12-01 after people moved into Keycloak (roles and menus still in tables). Neither run covers the current
-> code, where roles and menus also live in Keycloak (Flyway V9, V10) and a role's pages come from the login token. The runner
+> code, where roles and menus also live in Keycloak and a role's pages come from the login token. The runner
 > `scripts/e2e/run_e2e.py` has been updated for that: S1, S7, S9 and F2 now check the token's menu roles instead of
 > `GET /me/menus`, which no longer exists. Re-run it for current results. Results below are kept as they were recorded; notes in
 > *italics* mark what has changed since.
@@ -92,7 +92,7 @@ A browser click-through checklist is at the end of this page.
 | PASS | POST /users returns 201 with the role |
 | PASS | Keycloak account created |
 | PASS | Keycloak realm role mapped |
-| PASS | local users row + user_roles row exist *(tables dropped since, V8)* |
+| PASS | local users row + user_roles row exist *(tables dropped since)* |
 | PASS | exactly one USER_CREATED audit row |
 | PASS | duplicate email refused with 409 |
 

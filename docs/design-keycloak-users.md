@@ -134,9 +134,9 @@ running the script.
 
 ## 8. Moving an existing database
 
-Flyway **V8 drops the old `users` / `user_roles` tables at startup** (`IF EXISTS`; on a new database V1 creates
-them and V8 removes them straight away). Copy first, drop after: anything only those tables knew (`facility_scope`,
-the system flag, role mappings) must be in Keycloak before V8 runs. The local demo database was the only one with
+An earlier release **dropped the old `users` / `user_roles` tables at startup** (old migration V8; the current
+migrations never create them). Copy first, drop after: anything only those tables knew (`facility_scope`, the system
+flag, role mappings) had to be in Keycloak before that release ran. The local demo database was the only one with
 such rows and has been copied; no other environment ran an older version, so no copy script is kept (it remains in
 git history).
 

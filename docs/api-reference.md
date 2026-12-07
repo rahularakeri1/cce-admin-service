@@ -843,7 +843,7 @@ Not offered: delete, rebuild-index, action definitions. Full request and respons
 [cce-protocol-service's API reference](../../cce-protocol-service/docs/api-reference.md).
 
 A role can use them only if it has the **Protocols** menu **and** gateway rules allowing the calls. `SUPER_ADMIN` gets the menu
-at startup and the rules from the seed migration V5 (`GET` and `POST /v1/protocol/protocol-definitions/**`). For any other
+at startup and the rules from the seed migration V2 (`GET` and `POST /v1/protocol/protocol-definitions/**`). For any other
 role, a `SUPER_ADMIN` gives it the Protocols menu and adds three rules on the role's Permissions tab: `GET /admin/v1/me`, and
 `GET` and `POST /v1/protocol/protocol-definitions/**`. See [architecture-overview.md](architecture-overview.md) and
 [deployment-guide.md](deployment-guide.md).

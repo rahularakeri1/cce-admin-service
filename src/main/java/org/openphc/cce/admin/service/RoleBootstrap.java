@@ -12,9 +12,6 @@ import org.springframework.stereotype.Component;
  * keycloak-menus.md, phase 6), best effort — a failure is logged and the next start tries again. A {@code SUPER_ADMIN} made by an
  * older bootstrap script has no flags; a new environment has none at all. Nothing already set on the role is overwritten.
  *
- * <p>The copy of the old {@code roles} table into Keycloak, which the phase-6 version did here, is gone with the table (Flyway
- * V10): run that version once before this one on an environment that still has roles in the table.
- *
  * <p>Runs before {@link MenuRoleProvisioner}, which needs {@code SUPER_ADMIN} to exist.
  */
 @Component

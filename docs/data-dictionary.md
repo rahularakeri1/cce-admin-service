@@ -130,14 +130,13 @@ These are the values of `admin_audit_log.action`. All are written only after the
 Flyway applies the files in `src/main/resources/db/migration` at startup and records them in the table
 `flyway_schema_history_admin`. A new database runs all of them and ends with exactly the tables on this page.
 
-| Migration | What it does to the current schema |
+| Migration | What it does |
 |---|---|
-| `V1` | Creates `admin_audit_log` |
-| `V2`, `V5` | Add the `api_permissions` rows `SUPER_ADMIN` needs: the admin endpoints and the protocol endpoints |
-| `V6`, `V7`, `V11` | Shape `admin_audit_log` as described above: the actor's username, `actor_id` as the Keycloak user id |
+| `V1__create_admin_audit_log.sql` | Creates `admin_audit_log` and its three indexes |
+| `V2__seed_super_admin_permissions.sql` | Adds the `api_permissions` rows `SUPER_ADMIN` needs: the admin endpoints and the protocol endpoints |
 
-The other migrations (`V3`, `V4`, `V8` to `V10`) belong to an earlier design that kept people, roles and menus in tables. They
-create and later drop those tables, so they leave nothing behind. Upgrading a database that still has those tables is covered in the
+Both files only add what is missing (`IF NOT EXISTS`, `WHERE NOT EXISTS`). A database that ran the earlier set of migrations
+(`V1` to `V11`) moves to these two as described in the
 [deployment guide](deployment-guide.md#upgrading-a-database-that-ran-an-older-version).
 
 **Setup.** The schema `public` already holds other services' tables, so the service runs Flyway with `baseline-on-migrate: true` and
