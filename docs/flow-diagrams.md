@@ -31,7 +31,7 @@ gateway → admin-service sequence diagram. Every flow below starts after these 
    (`SuperAdminAuthorizationManager`); otherwise `403 FORBIDDEN`.
 
 The service keeps no copy of the user: the id is the Keycloak id, the audit row's actor snapshot comes from this lookup, and
-the facility scope comes from the token's `facility_scope` claim. See [design-keycloak-users.md](design-keycloak-users.md).
+the facility scope comes from the token's `facility_scope` claim. See [architecture-overview.md §9.12](architecture-overview.md#912-keycloak-is-the-source-of-truth-for-users).
 
 ---
 
@@ -40,7 +40,7 @@ the facility scope comes from the token's `facility_scope` claim. See [design-ke
 `POST /admin/v1/users`. Only `username` and `email` are required; first and last name are optional. Everything that can be
 refused is refused **before Keycloak is changed**. Then the account, its attribute and its roles are created, and removed
 again if a step fails. The audit row and the invitation email come last. No database transaction wraps the Keycloak calls; the
-audit row is the only database write. See [design-keycloak-users.md](design-keycloak-users.md).
+audit row is the only database write. See [architecture-overview.md §9.12](architecture-overview.md#912-keycloak-is-the-source-of-truth-for-users).
 
 ```mermaid
 flowchart TD
@@ -179,7 +179,7 @@ A menu change reaches users at their next token renewal or sign-in. The realm's 
 consoles force a renewal when their browser tab regains focus, at most every 30 seconds.
 
 The admin service takes part only when an admin changes which menus a role holds (Keycloak composite roles, each change paired
-with its reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).
+with its reversal); see [architecture-overview.md §9.13](architecture-overview.md#913-menus-come-from-the-login-token).
 
 ---
 

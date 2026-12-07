@@ -48,7 +48,7 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
     }
 
     // Who the caller is, whether they are enabled and which roles they hold: read from Keycloak on every request, by the
-    // token's subject (docs/design-keycloak-users.md §3). Read directly, so a deactivation or role change applies on the
+    // token's subject (docs/architecture-overview.md §9.12). Read directly, so a deactivation or role change applies on the
     // very next call.
     IdentityDirectory.DirectoryUser identity;
     List<String> roles;

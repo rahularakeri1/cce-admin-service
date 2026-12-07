@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The caller's own profile, resolved from the JWT (docs/api-reference.md → Current user). Their menus are not asked of this
- * service any more: Keycloak puts them in the login token (docs/design-keycloak-menus.md).
+ * service any more: Keycloak puts them in the login token (docs/architecture-overview.md §9.13).
  */
 @RestController
 @RequestMapping("/admin/v1/me")

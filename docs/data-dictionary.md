@@ -18,7 +18,7 @@ bottom: first what is stored where, then how a change flows through the tables, 
 
 | Data | Stored in | Owner |
 |---|---|---|
-| Users, roles, and the menus each role can see | Keycloak (realm `cce`), not in tables | Keycloak; see [design-keycloak-users.md](design-keycloak-users.md) and [design-keycloak-menus.md](design-keycloak-menus.md) |
+| Users, roles, and the menus each role can see | Keycloak (realm `cce`), not in tables | Keycloak; see [architecture-overview.md §9.12 to §9.14](architecture-overview.md#912-keycloak-is-the-source-of-truth-for-users) |
 | Which API calls each role may make | Table [`api_permissions`](#3-api_permissions-gateway-rules) | `gateway-service`, which creates the table. This service reads and writes its rows |
 | Who changed what, and when | Table [`admin_audit_log`](#4-admin_audit_log-who-changed-what) | This service, which creates the table and appends one row per change |
 

@@ -6,7 +6,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * The pages a role can be given (GET /menus). The list is fixed in code ({@link MenuCatalog}): a page's label, icon, path
- * and order change with a release, not on a screen (docs/design-keycloak-menus.md). Which pages each role holds is
+ * and order change with a release, not on a screen (docs/architecture-overview.md §9.13). Which pages each role holds is
  * {@link RoleService#replaceMenus}.
  */
 @Service

@@ -16,7 +16,7 @@ import org.openphc.cce.admin.entity.Role;
 import org.springframework.stereotype.Component;
 
 /**
- * The console roles, kept in Keycloak (docs/design-keycloak-menus.md, phase 6) — there is no roles table. A console role is a
+ * The console roles, kept in Keycloak (docs/architecture-overview.md §9.14) — there is no roles table. A console role is a
  * Keycloak role of the configured pocket that carries the attribute {@code cce_console_role=true}; Keycloak's own roles
  * ({@code default-roles-cce}, {@code offline_access}, …) and any role made by hand have no such flag and are ignored.
  *

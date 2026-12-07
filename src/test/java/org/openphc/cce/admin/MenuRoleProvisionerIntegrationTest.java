@@ -17,7 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * The startup step that keeps the menus in Keycloak complete (docs/design-keycloak-menus.md): the menu roles exist and
+ * The startup step that keeps the menus in Keycloak complete (docs/architecture-overview.md §9.13): the menu roles exist and
  * SUPER_ADMIN holds every page. Keycloak is the in-memory fake, reset before every test.
  */
 @SpringBootTest

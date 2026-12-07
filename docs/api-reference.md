@@ -113,7 +113,7 @@ The caller's own profile. Any signed-in user who is enabled in Keycloak may call
 
 - `id` is the caller's Keycloak user id.
 - `roles` is a list of role **names**: the console roles (flagged `cce_console_role` in Keycloak, see
-  [design-keycloak-menus.md](design-keycloak-menus.md)) that Keycloak holds for the caller. It is not the raw JWT claim, which
+  [architecture-overview.md §9.14](architecture-overview.md#914-roles-live-in-keycloak)) that Keycloak holds for the caller. It is not the raw JWT claim, which
   also carries Keycloak's own roles (`default-roles-cce`, `offline_access`, `uma_authorization`).
 - `facilityScope` comes from the token's `facility_scope` claim (the Keycloak user attribute `facility_scope`, mapped into the
   token by the realm's `cce-profile` scope). It is `null` when the token has no such claim.
@@ -124,7 +124,7 @@ or whose user is disabled, gets `403` before any endpoint runs. If Keycloak cann
 management endpoints refuse them.
 
 The service records no logins (Keycloak owns sign-ins), so there is no `lastLoginAt`. The Users list shows a
-"needs attention" state instead; see [design-keycloak-users.md](design-keycloak-users.md).
+"needs attention" state instead; see [`attention`](#attention).
 
 ### Menus are in the login token
 
@@ -157,7 +157,7 @@ Users are read from and written to Keycloak only; the service keeps no copy of t
   (see [`attention`](#attention) below).
 - Anyone created directly in Keycloak appears in the list; there is no import step.
 
-The realm must first be prepared with `scripts/setup-realm-attributes.py`. See [design-keycloak-users.md](design-keycloak-users.md).
+The realm must first be prepared with `scripts/setup-realm-attributes.py`. See [deployment-guide.md](deployment-guide.md#keycloak-realm-setup-once-per-environment).
 
 `/admin/v1/users`
 
@@ -449,7 +449,7 @@ A system account that was disabled outside the console is restored by re-running
 | `GET` / `PUT` | `/:id/menus` | Read / replace the role's menu set |
 | `GET` / `PUT` | `/:id/permissions` | Read / replace the role's gateway rules |
 
-Roles live in Keycloak; there is no roles table (see [design-keycloak-menus.md](design-keycloak-menus.md)).
+Roles live in Keycloak; there is no roles table (see [architecture-overview.md §9.14](architecture-overview.md#914-roles-live-in-keycloak)).
 
 - A **console role** is a Keycloak role, in the location `JWT_ROLES_CLAIM_PATH` names (realm roles, or the client roles of one
   client), that carries the attribute `cce_console_role=true`. Keycloak's own roles and roles made by hand have no such flag
@@ -532,7 +532,7 @@ Only that one Keycloak role is ever deleted.
 
 ### `GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`
 
-A role's menus are kept in Keycloak (see [design-keycloak-menus.md](design-keycloak-menus.md)). Each menu is a client role
+A role's menus are kept in Keycloak (see [architecture-overview.md §9.13](architecture-overview.md#913-menus-come-from-the-login-token)). Each menu is a client role
 `menu-<key>` on its console's client (`cce-insights-ui` for Insights menus, `cce-admin-ui` for the admin tabs; set by
 `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` and `KEYCLOAK_ADMIN_MENU_CLIENT_ID`). The role **contains** the menu role of each of its menus (a
 composite role), so Keycloak puts them in the login token of everyone who holds the role.

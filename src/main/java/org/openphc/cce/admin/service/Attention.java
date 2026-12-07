@@ -8,7 +8,7 @@ import java.util.function.Supplier;
 import org.openphc.cce.admin.client.KeycloakUser;
 
 /**
- * "Needs attention" for the Users screen, worked out from Keycloak alone (docs/design-keycloak-users.md §5) — it replaces
+ * "Needs attention" for the Users screen, worked out from Keycloak alone (docs/api-reference.md, attention) — it replaces
  * {@code last_login_at}. Keycloak records nothing when it sends an invite or reset email, so this service stamps the send time in
  * the attributes {@value #INVITE_SENT} and {@value #RESET_SENT}; "no password yet" and "password created after the reset email"
  * come from the user's credentials (the credentials endpoint — the user list's disableableCredentialTypes does not list passwords).

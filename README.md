@@ -35,6 +35,4 @@ The full steps (Keycloak clients, the console, local email, the gateway) are in
 - [API reference](docs/api-reference.md): every endpoint, its request and response, and the error codes.
 - [Flow diagrams](docs/flow-diagrams.md): step-by-step diagrams of the main requests.
 - [Data dictionary](docs/data-dictionary.md): the two database tables and the Flyway migrations.
-- [Keycloak: users](docs/design-keycloak-users.md): how users and their attributes are kept in Keycloak.
-- [Keycloak: menus and roles](docs/design-keycloak-menus.md): how roles and the menus they show are kept in Keycloak.
 - [End-to-end report](docs/e2e-report.md): results of the recorded end-to-end runs.

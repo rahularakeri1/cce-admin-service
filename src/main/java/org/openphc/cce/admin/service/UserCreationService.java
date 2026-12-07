@@ -25,7 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Creates a person in Keycloak, the only place people live (docs/design-keycloak-users.md): the account, its admin-only attributes,
+ * Creates a person in Keycloak, the only place people live (docs/architecture-overview.md §9.12): the account, its admin-only attributes,
  * its roles in the configured pocket, and the invitation email. If a step after the account exists fails, the half-created account
  * is deleted again, so a failure never leaves a stray person behind.
  */
