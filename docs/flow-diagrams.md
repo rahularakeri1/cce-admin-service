@@ -1,6 +1,6 @@
 # Flow Diagrams — Admin Service
 
-These diagrams show what the service does today, step by step, for its main requests. They are drawn from the code. For each
+These diagrams show what the service does, step by step, for its main requests. They are drawn from the code. For each
 endpoint's fields, rules and error codes, see [api-reference.md](api-reference.md).
 
 ## Contents
@@ -72,7 +72,7 @@ Duplicate usernames and emails are decided by **Keycloak** itself. Past the chec
   is sent.
 
 **Why the invitation email is the last step:** sent earlier, a later failure would leave a working "set your password" link to
-an account that is then deleted. Once the account, attribute and roles are in place and `USER_CREATED` is audited, nobody can
+an account that is then deleted. Once the account, attribute and roles are in place and `USER_CREATED` is audited, no user can
 receive a link to an account that is not fully usable.
 
 ---
@@ -136,7 +136,7 @@ Keycloak is read for the checks (the role, who holds it) but never changed: the 
 role by its name. A Keycloak failure during the checks is `502 KEYCLOAK_ERROR` and nothing is saved.
 
 A role that users still hold must keep at least one rule, or they would lose all gateway access. A system role's rules
-(`SUPER_ADMIN`'s `/admin/v1/**` rows) cannot be changed, so no one can lock every admin out.
+(`SUPER_ADMIN`'s `/admin/v1/**` rows) cannot be changed, so every admin keeps access.
 
 Related role changes:
 
@@ -145,7 +145,8 @@ Related role changes:
   are deleted, the audit row is written, and that one Keycloak role is deleted **last**. A Keycloak failure rolls all of it
   back (`502`).
 
-The service account needs `manage-realm` (realm roles) or `manage-clients` (client roles).
+Creating and deleting roles needs the service account's `manage-realm` role (realm roles) or `manage-clients`
+(client roles); see [deployment-guide.md](deployment-guide.md#keycloak-realm-setup-once-per-environment).
 
 ---
 
@@ -166,7 +167,7 @@ sequenceDiagram
     KC->>KC: caller's roles → the menu roles menu-key they contain
     KC-->>UI: access token (resource_access.client.roles = menu-…)
     UI->>UI: menu keys from the token + fixed label/icon/order list in code
-    UI->>UI: draw the sidebar, a page without its key is not drawn and redirects
+    UI->>UI: draw the sidebar; a menu without its key is not drawn and its screen redirects
     Note over UI,AS: no call to the admin service for menus
 
     Admin->>AS: PUT /admin/v1/roles/:id/menus
@@ -175,8 +176,8 @@ sequenceDiagram
     Note over UI,KC: users see the change at their next token renewal or sign-in
 ```
 
-A menu change reaches users at their next token renewal or sign-in. The realm's access-token lifespan is 12 hours today; both
-consoles force a renewal when their browser tab regains focus, at most every 30 seconds.
+A menu change reaches users at their next token renewal or sign-in. How long a token lives is a realm setting; both consoles
+renew the token when their browser tab regains focus, at most every 30 seconds.
 
 The admin service takes part only when an admin changes which menus a role holds (Keycloak composite roles, each change paired
 with its reversal); see [architecture-overview.md §3.3](architecture-overview.md#33-menus).

@@ -8,14 +8,14 @@ How to run `cce-admin-service` and the admin console `cce-admin-ui` on your mach
 - [1. Local environment](#1-local-environment)
 - [2. Backend — `cce-admin-service`](#2-backend--cce-admin-service)
 - [3. Frontend — `cce-admin-ui`](#3-frontend--cce-admin-ui)
-- [4. Running the full loop locally](#4-running-the-full-loop-locally)
+- [4. Tests](#4-tests)
 
 ## Prerequisites
 
 - Java 21, Maven
 - Node 20+, npm 10+
 - Docker (for the shared local Postgres and Keycloak)
-- Python 3 (for the realm setup script and the end-to-end runner)
+- Python 3 (for the realm setup script)
 
 ## 1. Local environment
 
@@ -45,7 +45,7 @@ not create:
    the service signs in as the Keycloak `admin` (the local defaults). To use it, set `KEYCLOAK_ADMIN_CLIENT_ID=cce-admin-service`
    and `KEYCLOAK_ADMIN_CLIENT_SECRET`, and restart the service after changing its roles.
 
-The realm seed (`deploy-scripts/k8s/seeds/cce-realm.json`) does not contain the two clients yet; create them in the Keycloak admin
+The realm seed (`deploy-scripts/k8s/seeds/cce-realm.json`) does not contain these two clients; create them in the Keycloak admin
 console at `http://localhost:8081`.
 
 Check: `psql -h localhost -U cce_user -d ccedb -c '\dt'` lists the platform's tables, including `api_permissions`.
@@ -97,7 +97,7 @@ The script:
 - creates the role `SUPER_ADMIN` if missing, flagged as a console role and system role (attributes `cce_console_role`,
   `cce_system`), in the place `JWT_ROLES_CLAIM_PATH` names (realm roles by default, or client roles on the named client);
 - assigns it to that user, **enables** the account, and sets the attribute `cce_system=true`, which makes it a **system account**
-  (read-only in the console: nobody can deactivate or edit it).
+  (read-only in the console: no user can deactivate or edit it).
 
 It talks only to Keycloak and is safe to re-run, so it is also the recovery tool if that admin is ever disabled. Env overrides:
 `KC_URL`, `KC_REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH` (see the script header).
@@ -129,6 +129,9 @@ injection (`window._env_`).
 
 Scripts: `npm run dev`, `build` (`tsc -b` then Vite), `test`, `test:ci`, `lint`.
 
+There is no optimistic UI: every change waits for the server, and queries are refreshed on success. A broken local Keycloak shows
+up at once as a button stuck in "pending".
+
 ### Local email for user invitations
 
 Creating a user makes **Keycloak** email them a verify-email and set-password link. The local realm has no SMTP, so without this
@@ -156,8 +159,8 @@ Other providers are listed in the script header.
 
 You only need the gateway to try gateway-level permissions or the Protocols page. This service never calls it.
 
-When you save a role's permissions, the service writes the `api_permissions` rows and creates the role in Keycloak. The gateway
-re-reads `api_permissions` every 15 s by default (`PERMISSIONS_REFRESH_INTERVAL_MS`), so no restart is needed.
+When you save a role's permissions, the service writes only the `api_permissions` rows. The gateway re-reads them on its own
+timer, so no restart is needed.
 
 `gateway-service` is not in the compose stack, and its defaults point at another database and Keycloak. Build it once
 (`cd ../gateway-service && ./gradlew bootJar`), then:
@@ -183,12 +186,9 @@ every `POST`; without `:3002` in that list, upload and retire fail with an empty
 Testing upload: `emr-service-protocol.json` is usually already loaded locally, so upload a **copy with a different `version`**,
 and retire only that copy (retiring the real one stops it matching events).
 
-## 4. Running the full loop locally
+## 4. Tests
 
-There is no optimistic UI: every change waits for the server, and queries are refreshed on success. A broken local Keycloak shows
-up at once as a button stuck in "pending".
-
-**Unit and integration tests:**
+Unit and integration tests:
 
 ```bash
 DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn test
@@ -197,30 +197,3 @@ DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn test
 Stop any service you started on the same port first. The tests need Postgres but not Keycloak: they use an in-memory Keycloak
 (`testsupport/FakeRealm`, `FakeKeycloak`, `FakeIdentityDirectory`). Make a caller with `testsupport/TestAccounts`
 (`superAdmin(...)` and `tokenFor(...)`); a token's subject is the user's Keycloak id.
-
-<a id="end-to-end-run-milestone-11"></a>
-
-### End-to-end run
-
-`scripts/e2e/run_e2e.py` runs scenarios S1–S9, the failure paths, the user-attribute checks (P5) and the role claim path check (Q3)
-against the real local stack, then removes everything it created. It needs only the Python 3 standard library, a built gateway
-jar, and a running stack: Keycloak, Postgres, this service, the protocol service on 8091 and the insights service on 8093.
-
-```bash
-ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=<path to gateway-service-0.0.1-SNAPSHOT.jar> \
-  python3 -I scripts/e2e/run_e2e.py --json /tmp/e2e.json
-```
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `ADMIN` | `http://localhost:8085` | The admin service under test |
-| `DB_NAME` | `ccedb` | The database that service uses (for the runner's cleanup and its test gateways) |
-| `KC` | `http://localhost:8081` | Keycloak |
-| `GW_MAIN` | `http://localhost:8090` | Your own gateway, asked to reload its rules at the end |
-| `GATEWAY_JAR` | `../gateway-service/build/libs/gateway-service-0.0.1-SNAPSHOT.jar` (next to this repo) | The gateway jar |
-
-The runner reads the database through `docker exec` into the container `cce-local-postgres`. It starts two throw-away gateways on
-8190 (realm roles) and 8191 (client roles on `gateway-service`), signs in test users through the `cce-admin-ui` client (it turns
-that client's "direct access grants" switch on for the run and restores it), and exits non-zero on any failed check.
-
-The last recorded results are in [e2e-report.md](e2e-report.md).

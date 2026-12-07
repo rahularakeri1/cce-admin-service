@@ -4,7 +4,7 @@ The backend of the CCE admin console (`cce-admin-ui`). Administrators use it to 
 role can see, and which API calls each role may make. Users, roles and menus live in Keycloak (realm `cce`); the service changes
 them through Keycloak's Admin API, signing in as the service account `cce-admin-service`, and Keycloak sends the invitation and
 password-reset emails. In the shared Postgres database `ccedb` the service keeps only two tables: `api_permissions`, the rules
-gateway-service enforces (it reloads them every 15 s), and `admin_audit_log`, a record of every change. Spring Boot 3.3.5,
+gateway-service enforces (it reloads them on its own timer), and `admin_audit_log`, a record of every change. Spring Boot 3.3.5,
 Java 21, port `8085`, base path `/admin/v1`.
 
 ## Run it locally
@@ -29,10 +29,9 @@ The full steps (Keycloak clients, the console, local email, the gateway) are in
 
 ## Documentation
 
-- [Developer setup](docs/developer-setup.md): run the service, the console and the gateway locally; tests and the end-to-end runner.
+- [Developer setup](docs/developer-setup.md): run the service, the console and the gateway locally, and the tests.
 - [Deployment guide](docs/deployment-guide.md): configuration, Keycloak realm setup and the first deploy to an environment.
 - [Architecture overview](docs/architecture-overview.md): what the service is responsible for and how it fits with Keycloak and the gateway.
 - [API reference](docs/api-reference.md): every endpoint, its request and response, and the error codes.
 - [Flow diagrams](docs/flow-diagrams.md): step-by-step diagrams of the main requests.
 - [Data dictionary](docs/data-dictionary.md): the two database tables and the Flyway migrations.
-- [End-to-end report](docs/e2e-report.md): results of the recorded end-to-end runs.

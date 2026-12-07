@@ -34,16 +34,14 @@ internet-facing: do not expose port `8085` outside the network the gateway sits 
 Endpoints that are open without a token: `GET /admin/v1/health` (for monitoring) and the API docs at `/swagger-ui.html` and
 `/v3/api-docs`.
 
-<a id="protocol-management-milestone-8"></a>
-
 ## Protocol management
 
 The console's Protocols page calls `cce-protocol-service` through the gateway, with the user's own token. A deployment needs:
 
 1. **A gateway route** for `/v1/protocol/**` to the protocol service, with the JWT filter. `scripts/run-gateway-local.sh` adds it
    locally; check the real environment has it.
-2. **`SUPER_ADMIN`'s protocol rows** in `api_permissions`. Flyway V2 inserts them; the gateway picks them up within its refresh
-   interval (see [Gateway reload](#gateway-reload)).
+2. **`SUPER_ADMIN`'s protocol rows** in `api_permissions`. Flyway V2 inserts them; the gateway picks them up at its next reload
+   (see [Gateway reload](#gateway-reload)).
 3. **The admin UI's origin in the gateway's `ALLOWED_ORIGINS`** (CORS). This is required, also behind a same-origin proxy such as
    the Vite dev server. A browser sends an `Origin` header on every `POST`, and the gateway refuses an unlisted origin with an
    empty `403` before any permission check. `GET`s keep working (browsers omit `Origin` on same-origin `GET`s), so the list and
@@ -129,10 +127,9 @@ Never write the secret into a file in the repository; supply it from the environ
 
 ## Gateway reload
 
-This service never calls gateway-service. Saving a role's permissions writes the `api_permissions` rows and creates the role in
-Keycloak. gateway-service re-reads `api_permissions` on a timer in every replica (`PERMISSIONS_REFRESH_INTERVAL_MS`, default
-15000 ms, minimum 1000), so a change takes effect within that interval with no restart. With `PERMISSIONS_REFRESH_ENABLED=false`
-the gateway loads the rules only once at startup.
+This service never calls gateway-service. Saving a role's permissions writes only the `api_permissions` rows; Keycloak is not
+changed. Every gateway replica re-reads `api_permissions` on its own timer, so a change takes effect at the next reload with no
+restart. The interval is a gateway-service setting; see that service's configuration.
 
 ## CI
 
@@ -176,9 +173,6 @@ There is no UI path to create the first admin, so the order matters:
 5. **Smoke test**: sign in to `cce-admin-ui` as that admin and check the sidebar loads. This exercises Keycloak → gateway →
    admin service → database.
 
-<a id="moving-the-menus-into-keycloak-improvekeycloak-menus"></a>
-<a id="moving-the-roles-into-keycloak-improvekeycloak-menus-phase-6"></a>
-
 ## Upgrading a database that ran an older version
 
 Only needed for a database where an earlier release of this service already ran. A new environment can skip it.
@@ -195,5 +189,6 @@ match), so nothing changes by accident. To move such a database over:
 3. **Drop the history table:** `DROP TABLE flyway_schema_history_admin;`. No other table is touched.
 4. **Start the current version.** Flyway baselines at `0` and runs `V1` and `V2`. Both find everything in place and change nothing.
 
-One leftover can stay or go: a `SUPER_ADMIN` row for `GET /admin/v1/me/menus`, an endpoint that no longer exists. To remove it:
-`DELETE FROM api_permissions WHERE permission_name = 'SUPER_ADMIN' AND uri_pattern = '/admin/v1/me/menus';`
+5. **Remove the rule for an endpoint that no longer exists.** Older releases seeded a `SUPER_ADMIN` rule for
+   `GET /admin/v1/me/menus`:
+   `DELETE FROM api_permissions WHERE permission_name = 'SUPER_ADMIN' AND uri_pattern = '/admin/v1/me/menus';`
