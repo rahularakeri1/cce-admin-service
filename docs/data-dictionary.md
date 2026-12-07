@@ -38,8 +38,8 @@ The two tables have no link to each other and no foreign key to anything. Both p
 ## 2. `api_permissions`: gateway rules
 
 Each row is one rule: a role may call one HTTP method on one URL pattern. This is the hard control on access. The gateway reads the
-table when it starts and then again on a timer (every 15 seconds in this setup), keeps the rules in memory, and refuses any call no
-rule allows. A change made here reaches every gateway replica within that interval. No restart is needed.
+table when it starts and then again on a timer set in the gateway's configuration, keeps the rules in memory, and refuses any call
+no rule allows. A change made here reaches every gateway replica at its next reload. No restart is needed.
 
 **This table belongs to the gateway.** Its migration creates it. This service only reads and writes rows, so never add or rename
 columns here without checking the gateway first.
@@ -76,7 +76,7 @@ Every change made through this service writes exactly one row. The table is appe
 |---|---|---|---|---|
 | `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
 | `actor_id` | `UUID` | No | | Keycloak id of the caller (the token's `sub`) |
-| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment. Empty for rows written outside a request, such as by a script |
+| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment, so the row stays readable after the person is renamed or removed |
 | `action` | `VARCHAR(50)` | No | | What happened, see [section 4](#4-audit-actions) |
 | `entity_type` | `VARCHAR(50)` | No | | `USER` or `ROLE` |
 | `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the person or role that was changed |
@@ -94,7 +94,7 @@ Every change made through this service writes exactly one row. The table is appe
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
-There is no screen or endpoint to read the log yet. Query it with SQL.
+The log is read with SQL. The console has no screen for it.
 
 **Rows that flag a problem.** Two actions mean "look at this person in Keycloak":
 - `USER_PROVISIONING_FAILED`: Keycloak created the account but a later step failed. The service deleted the account again and wrote
