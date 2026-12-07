@@ -133,11 +133,24 @@ Flyway applies the files in `src/main/resources/db/migration` at startup and rec
 | Migration | What it does |
 |---|---|
 | `V1__create_admin_audit_log.sql` | Creates `admin_audit_log` and its three indexes |
-| `V2__seed_super_admin_permissions.sql` | Adds the `api_permissions` rows `SUPER_ADMIN` needs: the admin endpoints and the protocol endpoints |
+| `V2__seed_super_admin_permissions.sql` | Adds the `api_permissions` rows `SUPER_ADMIN` needs (below) |
 
-Both files only add what is missing (`IF NOT EXISTS`, `WHERE NOT EXISTS`). A database that ran the earlier set of migrations
-(`V1` to `V11`) moves to these two as described in the
-[deployment guide](deployment-guide.md#upgrading-a-database-that-ran-an-older-version).
+The rows `V2` adds, all with `permission_name` `SUPER_ADMIN`:
+
+| `http_method` | `uri_pattern` | `resource_category` |
+|---|---|---|
+| `GET` | `/admin/v1/me` | `Admin` |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | `/admin/v1/**` | `Admin` |
+| `GET`, `POST` | `/v1/protocol/protocol-definitions/**` | `Protocol` |
+
+Both files only add what is missing (`IF NOT EXISTS`, `WHERE NOT EXISTS`), so running them on a database that already has the
+table and rows changes nothing.
+
+**A database that ran the earlier migrations.** Earlier releases had eleven files (`V1` to `V11`) that reached the same end state.
+Flyway will not start the service on such a database, because its history no longer matches the files. To move it over, once it
+has reached the old `V11`: back up the database, run `DROP TABLE flyway_schema_history_admin;`, and start the service. Flyway then
+records `V1` and `V2`, which find everything in place. The [deployment guide](deployment-guide.md#upgrading-a-database-that-ran-an-older-version)
+covers a database that has not reached the old `V11`.
 
 **Setup.** The schema `public` already holds other services' tables, so the service runs Flyway with `baseline-on-migrate: true` and
 `baseline-version` `0` (override with `CCE_FLYWAY_BASELINE_VERSION`). `pgcrypto` must be enabled if no other service has done so.
