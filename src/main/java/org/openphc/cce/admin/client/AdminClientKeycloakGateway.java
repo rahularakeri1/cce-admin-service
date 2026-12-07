@@ -21,7 +21,7 @@ import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.openphc.cce.admin.config.KeycloakProperties;
 import org.openphc.cce.admin.config.RolePocket;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.springframework.stereotype.Component;
 
 /** keycloak-admin-client behind the {@link KeycloakGateway} interface. Built lazily on first use. */
@@ -101,27 +101,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
       roleClientUuid = uuid;
     }
     return uuid;
-  }
-
-  @Override
-  public void ensureRole(String roleName, String description) {
-    try {
-      RolesResource roles = rolesResource(realm());
-      try {
-        RoleRepresentation existing = roles.get(roleName).toRepresentation();
-        if (description != null && !description.equals(existing.getDescription())) {
-          existing.setDescription(description);
-          roles.get(roleName).update(existing);
-        }
-      } catch (NotFoundException e) {
-        RoleRepresentation role = new RoleRepresentation();
-        role.setName(roleName);
-        role.setDescription(description);
-        roles.create(role);
-      }
-    } catch (RuntimeException e) {
-      throw failure("creating role " + roleName + " (" + pocket + ")", e);
-    }
   }
 
   @Override
@@ -264,7 +243,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     } catch (KeycloakUserExistsException e) {
       throw e;
     } catch (WebApplicationException e) {
-      throw new SyncFailedException(
+      throw new KeycloakErrorException(
           "Keycloak rejected user creation (HTTP " + e.getResponse().getStatus() + ")", e);
     } catch (RuntimeException e) {
       throw failure("creating the user", e);
@@ -277,10 +256,10 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     try {
       List<UserRepresentation> found = realm().users().searchByUsername(username, true);
       if (found.isEmpty()) {
-        throw new SyncFailedException("User '" + username + "' does not exist in Keycloak");
+        throw new KeycloakErrorException("User '" + username + "' does not exist in Keycloak");
       }
       return found.get(0).getId();
-    } catch (SyncFailedException e) {
+    } catch (KeycloakErrorException e) {
       throw e;
     } catch (RuntimeException e) {
       throw failure("looking the user up", e);
@@ -389,9 +368,9 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   public void deleteUser(String keycloakUserId) {
     try (Response response = realm().users().delete(keycloakUserId)) {
       if (response.getStatus() >= 300 && response.getStatus() != 404) {
-        throw new SyncFailedException("Keycloak refused to delete the user (HTTP " + response.getStatus() + ")");
+        throw new KeycloakErrorException("Keycloak refused to delete the user (HTTP " + response.getStatus() + ")");
       }
-    } catch (SyncFailedException e) {
+    } catch (KeycloakErrorException e) {
       throw e;
     } catch (RuntimeException e) {
       throw failure("deleting the user", e);
@@ -536,13 +515,13 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
-  private static SyncFailedException failure(String what, RuntimeException e) {
+  private static KeycloakErrorException failure(String what, RuntimeException e) {
     String detail =
         e instanceof ProcessingException
             ? "Keycloak unreachable or timed out"
             : e instanceof WebApplicationException w
                 ? "HTTP " + w.getResponse().getStatus()
                 : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-    return new SyncFailedException("Keycloak failed while " + what + ": " + detail, e);
+    return new KeycloakErrorException("Keycloak failed while " + what + ": " + detail, e);
   }
 }

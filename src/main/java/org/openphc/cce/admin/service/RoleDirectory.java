@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
  * {@code cce_system}, {@code cce_created_at}, {@code cce_updated_at}). Keycloak's own description field is only kept equal to the
  * display name on create/update so the role reads well in Keycloak's console — it is never read back, because other tools (the
  * gateway's permission sync) write their own text there. A Keycloak failure is a
- * {@code SyncFailedException} (502). Reads call Keycloak every time, like the other per-request checks.
+ * {@code KeycloakErrorException} (502). Reads call Keycloak every time, like the other per-request checks.
  */
 @Component
 public class RoleDirectory {

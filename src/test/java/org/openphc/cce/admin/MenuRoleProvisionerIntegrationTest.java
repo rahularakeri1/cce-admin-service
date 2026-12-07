@@ -7,7 +7,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.service.MenuCatalog;
 import org.openphc.cce.admin.service.MenuRoleProvisioner;
 import org.openphc.cce.admin.service.MenuRoles;
@@ -77,7 +77,7 @@ class MenuRoleProvisionerIntegrationTest {
 
   @Test
   void aKeycloakFailureAtStartupIsLoggedAndDoesNotStopTheService() {
-    keycloak.failOn("ensureClientRole", new SyncFailedException("keycloak down"));
+    keycloak.failOn("ensureClientRole", new KeycloakErrorException("keycloak down"));
 
     assertThatCode(provisioner::onStartup).doesNotThrowAnyException();
     assertThat(menuRoles.keysOf("SUPER_ADMIN")).isEmpty();

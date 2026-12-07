@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.audit.AuditAction;
 import org.openphc.cce.admin.audit.AuditLogWriter;
 import org.openphc.cce.admin.client.KeycloakGateway;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.service.RoleDirectory;
@@ -393,7 +393,7 @@ class RoleEndpointIntegrationTest {
     UUID id = createRole(uniqueName());
     saveMenus(id, List.of("dashboard"));
     // Adds the admin tab, then fails removing dashboard: the add is undone, the audit row rolls back.
-    doThrow(new org.openphc.cce.admin.exception.SyncFailedException("keycloak down"))
+    doThrow(new org.openphc.cce.admin.exception.KeycloakErrorException("keycloak down"))
         .when(keycloak)
         .removeClientRoleComposites(anyString(), org.mockito.ArgumentMatchers.eq("cce-insights-ui"), any());
     long auditsBefore = auditActions().stream().filter("ROLE_MENUS_UPDATED"::equals).count();
@@ -585,7 +585,7 @@ class RoleEndpointIntegrationTest {
 
   @Test
   void aKeycloakFailureOnCreateIs502AndNothingIsCreatedOrRecorded() throws Exception {
-    doThrow(new SyncFailedException("keycloak down")).when(keycloak).saveRole(anyString(), any(), any());
+    doThrow(new KeycloakErrorException("keycloak down")).when(keycloak).saveRole(anyString(), any(), any());
     String name = uniqueName();
 
     mockMvc
@@ -595,7 +595,7 @@ class RoleEndpointIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"" + name + "\",\"displayName\":\"x\"}"))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
 
     assertThat(realm.roleExists(name)).isFalse();
     assertThat(auditActions()).doesNotContain("ROLE_CREATED");
@@ -623,7 +623,7 @@ class RoleEndpointIntegrationTest {
   void aKeycloakFailureOnUpdateIs502AndTheRoleIsUnchanged() throws Exception {
     String name = uniqueName();
     UUID id = createRole(name);
-    doThrow(new SyncFailedException("keycloak down")).when(keycloak).saveRole(anyString(), any(), any());
+    doThrow(new KeycloakErrorException("keycloak down")).when(keycloak).saveRole(anyString(), any(), any());
 
     mockMvc
         .perform(
@@ -649,7 +649,7 @@ class RoleEndpointIntegrationTest {
   void aKeycloakFailureOnDeleteIs502AndTheRoleAndItsAuditTrailAreKept() throws Exception {
     String name = uniqueName();
     UUID id = createRole(name);
-    doThrow(new SyncFailedException("keycloak down")).when(keycloak).deleteRole(anyString());
+    doThrow(new KeycloakErrorException("keycloak down")).when(keycloak).deleteRole(anyString());
 
     mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isBadGateway());
 

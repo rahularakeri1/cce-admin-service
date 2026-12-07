@@ -10,7 +10,7 @@ What it touches (and removes again in `finally`):
   * the admin service's database (DB_NAME, default ccedb): the roles' api_permissions rows and the audit rows they caused.
     People, roles and menus live only in Keycloak (phase 6), so there are no user or role rows to create or remove.
   * two throw-away gateway instances (ports 8190 default claim path, 8191 client-role claim path). The
-    developer's own gateway on 8090 is only asked to reload its permissions at the end (S6 itself is retired).
+    developer's own gateway on 8090 is only asked to reload its permissions at the end.
 
 Usage:  ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=... python3 -I scripts/e2e/run_e2e.py [--json out.json]
 Needs: docker (container cce-local-postgres), the stack already running, gateway jar built.
@@ -288,7 +288,7 @@ def s_setup():
 def s1():
     print("\n== S1 sidebar for a real role")
     rid, res = create_role(f"E2E_S1_{RUN.upper()}", menus=["dashboard", "facilities"], perms=ME_ROWS + [("GET", "/v1/insights/**")])
-    check("S1", "role with 2 insights menus and 3 permission rows saved + synced", rid and res[0] == 200, res)
+    check("S1", "role with 2 insights menus and 3 permission rows saved", rid and res[0] == 200, res)
     c.gwa.reload()
     uname, email, s, b = create_user("s1", [rid])
     check("S1", "user created with that role", s == 201, b)
@@ -317,8 +317,8 @@ def s2_s3_s4_s5():
     s, b = api("PUT", f"/admin/v1/roles/{ridA}/menus", sup(), {"menuKeys": ["dashboard"]})
     check("S3", "menus saved", s == 200, b)
     s, b = api("PUT", f"/admin/v1/roles/{ridA}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in ME_ROWS]})
-    check("S3", "permissions saved and gateway sync SYNCED", s == 200 and b.get("data", b).get("syncStatus") == "SYNCED" if s == 200 else False, f"{s} {b}")
-    check("S3", "role exists in Keycloak as a realm role after the sync", kc.call("GET", f"/roles/{name_a}")[0] == 200)
+    check("S3", "permissions saved", s == 200 and len(b.get("data", {}).get("permissions", [])) == len(ME_ROWS) if s == 200 else False, f"{s} {b}")
+    check("S3", "role exists in Keycloak as a realm role", kc.call("GET", f"/roles/{name_a}")[0] == 200)
     s, b = api("POST", "/admin/v1/roles", sup(), {"name": name_b, "displayName": "E2E B"}); kc.created_roles.append(name_b)
     ridB = b["data"]["id"]
     s, b = api("PUT", f"/admin/v1/roles/{ridB}/permissions", sup(), {"permissions": [dict(httpMethod="GET", uriPattern="/admin/v1/me", description="e2e", category="E2E")]})
@@ -430,7 +430,7 @@ def s7_s8():
     rid = b["data"]["id"]
     s1, _ = api("PUT", f"/admin/v1/roles/{rid}/menus", sup(), {"menuKeys": ["admin-protocols"]})
     s2, b2 = api("PUT", f"/admin/v1/roles/{rid}/permissions", sup(), {"permissions": [dict(httpMethod=m, uriPattern=u, description="e2e", category="E2E") for m, u in rows]})
-    check("S7", "custom role with the Protocols tab and the 3 permission rows saved + synced", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
+    check("S7", "custom role with the Protocols tab and the 3 permission rows saved", s1 == 200 and s2 == 200, f"{s1} {s2} {b2}")
     c.gwa.reload()
     uname, email, s, b = create_user("s7", [rid])
     kuid = kc.user_id(uname); kc.created_users.append(kuid); kc.set_password(kuid)
@@ -536,11 +536,6 @@ def q3():
     kc.call("DELETE", f"/clients/{cid}/roles/{rname}")
 
 
-def s6(skip):
-    print("\n== S6 (retired) gateway sync failure")
-    note("S6", "retired", "the admin service no longer calls gateway-service's sync; role definitions are created in Keycloak by the service itself (phase 4). A permission change reaches the gateway after its restart")
-
-
 def cleanup():
     print("\n== cleanup")
     for g in (getattr(c, "gwa", None), getattr(c, "gwb", None)):
@@ -574,14 +569,13 @@ def cleanup():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--skip-s6", action="store_true")
     ap.add_argument("--json")
     a = ap.parse_args()
     t0 = time.time()
     try:
         kc.enable_direct_grant()
         bootstrap()
-        s_setup(); s1(); s2_s3_s4_s5(); phase5(); s7_s8(); s9(); failures(); q3(); s6(a.skip_s6)
+        s_setup(); s1(); s2_s3_s4_s5(); phase5(); s7_s8(); s9(); failures(); q3()
     finally:
         cleanup()
     ok = sum(1 for r in RESULTS if r["ok"] is True); bad = [r for r in RESULTS if r["ok"] is False]

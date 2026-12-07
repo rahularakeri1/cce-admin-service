@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.client.KeycloakUserExistsException;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
@@ -241,12 +241,12 @@ class UserCreationIntegrationTest {
 
   @Test
   void keycloakCreateFailingIs502WithNothingCreatedAndNoAuditRow() throws Exception {
-    keycloak.failOn("createUser", new SyncFailedException("keycloak down"));
+    keycloak.failOn("createUser", new KeycloakErrorException("keycloak down"));
     String email = freshEmail();
 
     postUser(body("fails.create", email, role.getId()))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
 
     assertThat(personWithEmail(email)).isNull();
     assertThat(auditRows()).isEmpty(); // nothing to reconcile for this failure point
@@ -271,12 +271,12 @@ class UserCreationIntegrationTest {
 
   @Test
   void roleAssignmentFailingAfterTheAccountExistsDeletesItAgainAndRecordsAProvisioningFailure() throws Exception {
-    keycloak.failOn("assignRoles", new SyncFailedException("assign failed"));
+    keycloak.failOn("assignRoles", new KeycloakErrorException("assign failed"));
     String email = freshEmail();
 
     postUser(body("fails.assign", email, role.getId()))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
 
     assertThat(personWithEmail(email)).isNull(); // the half-created account was deleted again
     assertThat(keycloak.count("deleteUser")).isEqualTo(1);
@@ -292,7 +292,7 @@ class UserCreationIntegrationTest {
   @Test
   void attributesKeycloakRefusesAlsoUndoTheCreate() throws Exception {
     // e.g. facility_scope was never declared in the realm's user profile (scripts/setup-realm-attributes.py not run)
-    keycloak.failOn("setAttributes", new SyncFailedException("attribute not declared"));
+    keycloak.failOn("setAttributes", new KeycloakErrorException("attribute not declared"));
     String email = freshEmail();
 
     postUser(body("fay.refused", email, role.getId())).andExpect(status().isBadGateway());
@@ -303,8 +303,8 @@ class UserCreationIntegrationTest {
 
   @Test
   void aFailedDeleteWhileUndoingStillRecordsTheProvisioningFailure() throws Exception {
-    keycloak.failOn("assignRoles", new SyncFailedException("assign failed"));
-    keycloak.failOn("deleteUser", new SyncFailedException("delete failed too"));
+    keycloak.failOn("assignRoles", new KeycloakErrorException("assign failed"));
+    keycloak.failOn("deleteUser", new KeycloakErrorException("delete failed too"));
     String email = freshEmail();
 
     postUser(body("fails.both", email, role.getId())).andExpect(status().isBadGateway());
@@ -315,7 +315,7 @@ class UserCreationIntegrationTest {
 
   @Test
   void aFailedInviteEmailStillReturns201WithAWarningAndIsNotedOnTheAuditRow() throws Exception {
-    keycloak.failOn("sendActionsEmail", new SyncFailedException("smtp down"));
+    keycloak.failOn("sendActionsEmail", new KeycloakErrorException("smtp down"));
     String email = freshEmail();
 
     postUser(body("no.mail", email, role.getId()))
@@ -335,7 +335,7 @@ class UserCreationIntegrationTest {
   @Test
   void ifOnlyStampingTheSendTimeFailsTheInviteIsStillReportedAsSent() throws Exception {
     // The email went out; a second setAttributes (the stamp) fails. The first one (facility) must have worked.
-    keycloak.failOnNthCall("setAttributes", 2, new SyncFailedException("stamp failed"));
+    keycloak.failOnNthCall("setAttributes", 2, new KeycloakErrorException("stamp failed"));
     String email = freshEmail();
 
     postUser(body("stamp.fails", email, role.getId()))

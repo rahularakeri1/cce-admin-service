@@ -7,13 +7,10 @@ import java.util.Map;
 /**
  * Everything this service needs from Keycloak's Admin API. An interface so the service layer can be
  * tested with a fake and no running Keycloak. Every method throws
- * {@link org.openphc.cce.admin.exception.SyncFailedException} when Keycloak is unreachable, times
+ * {@link org.openphc.cce.admin.exception.KeycloakErrorException} when Keycloak is unreachable, times
  * out, or answers unexpectedly — a timeout is AMBIGUOUS (Keycloak may have acted anyway).
  */
 public interface KeycloakGateway {
-
-  /** Creates the role in the configured pocket if it is missing, or updates its description. Never deletes anything else. */
-  void ensureRole(String roleName, String description);
 
   /** Deletes this one role from the configured pocket (a missing role is ignored). */
   void deleteRole(String roleName);
@@ -29,7 +26,7 @@ public interface KeycloakGateway {
 
   /**
    * Looks a user up by USERNAME — the one identifier that never changes (no keycloak_id is stored
-   * locally, and email is editable). Throws SyncFailedException if Keycloak has no such user.
+   * locally, and email is editable). Throws KeycloakErrorException if Keycloak has no such user.
    */
   String findUserId(String username);
 

@@ -143,11 +143,10 @@ and audit actions: [data-dictionary.md](data-dictionary.md).
 | Reset a password | send the `VERIFY_EMAIL` + `UPDATE_PASSWORD` email, stamp `cce_reset_sent_at` (refused for a deactivated user) | `POST /users/:id/reset-password` |
 | List or read roles | list the pocket's roles (up to 1000) and keep those flagged `cce_console_role`, read one role, ask who holds a role | `GET /roles`, delete guard, last-`SUPER_ADMIN` guard |
 | Create, edit, delete a role | create the role with its `cce_*` attributes, update it, delete it (never any other role) | `POST`, `PUT`, `DELETE /roles` |
-| Re-save a role's definition | create the role if missing, keep its Keycloak description equal to the display name | `PUT /roles/:id/permissions`, `POST /roles/:id/sync` |
 | Set a role's menus | read, add and remove the `menu-<key>` client roles on `cce-insights-ui` and `cce-admin-ui` as composites of the role | `GET`, `PUT /roles/:id/menus` |
 | At startup | make sure `SUPER_ADMIN` exists and is flagged, create any missing `menu-<key>` roles and give `SUPER_ADMIN` every page | `RoleBootstrap`, `MenuRoleProvisioner` |
 
-The service account needs the `realm-management` roles `view-users`, `manage-users`, `view-realm` and `manage-clients`, plus `manage-realm` when roles are realm roles (§9.8). Calls have a 5 s connect and 20 s read timeout; a failure is a `502 KEYCLOAK_SYNC_FAILED`.
+The service account needs the `realm-management` roles `view-users`, `manage-users`, `view-realm` and `manage-clients`, plus `manage-realm` when roles are realm roles (§9.8). Calls have a 5 s connect and 20 s read timeout; a failure is a `502 KEYCLOAK_ERROR`.
 
 Both consoles are Keycloak-authenticated SPAs behind the same `gateway-service`. Neither talks
 to the database or to Keycloak's admin API directly. The gateway validates the JWT, checks the
@@ -178,7 +177,7 @@ sequenceDiagram
         AS->>AS: re-validate JWT (JWKS signature, iss, exp), aud is not checked (see below)
         AS->>KC: read the user by the token's sub: enabled? roles in the pocket
         alt Keycloak unreachable
-            AS-->>C: 502 KEYCLOAK_SYNC_FAILED
+            AS-->>C: 502 KEYCLOAK_ERROR
         else no such Keycloak user, or disabled
             AS-->>C: 403 FORBIDDEN
         else not SUPER_ADMIN, and not /me or /health
@@ -232,7 +231,7 @@ This service does not retry automatically. See [flow-diagrams.md](flow-diagrams.
 
 - **Creating a person (Flow 2):** the account is created, then its `facility_scope` attribute (when given) and roles. If either of those fails, the half-created account is **deleted again**, a `USER_PROVISIONING_FAILED` row is written (own transaction, `entity_id` = the account's Keycloak id) and the answer is `502`. Only then is `USER_CREATED` audited, and the invitation email is sent last — a failed email is a warning, not a failure. A failure of the account-creation call itself leaves no audit row. If it was **ambiguous** (a timeout), Keycloak may have created the account anyway; it then shows up in the Users list, where an admin can use or remove it. This is an accepted residual risk.
 - **Editing a person, changing status or roles:** each Keycloak change is paired with the call that undoes it (`KeycloakChangeSet`). A failing step reverses the ones already applied and the answer is `502`. The audit row is written only **after** every step succeeded, so a failed action leaves none. Only if a reversal itself fails is a `USER_SYNC_FAILED` row written (own transaction): Keycloak may now differ from what was asked.
-- **Role → permission save (Flow 4):** the `api_permissions` rows and their audit row commit first and are **kept** whether or not the next step succeeds. That step re-saves the role's definition in Keycloak (`KeycloakRoleProvisioner`: one role, never deleting any other). A Keycloak failure is `502 KEYCLOAK_SYNC_FAILED` with the rows saved, and the rules still apply. The gateway picks up the rows on its next timed reload.
+- **Role → permission save (Flow 4):** one database transaction writes the `api_permissions` rows and their audit row. Keycloak is only read (the role, who holds it), never changed, so there is no second step to fail. The gateway picks up the rows on its next timed reload.
 - **Role → menu save:** the audit row is written first inside a transaction, then the Keycloak composites are changed, each paired with its undo (`MenuRoles`). If Keycloak fails, its changes are reversed and the audit row rolls back.
 - **Role create / update / delete:** roles are Keycloak roles, so Keycloak is the first or last step, never a best-effort one. Create: Keycloak, then the audit row (the Keycloak role is removed again if the audit write fails). Delete: `api_permissions` rows and the audit row, then the Keycloak role **last**, inside the same database transaction, so a Keycloak failure (`502`) rolls the rest back.
 - User changes hold **no database transaction open across Keycloak calls**. Role create, delete and menu save do, briefly, so that a Keycloak failure also rolls back the audit row.

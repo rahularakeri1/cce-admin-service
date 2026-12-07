@@ -14,7 +14,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 /**
- * /health and the Swagger/OpenAPI paths are open (B-05, B-10); /me and /me/menus need any signed-in ACTIVE
+ * /health and the Swagger/OpenAPI paths are open (B-05, B-10); /me needs any signed-in ACTIVE
  * user; everything else under /admin/v1/** needs SUPER_ADMIN (Milestone 7). The JWT is re-validated
  * independently of gateway-service, defense in depth — see docs/architecture-overview.md §5.
  */

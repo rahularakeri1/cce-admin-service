@@ -221,7 +221,6 @@ ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=<path to gateway-service-0
 
 The runner reads the database through `docker exec` into the container `cce-local-postgres`. It starts two throw-away gateways on
 8190 (realm roles) and 8191 (client roles on `gateway-service`), signs in test users through the `cce-admin-ui` client (it turns
-that client's "direct access grants" switch on for the run and restores it), and exits non-zero on any failed check. Scenario S6
-(gateway sync failure) is retired and only prints a note; `--skip-s6` is accepted and does nothing.
+that client's "direct access grants" switch on for the run and restores it), and exits non-zero on any failed check.
 
 The last recorded results are in [e2e-report.md](e2e-report.md).

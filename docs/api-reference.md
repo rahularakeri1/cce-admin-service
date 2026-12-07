@@ -43,7 +43,6 @@ Keycloak is the only store of people, roles and menus. The service's database ho
   - [`DELETE /admin/v1/roles/:id`](#delete-adminv1rolesid)
   - [`GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`](#get-adminv1rolesidmenus-put-adminv1rolesidmenus)
   - [`GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`](#get-adminv1rolesidpermissions-put-adminv1rolesidpermissions)
-  - [`POST /admin/v1/roles/:id/sync`](#post-adminv1rolesidsync)
 - [Menus](#menus)
 - [Payload reference: what each field becomes in Keycloak](#payload-reference-what-each-field-becomes-in-keycloak)
 - [Operational endpoints](#operational-endpoints)
@@ -94,7 +93,7 @@ Error:
 | 409 | `USER_NOT_ACTIVE` | Password reset for a deactivated person |
 | 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules; see `PUT /roles/:id/menus` under [Roles](#roles) |
 | 500 | `INTERNAL_ERROR` | Any other unexpected error |
-| 502 | `KEYCLOAK_SYNC_FAILED` | A Keycloak call failed, including reading the signed-in user. Changes already made in Keycloak are reversed where possible; see [architecture-overview.md §7](architecture-overview.md#7-consistency-model) |
+| 502 | `KEYCLOAK_ERROR` | A Keycloak call failed, including reading the signed-in user. Changes already made in Keycloak are reversed where possible; see [architecture-overview.md §7](architecture-overview.md#7-consistency-model) |
 
 One exception handler (`GlobalExceptionHandler`) maps each domain exception to exactly one code above.
 
@@ -121,7 +120,7 @@ The caller's own profile. Any signed-in person who is enabled in Keycloak may ca
 
 The service looks the caller up in Keycloak by the token's `sub` on every request. A token whose subject is no Keycloak user,
 or whose user is disabled, gets `403` before any endpoint runs. If Keycloak cannot be read, the answer is
-`502 KEYCLOAK_SYNC_FAILED`. A person with no console role is not refused here: `/me` answers `200` with `roles: []`. Only the
+`502 KEYCLOAK_ERROR`. A person with no console role is not refused here: `/me` answers `200` with `roles: []`. Only the
 management endpoints refuse them.
 
 The service records no logins (Keycloak owns sign-ins), so there is no `lastLoginAt`. The Users list shows a
@@ -261,13 +260,13 @@ After a successful send, a failure to stamp `cce_invite_sent_at` is only logged;
 **Failure shapes.**
 
 - **Keycloak refuses the account as a duplicate:** nothing was created; `409 USERNAME_IN_USE` / `EMAIL_IN_USE`.
-- **Keycloak fails while creating the account:** `502 KEYCLOAK_SYNC_FAILED`, no audit row. After an ambiguous failure such as a
+- **Keycloak fails while creating the account:** `502 KEYCLOAK_ERROR`, no audit row. After an ambiguous failure such as a
   timeout, Keycloak may have created the account anyway. It then shows in the Users list, where an admin can use or remove
   it (see [architecture-overview.md §7](architecture-overview.md#7-consistency-model)).
 - **The account exists, but setting its attribute or assigning its roles fails:** the account is deleted again, a
   `USER_PROVISIONING_FAILED` audit row is written in its own transaction (`entity_type='USER'`,
   `entity_id=<Keycloak account id>`, `after={keycloakId, username, email, reason}`), and the answer is
-  `502 KEYCLOAK_SYNC_FAILED`. If the delete fails too, the stray account remains and the audit row is how an admin finds it.
+  `502 KEYCLOAK_ERROR`. If the delete fails too, the stray account remains and the audit row is how an admin finds it.
   A realm that never declared the `facility_scope` attribute (`scripts/setup-realm-attributes.py` not run) fails here whenever
   a facility scope is sent. See [data-dictionary.md §4](data-dictionary.md#4-audit-actions).
 
@@ -277,12 +276,12 @@ No email is sent in either `502` case, so nobody gets a link to an account that 
 |---|---|
 | `400` | `VALIDATION_ERROR`: a missing or invalid field, malformed JSON, or an unknown `roleId` |
 | `409` | `USERNAME_IN_USE` / `EMAIL_IN_USE`: Keycloak already has it (any letter case) |
-| `502` | `KEYCLOAK_SYNC_FAILED`: nothing left behind, except the `USER_PROVISIONING_FAILED` audit row when the account had been created |
+| `502` | `KEYCLOAK_ERROR`: nothing left behind, except the `USER_PROVISIONING_FAILED` audit row when the account had been created |
 
 ### How changes to an existing person are applied
 
 The endpoints below change Keycloak only, as an ordered list of steps (`KeycloakChangeSet`), each paired with its reversal. If
-a step fails, the steps already applied are reversed (best effort) and the answer is `502 KEYCLOAK_SYNC_FAILED`. The audit row
+a step fails, the steps already applied are reversed (best effort) and the answer is `502 KEYCLOAK_ERROR`. The audit row
 is written only after every step has succeeded, so a failed action leaves no audit row. If a reversal fails too, Keycloak may
 differ from what was asked, so a `USER_SYNC_FAILED` row is written in its own transaction (see
 [data-dictionary.md §4](data-dictionary.md#4-audit-actions)). There is no automatic repair. See
@@ -322,7 +321,7 @@ To clear a name the service sends Keycloak an empty string, because Keycloak kee
 | `404` | `USER_NOT_FOUND` |
 | `409` | `SYSTEM_USER_IMMUTABLE`: the target is a system account |
 | `409` | `EMAIL_IN_USE`: another person has the new email |
-| `502` | `KEYCLOAK_SYNC_FAILED`: any change already made was reversed |
+| `502` | `KEYCLOAK_ERROR`: any change already made was reversed |
 
 ### `PATCH /admin/v1/users/:id/status`
 
@@ -352,7 +351,7 @@ when deactivating, the self check and the last-`SUPER_ADMIN` check.
 | `409` | `SYSTEM_USER_IMMUTABLE`: the target is a system account |
 | `409` | `CANNOT_DEACTIVATE_SELF`: you cannot deactivate your own account |
 | `409` | `LAST_SUPER_ADMIN`: would leave no active `SUPER_ADMIN` |
-| `502` | `KEYCLOAK_SYNC_FAILED`: nothing changed (if ending the sessions fails, the disable is reversed) |
+| `502` | `KEYCLOAK_ERROR`: nothing changed (if ending the sessions fails, the disable is reversed) |
 
 ### `PUT /admin/v1/users/:id/roles`
 
@@ -375,7 +374,7 @@ nothing: `200`, no Keycloak change, no audit row. Audits `USER_ROLES_UPDATED` wi
 | `404` | `USER_NOT_FOUND` |
 | `409` | `SYSTEM_USER_IMMUTABLE`: the target is a system account |
 | `409` | `LAST_SUPER_ADMIN`: removing `SUPER_ADMIN` from the only active holder |
-| `502` | `KEYCLOAK_SYNC_FAILED`: any change already made was reversed (if that fails, `USER_SYNC_FAILED` is audited) |
+| `502` | `KEYCLOAK_ERROR`: any change already made was reversed (if that fails, `USER_SYNC_FAILED` is audited) |
 
 ### `POST /admin/v1/users/:id/reset-password`
 
@@ -395,7 +394,7 @@ forgets their password.
 |---|---|
 | `404` | `USER_NOT_FOUND` |
 | `409` | `USER_NOT_ACTIVE`: a deactivated person cannot use the link; reactivate first |
-| `502` | `KEYCLOAK_SYNC_FAILED`: the email is the whole operation here, so a failed send fails the request (unlike creation, where it is a warning) |
+| `502` | `KEYCLOAK_ERROR`: the email is the whole operation here, so a failed send fails the request (unlike creation, where it is a warning) |
 
 `cce-admin-ui` shows a **Resend invite / reset / verification** button in the Users list for anyone whose `attention` is set;
 for everyone else it is on their detail page.
@@ -449,7 +448,6 @@ A system account that was disabled outside the console is restored by re-running
 | `DELETE` | `/:id` | Delete, guarded |
 | `GET` / `PUT` | `/:id/menus` | Read / replace the role's menu set |
 | `GET` / `PUT` | `/:id/permissions` | Read / replace the role's gateway rules |
-| `POST` | `/:id/sync` | Re-save the role's definition in Keycloak ("Re-sync") |
 
 Roles live in Keycloak; there is no roles table (see [design-keycloak-menus.md](design-keycloak-menus.md)).
 
@@ -460,7 +458,7 @@ Roles live in Keycloak; there is no roles table (see [design-keycloak-menus.md](
 - `displayName`, `description`, `isSystem`, `createdAt` and `updatedAt` are attributes of the Keycloak role
   (`cce_display_name`, `cce_description`, `cce_system`, `cce_created_at`, `cce_updated_at`). Keycloak's own description field
   is set to the display name so the role reads well in Keycloak's admin console, but it is never read back.
-- Every read asks Keycloak. A Keycloak failure on any role endpoint is `502 KEYCLOAK_SYNC_FAILED`.
+- Every read asks Keycloak. A Keycloak failure on any role endpoint is `502 KEYCLOAK_ERROR`.
 - A non-UUID `:id` on any role path is `400 VALIDATION_ERROR`; an unknown one is `404 ROLE_NOT_FOUND`.
 
 Role response:
@@ -499,7 +497,7 @@ after Keycloak accepted the role, the Keycloak role is removed again.
 | `400` | `VALIDATION_ERROR`: a field rule failed |
 | `409` | `DUPLICATE_ROLE_NAME`: Keycloak has a role of that name (console role or not) |
 | `409` | `ROLE_NAME_RESERVED`: `api_permissions` already holds rows under that name. A new role would silently take over those rules, and deleting it would wipe them |
-| `502` | `KEYCLOAK_SYNC_FAILED`: Keycloak could not create the role; nothing was created or audited |
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not create the role; nothing was created or audited |
 
 ### `PUT /admin/v1/roles/:id`
 
@@ -516,7 +514,7 @@ No console screen calls this endpoint today.
 | `400` | `VALIDATION_ERROR` |
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: a system role cannot be changed |
-| `502` | `KEYCLOAK_SYNC_FAILED`: Keycloak could not be updated; the role stays as it was |
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not be updated; the role stays as it was |
 
 ### `DELETE /admin/v1/roles/:id`
 
@@ -530,7 +528,7 @@ Only that one Keycloak role is ever deleted.
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: `isSystem` is true (for example `SUPER_ADMIN`) |
 | `409` | `ROLE_IN_USE`: one or more people still hold the role (Keycloak is asked who holds it) |
-| `502` | `KEYCLOAK_SYNC_FAILED`: Keycloak could not delete the role; nothing was deleted |
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not delete the role; nothing was deleted |
 
 ### `GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`
 
@@ -580,14 +578,14 @@ given to any other role.
 3. adds and removes only the menu roles that differ, each paired with its reversal.
 
 If Keycloak fails part-way, what was already changed is reversed, the audit row rolls back, and the answer is
-`502 KEYCLOAK_SYNC_FAILED`.
+`502 KEYCLOAK_ERROR`.
 
 | Status | Cause |
 |---|---|
 | `400` | `VALIDATION_ERROR`: `menuKeys` missing |
 | `404` | `ROLE_NOT_FOUND` / `MENU_NOT_FOUND` |
 | `409` | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` |
-| `502` | `KEYCLOAK_SYNC_FAILED`: changes reversed, nothing audited |
+| `502` | `KEYCLOAK_ERROR`: changes reversed, nothing audited |
 
 **When the change shows.** A console draws its menus from the login token, so people see the change at their next token
 renewal or sign-in (see [Menus are in the login token](#menus-are-in-the-login-token)).
@@ -622,19 +620,14 @@ A role's permissions are its gateway rules: rows of `api_permissions` whose `per
 Checks run in this order, before anything is written: the role exists; it is not a system role; no `(httpMethod, uriPattern)`
 pair appears twice; and the set is not empty while people still hold the role.
 
-Then:
+Then, in one database transaction, rows are compared on `(httpMethod, uriPattern)`. Kept rows keep their `id` and get the new
+description and category; removed rows are deleted; new rows are inserted. `ROLE_PERMISSIONS_UPDATED` is audited. Keycloak is
+not changed: the rules live only in the table, and the role is joined to them by its name.
 
-1. **In one database transaction:** rows are compared on `(httpMethod, uriPattern)`. Kept rows keep their `id` and get the new
-   description and category; removed rows are deleted; new rows are inserted. `ROLE_PERMISSIONS_UPDATED` is audited. This
-   commits.
-2. **Then** the service makes sure the role exists in Keycloak, with its display name as Keycloak's description. This runs
-   outside the transaction, so it can never roll the rows back.
+The service never calls gateway-service. Each gateway replica re-reads `api_permissions` on its own timer, so a changed rule
+reaches every replica at its next reload, with no restart.
 
-The service never calls gateway-service. Each gateway replica re-reads `api_permissions` on its own timer (default every
-15 seconds), so a changed rule reaches every replica within that interval, with no restart.
-
-`200` with `{ "data": { "permissions": [...], "syncStatus": "SYNCED" } }` when both steps succeed. If the Keycloak step
-fails: `502 KEYCLOAK_SYNC_FAILED`, and the rows **and** the audit row stay saved. See
+`200` with `{ "data": { "permissions": [...] } }`, the complete set as saved. See
 [flow-diagrams.md Flow 4](flow-diagrams.md#flow-4--permission-replacement).
 
 | Status | Cause |
@@ -643,24 +636,7 @@ fails: `502 KEYCLOAK_SYNC_FAILED`, and the rows **and** the audit row stay saved
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: a system role's rules cannot be changed (removing `SUPER_ADMIN`'s `/admin/v1/**` rules would lock every admin out) |
 | `409` | `ROLE_IN_USE`: an **empty** set while people still hold the role (asked of Keycloak); they would lose all gateway access. An empty set is allowed once nobody holds the role |
-| `502` | `KEYCLOAK_SYNC_FAILED`: rows saved, the Keycloak step failed; the rules still apply |
-
-### `POST /admin/v1/roles/:id/sync`
-
-The manual **Re-sync** action, which `cce-admin-ui` offers after a `KEYCLOAK_SYNC_FAILED`. It repeats only the Keycloak step of
-`PUT /permissions`: it makes sure the role exists in Keycloak with its display name as Keycloak's description. It changes no
-row, writes no audit row and does not call the gateway. Because roles already live in Keycloak, this is a safety net, not a
-repair.
-
-`200` with the same `{ permissions, syncStatus: "SYNCED" }` shape as `PUT`; `502 KEYCLOAK_SYNC_FAILED` if it fails;
-`404 ROLE_NOT_FOUND` for an unknown role. The service account needs `manage-realm` (realm roles) or `manage-clients` (client
-roles) for this step.
-
-**`SYNCED` describes the Keycloak step only.** It does not mean the gateway has the new rules yet; the gateway loads the rows on
-its own timer (see above).
-
-**No sync status is stored.** `syncStatus` appears only on a response that follows a successful Keycloak step.
-`cce-admin-ui` shows "status unknown" until the first Save or Re-sync in a session.
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not be read (the signed-in user, the role, or who holds it); nothing was saved |
 
 ---
 

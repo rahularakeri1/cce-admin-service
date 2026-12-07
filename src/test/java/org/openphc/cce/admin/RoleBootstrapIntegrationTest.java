@@ -7,7 +7,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.service.RoleBootstrap;
 import org.openphc.cce.admin.service.RoleDirectory;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
@@ -80,7 +80,7 @@ class RoleBootstrapIntegrationTest {
   @Test
   void aKeycloakFailureAtStartupIsLoggedAndDoesNotStopTheService_theNextStartRetries() {
     realm.removeRole("SUPER_ADMIN");
-    keycloak.failOn("findRole", new SyncFailedException("keycloak down"));
+    keycloak.failOn("findRole", new KeycloakErrorException("keycloak down"));
 
     assertThatCode(bootstrap::onStartup).doesNotThrowAnyException();
     assertThat(realm.role("SUPER_ADMIN")).isNull();
