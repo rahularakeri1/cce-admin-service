@@ -94,13 +94,13 @@ environment. Background: [design-keycloak-users.md](design-keycloak-users.md) an
 | Variable | Default | Notes |
 |---|---|---|
 | `KEYCLOAK_SERVER_URL` | `http://localhost:8081` | |
-| `KEYCLOAK_TARGET_REALM` | `cce` | Realm where people and roles are managed |
+| `KEYCLOAK_TARGET_REALM` | `cce` | Realm where users and roles are managed |
 | `KEYCLOAK_ADMIN_CLIENT_ID` | `admin-cli` | Set to `cce-admin-service` in a real environment |
 | `KEYCLOAK_ADMIN_CLIENT_SECRET` | *(empty)* | **Set it in every real environment.** When set, the service signs in as the client's service account (`client_credentials`) in `KEYCLOAK_TARGET_REALM` |
 | `KEYCLOAK_ADMIN_REALM` / `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` | `master` / `admin` / `admin` | Used only when no secret is set: password login as the Keycloak admin. Local development only |
 | `KEYCLOAK_INVITE_LIFESPAN_SECONDS` | `259200` (72 h) | How long the invitation link is valid |
 | `KEYCLOAK_INVITE_CLIENT_ID` / `KEYCLOAK_INVITE_REDIRECT_URI` | `cce-admin-ui` / `http://localhost:3002/` | Where the user lands after finishing the email link. The URI must be a valid redirect URI of that client |
-| `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` | `cce-insights-ui` | Client that holds the Insights pages as `menu-<key>` client roles. Must equal that console's `VITE_MENU_ROLES_CLIENT` |
+| `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` | `cce-insights-ui` | Client that holds the Insights menus as `menu-<key>` client roles. Must equal that console's `VITE_MENU_ROLES_CLIENT` |
 | `KEYCLOAK_ADMIN_MENU_CLIENT_ID` | `cce-admin-ui` | The same for the admin console's tabs |
 | `SPRING_PROFILES_ACTIVE` | *(unset)* | Set to `prod` in real environments: the service then refuses to start without `KEYCLOAK_ADMIN_CLIENT_SECRET`, so it can never fall back to `admin`/`admin` |
 
@@ -115,13 +115,13 @@ Never write the secret into a file in the repository; supply it from the environ
    - creates the client scope `cce-profile` with a `facility_scope` mapper and adds it as a default scope of `cce-insights-ui`
      and `cce-admin-ui`.
 
-   This is required. Keycloak refuses undeclared attributes, so without it creating a person with a facility scope fails
+   This is required. Keycloak refuses undeclared attributes, so without it creating a user with a facility scope fails
    (`502`; the half-created account is removed).
 2. **Service-account client `cce-admin-service`** (confidential, service accounts on) with these `realm-management` roles:
    `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus `manage-realm` when roles are realm roles
    (`JWT_ROLES_CLAIM_PATH=realm_access.roles`). `manage-clients` also lets it create the `menu-<key>` client roles on the two
    console clients. After changing these roles, restart the service: it keeps its access token until it expires.
-3. **Access token lifespan** (Realm settings → Tokens, `accessTokenLifespan`). A role's pages are in the login token, so a change
+3. **Access token lifespan** (Realm settings → Tokens, `accessTokenLifespan`). A role's menus are in the login token, so a change
    reaches a user when their token is renewed, and a token already issued stays valid at the gateway until it expires. The demo
    realm uses 12 hours. A few minutes (for example `300`) makes changes and deactivation apply sooner, at the cost of more
    refresh traffic. Check the console clients keep *Full scope allowed* (the default), so the token carries the menu roles.
@@ -153,7 +153,7 @@ Flyway runs at startup and keeps its own history in `flyway_schema_history_admin
 - `api_permissions`: owned by gateway-service (this service never creates or alters it); this service writes its rows.
 - `admin_audit_log`: owned by this service.
 
-People, roles and which pages a role sees all live in Keycloak. Details and the list of migrations:
+Users, roles and which menus a role sees all live in Keycloak. Details and the list of migrations:
 [data-dictionary.md](data-dictionary.md#5-migrations). V1 runs `CREATE EXTENSION IF NOT EXISTS pgcrypto`, so unless the
 extension already exists the database user needs the right to create it.
 
@@ -166,7 +166,7 @@ There is no UI path to create the first admin, so the order matters:
 2. **Start the service.** Flyway runs V1 and V2. They create `admin_audit_log` and seed the `api_permissions` rows `SUPER_ADMIN`
    needs (`/admin/v1/**`, `/admin/v1/me`, the protocol calls). At startup the service also
    makes sure `SUPER_ADMIN` exists in Keycloak as a system console role, creates the 10 menu roles `menu-<key>` and gives
-   `SUPER_ADMIN` every page. Both steps are best effort: a failure is logged and retried at the next start.
+   `SUPER_ADMIN` every menu. Both steps are best effort: a failure is logged and retried at the next start.
 3. **Create the first `SUPER_ADMIN` user.** Create the user in Keycloak, then run `scripts/bootstrap-admin.sh <email>` with
    `KC_URL`, `KC_REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` set for the target environment. It creates the
    `SUPER_ADMIN` role in the right place if missing, assigns it, enables the account and sets `cce_system=true`, which makes it a
@@ -190,7 +190,7 @@ match), so nothing changes by accident. To move such a database over:
 
 1. **Check it reached the old `V11`.**
    `select max(version::int) from flyway_schema_history_admin where version <> '0'` must return `11`. If it returns less, deploy the
-   last release with the old migrations first and follow its deployment guide: those releases also moved people, roles and menus
+   last release with the old migrations first and follow its deployment guide: those releases also moved users, roles and menus
    from tables into Keycloak, and skipping them loses that data.
 2. **Back up the database.**
 3. **Drop the history table:** `DROP TABLE flyway_schema_history_admin;`. No other table is touched.

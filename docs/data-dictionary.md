@@ -7,7 +7,7 @@ This page describes the database tables this service uses. There are two:
 | [`api_permissions`](#2-api_permissions-gateway-rules) | `gateway-service` | The gateway's own migration | Reads and writes rows. Never creates or alters the table |
 | [`admin_audit_log`](#3-admin_audit_log-who-changed-what) | This service | This service's migration `V1` | Appends one row for every change |
 
-Nothing else is stored in the database. People, roles and the pages each role can see live in Keycloak, not in tables.
+Nothing else is stored in the database. Users, roles and the menus each role can see live in Keycloak, not in tables.
 They are described in [design-keycloak-users.md](design-keycloak-users.md) and
 [design-keycloak-menus.md](design-keycloak-menus.md).
 
@@ -31,7 +31,7 @@ The two tables have no link to each other and no foreign key to anything. Both p
 |---|---|---|
 | `api_permissions.permission_name` | A Keycloak role, by its name. Role names never change | Deleting a role deletes its rows in the same transaction |
 | `admin_audit_log.actor_id` | The Keycloak user who made the change | Written when the change happens. The username is copied into the row too, so history stays readable after a rename or removal |
-| `admin_audit_log.entity_id` | The Keycloak user or role that was changed | Same. No foreign key, so history outlives the person or role |
+| `admin_audit_log.entity_id` | The Keycloak user or role that was changed | Same. No foreign key, so history outlives the user or role |
 
 ---
 
@@ -61,7 +61,7 @@ columns here without checking the gateway first.
 **How this service writes it** (`PUT /roles/:id/permissions`):
 - It replaces the role's whole rule set as a difference: unchanged rules keep their row, removed rules are deleted, new rules are inserted.
 - The rows and the audit row are written in one transaction. Keycloak is not changed.
-- A role that people still hold cannot be saved with no rules. A system role's rules cannot be changed.
+- A role that users still hold cannot be saved with no rules. A system role's rules cannot be changed.
 - The service never calls the gateway.
 
 ---
@@ -75,10 +75,10 @@ Every change made through this service writes exactly one row. The table is appe
 |---|---|---|---|---|
 | `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
 | `actor_id` | `UUID` | No | | Keycloak id of the caller (the token's `sub`) |
-| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment, so the row stays readable after the person is renamed or removed |
+| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment, so the row stays readable after the user is renamed or removed |
 | `action` | `VARCHAR(50)` | No | | What happened, see [section 4](#4-audit-actions) |
 | `entity_type` | `VARCHAR(50)` | No | | `USER` or `ROLE` |
-| `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the person or role that was changed |
+| `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the user or role that was changed |
 | `before` | `JSONB` | Yes | | State before the change. `null` for a create |
 | `after` | `JSONB` | Yes | | State after the change |
 | `ip_address` | `VARCHAR(45)` | Yes | | Caller's IP address (wide enough for IPv6) |
@@ -89,13 +89,13 @@ Every change made through this service writes exactly one row. The table is appe
 | Index | Columns | Use |
 |---|---|---|
 | primary key | `id` | |
-| `idx_admin_audit_log_entity` | `(entity_type, entity_id)` | What happened to this person or role |
+| `idx_admin_audit_log_entity` | `(entity_type, entity_id)` | What happened to this user or role |
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
 The log is read with SQL. The console has no screen for it.
 
-**Rows that flag a problem.** Two actions mean "look at this person in Keycloak":
+**Rows that flag a problem.** Two actions mean "look at this user in Keycloak":
 - `USER_PROVISIONING_FAILED`: Keycloak created the account but a later step failed. The service deleted the account again and wrote
   this row in its own transaction. `entity_id` is the id of the deleted account.
 - `USER_SYNC_FAILED`: a Keycloak change had to be reversed and the reversal also failed, so Keycloak may differ from what was asked.

@@ -1,6 +1,6 @@
 # Design — menus and roles live in Keycloak
 
-**Status: built.** Which pages a role may see is kept in Keycloak and travels in the login token; the console
+**Status: built.** Which menus a role may see is kept in Keycloak and travels in the login token; the console
 roles themselves are Keycloak roles too (section 5). The database keeps only `api_permissions` and
 `admin_audit_log`. Background write-up with the options that were compared:
 [Insights menus: from the admin service or from the login token?](https://claude.ai/artifact/FvfCFSjfUXq1KFyGW5uPd1).
@@ -19,27 +19,27 @@ roles themselves are Keycloak roles too (section 5). The database keeps only `ap
 
 ## 1. Why
 
-Each person's menus are **in the login token**, so the consoles read them directly:
+Each user's menus are **in the login token**, so the consoles read them directly:
 
 - no menus call to the admin service; a console's sidebar works even when the admin service is down;
-- the sidebar and the gateway use the same token, so what a person sees and what the gateway lets them call match;
+- the sidebar and the gateway use the same token, so what a user sees and what the gateway lets them call match;
 - the role → menu mapping lives in Keycloak beside users and roles: one place for "who may do what".
 
 ## 2. The design
 
-**Keycloak decides which pages a person may see; each console's own code decides how they look.**
+**Keycloak decides which menus a user may see; each console's own code decides how they look.**
 
 | Concern | Owner (source of truth) |
 |---|---|
-| People, their roles | Keycloak ([design-keycloak-users.md](design-keycloak-users.md)) |
-| Which pages a role may see | **Keycloak**: each console role is a *composite* role containing its menu roles |
-| The list of pages a role can be given | admin service code (`MenuCatalog`: key, console, label, path, icon, sort order), served read-only by `GET /admin/v1/menus` |
-| A page's label, icon, path, order in a sidebar | **each console's code** (`cce-insights-ui`, `cce-admin-ui`), a copy of the same list |
+| Users, their roles | Keycloak ([design-keycloak-users.md](design-keycloak-users.md)) |
+| Which menus a role may see | **Keycloak**: each console role is a *composite* role containing its menu roles |
+| The list of menus a role can be given | admin service code (`MenuCatalog`: key, console, label, path, icon, sort order), served read-only by `GET /admin/v1/menus` |
+| A menu's label, icon, path, order in a sidebar | **each console's code** (`cce-insights-ui`, `cce-admin-ui`), a copy of the same list |
 | SUPER_ADMIN-only rules for the admin tabs | admin service code (section 3) |
 | API access per role | `api_permissions` (gateway-service) |
 | What happened | `admin_audit_log` |
 
-**Menu roles.** Every page is a client role on its console's Keycloak client, named after its menu key with the
+**Menu roles.** Every menu is a client role on its console's Keycloak client, named after its menu key with the
 prefix `menu-`. There are 10:
 
 | Client | Menu roles |
@@ -55,7 +55,7 @@ Menus tab the admin console no longer has). Nothing reads it, and the consoles i
 deleted by hand in Keycloak; that also removes it from every role that contained it.
 
 **Composite roles.** A console role contains its menu roles, e.g. `FACILITY_ADMIN` → `menu-dashboard`,
-`menu-facilities`. People are never given menu roles directly; they get them through their console roles. In
+`menu-facilities`. Users are never given menu roles directly; they get them through their console roles. In
 UAT/production, where console roles are client roles on `gateway-service` (`JWT_ROLES_CLAIM_PATH`), the composite is
 set on that client role — composites may contain roles of other clients.
 
@@ -88,19 +88,19 @@ the audit row rolls back (`502`).
 | A role's menu change reaches the sidebar | at the next token renewal: when the console tab regains focus (forced, at most every 30 s), on sign-in, or at expiry |
 | Consoles call the admin service for menus | never |
 | Sidebar when the admin service is down | works |
-| Rename, re-icon, re-order a page | a release (the lists are in code) |
-| Hide a page for everyone temporarily | not offered (a Keycloak role has no on/off switch); remove the page from roles, or release |
-| `SUPER_ADMIN`'s menus | must hold every page (`409 ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED`); at startup `MenuRoleProvisioner` creates missing menu roles and gives `SUPER_ADMIN` any page it lacks |
-| Users and Roles tabs on any other role | refused (`409 ADMIN_MENU_SUPER_ADMIN_ONLY`), because every call behind them is `SUPER_ADMIN`-only. Protocols and the Insights pages can go to any role |
+| Rename, re-icon, re-order a menu | a release (the lists are in code) |
+| Hide a menu for everyone temporarily | not offered (a Keycloak role has no on/off switch); remove the menu from roles, or release |
+| `SUPER_ADMIN`'s menus | must hold every menu (`409 ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED`); at startup `MenuRoleProvisioner` creates missing menu roles and gives `SUPER_ADMIN` any menu it lacks |
+| Users and Roles tabs on any other role | refused (`409 ADMIN_MENU_SUPER_ADMIN_ONLY`), because every call behind them is `SUPER_ADMIN`-only. Protocols and the Insights menus can go to any role |
 | Unknown menu key in a save | `404` |
 
 ## 4. Token lifespan
 
 The realm's access token lifespan is **43,200 s (12 h)**; the SSO session maximum is 36,000 s (10 h). Both consoles
 renew silently near expiry (`updateToken(70)`) and also force a renewal when their tab regains focus
-(`updateToken(-1)`, at most every 30 s), so a menu change shows up as soon as the person returns to the tab.
+(`updateToken(-1)`, at most every 30 s), so a menu change shows up as soon as the user returns to the tab.
 
-The gateway trusts the roles in the token and validates tokens locally. So a person whose role was removed, or who
+The gateway trusts the roles in the token and validates tokens locally. So a user whose role was removed, or who
 was deactivated, keeps API access **through the gateway** until their access token expires (up to 12 h). The admin
 service itself refuses them on their next call, because it reads Keycloak on every request. A shorter lifespan (for
 example Keycloak's default of 300 s) would close that gap; see section 9.
@@ -141,7 +141,7 @@ ignored. Where each field lives:
 
 Details: [architecture-overview.md §9.14](architecture-overview.md).
 
-End state: Keycloak holds people, roles, role assignments and role → menus; the database holds `admin_audit_log` and
+End state: Keycloak holds users, roles, role assignments and role → menus; the database holds `admin_audit_log` and
 `api_permissions`; the consoles hold how menus look.
 
 ## 6. Impact on other parts
@@ -151,13 +151,13 @@ End state: Keycloak holds people, roles, role assignments and role → menus; th
 | gateway-service | none (reads only the token's roles and `api_permissions`) |
 | other CCE services | none (no service read `roles`, `menus` or `role_menus`) |
 | Keycloak realm | 10 menu roles; composites on the console roles; role attributes (`cce_*`) on every console role |
-| cce-admin-service | roles read and written in Keycloak (`RoleDirectory`); role menus as composites (`MenuRoles`); page list in `MenuCatalog`; `RoleBootstrap` and `MenuRoleProvisioner` at startup; SUPER_ADMIN-only tab rules |
+| cce-admin-service | roles read and written in Keycloak (`RoleDirectory`); role menus as composites (`MenuRoles`); menu list in `MenuCatalog`; `RoleBootstrap` and `MenuRoleProvisioner` at startup; SUPER_ADMIN-only tab rules |
 | cce-admin-ui | sidebar from the token; fixed tab list in code; role menus as chips on the Roles list, edited on Role detail → Menus tab |
-| cce-insights-ui | menus from the token; fixed page list in code |
+| cce-insights-ui | menus from the token; fixed menu list in code |
 
 ## 7. Moving existing data (one time, before the tables are dropped)
 
-Same rule as for people: copy first, drop after.
+Same rule as for users: copy first, drop after.
 
 1. Create the menu roles.
 2. For each row of `role_menus`, add the menu role to that role's composite.

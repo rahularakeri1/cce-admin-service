@@ -30,7 +30,7 @@ gateway → admin-service sequence diagram. Every flow below starts after these 
 3. **Role.** `/me` needs no role. Every other endpoint needs `SUPER_ADMIN` among those Keycloak roles
    (`SuperAdminAuthorizationManager`); otherwise `403 FORBIDDEN`.
 
-The service keeps no copy of the person: the id is the Keycloak id, the audit row's actor snapshot comes from this lookup, and
+The service keeps no copy of the user: the id is the Keycloak id, the audit row's actor snapshot comes from this lookup, and
 the facility scope comes from the token's `facility_scope` claim. See [design-keycloak-users.md](design-keycloak-users.md).
 
 ---
@@ -80,14 +80,14 @@ receive a link to an account that is not fully usable.
 ## Flow 3 — Role assignment diff
 
 `PUT /admin/v1/users/:id/roles`. The request carries the **full desired set**. The service compares it with the console roles
-Keycloak holds for the person and changes only the difference. Each Keycloak change is paired with its reversal
+Keycloak holds for the user and changes only the difference. Each Keycloak change is paired with its reversal
 (`KeycloakChangeSet`); the audit row is written only after all changes succeed. No database row is read; the only database
 write is the audit row.
 
 ```mermaid
 flowchart TD
-    A["PUT /users/:id/roles { roleIds: [...] }"] --> B["read the person from Keycloak (404 if none);<br/>system account? → 409 SYSTEM_USER_IMMUTABLE;<br/>unknown roleId → 400"]
-    B --> C["current = console roles Keycloak holds for the person<br/>added = requested − current, removed = current − requested"]
+    A["PUT /users/:id/roles { roleIds: [...] }"] --> B["read the user from Keycloak (404 if none);<br/>system account? → 409 SYSTEM_USER_IMMUTABLE;<br/>unknown roleId → 400"]
+    B --> C["current = console roles Keycloak holds for the user<br/>added = requested − current, removed = current − requested"]
     C --> D{"added or removed non-empty?"}
     D -->|no| E["200 — no Keycloak change, no audit row"]
     D -->|yes| F3{"removing SUPER_ADMIN from the<br/>last active holder? (asked of Keycloak)"}
@@ -98,12 +98,12 @@ flowchart TD
     I -->|a reversal failed too| M["USER_SYNC_FAILED audit row, own transaction"]
 ```
 
-Only the changed roles are touched: a person with 5 roles who gains a 6th costs one Keycloak assign call, not six.
+Only the changed roles are touched: a user with 5 roles who gains a 6th costs one Keycloak assign call, not six.
 
 The same pattern (apply changes, each with its reversal, then audit) is used by:
 
 - **profile edits:** profile, then the `facility_scope` attribute;
-- **deactivate / reactivate:** enable or disable the account; deactivating also ends the person's Keycloak sessions.
+- **deactivate / reactivate:** enable or disable the account; deactivating also ends the user's Keycloak sessions.
 
 Password reset is simpler: one call (the email), then the `cce_reset_sent_at` stamp (only logged if it fails), then the audit
 row.
@@ -125,7 +125,7 @@ flowchart TD
     S -->|yes| S1["409 SYSTEM_ROLE_IMMUTABLE — nothing changed"]
     S -->|no| D{"same (httpMethod, uriPattern) twice?"}
     D -->|yes| D1["400 VALIDATION_ERROR — nothing changed"]
-    D -->|no| A2{"empty set while people still hold the role?<br/>(asked of Keycloak)"}
+    D -->|no| A2{"empty set while users still hold the role?<br/>(asked of Keycloak)"}
     A2 -->|yes| A3["409 ROLE_IN_USE — nothing changed"]
     A2 -->|no| B["replace the role's api_permissions rows<br/>+ audit ROLE_PERMISSIONS_UPDATED (one DB transaction)"]
     B -->|DB write fails| C["500 INTERNAL_ERROR — rolled back"]
@@ -135,13 +135,13 @@ flowchart TD
 Keycloak is read for the checks (the role, who holds it) but never changed: the rules live only in the table, joined to the
 role by its name. A Keycloak failure during the checks is `502 KEYCLOAK_ERROR` and nothing is saved.
 
-A role that people still hold must keep at least one rule, or they would lose all gateway access. A system role's rules
+A role that users still hold must keep at least one rule, or they would lose all gateway access. A system role's rules
 (`SUPER_ADMIN`'s `/admin/v1/**` rows) cannot be changed, so no one can lock every admin out.
 
 Related role changes:
 
 - **Creating** a role: Keycloak first, then the audit row. If the audit write fails, the Keycloak role is removed again.
-- **Deleting** a role: refused while people hold it (`ROLE_IN_USE`). Otherwise, in one transaction: its `api_permissions` rows
+- **Deleting** a role: refused while users hold it (`ROLE_IN_USE`). Otherwise, in one transaction: its `api_permissions` rows
   are deleted, the audit row is written, and that one Keycloak role is deleted **last**. A Keycloak failure rolls all of it
   back (`502`).
 
@@ -172,13 +172,13 @@ sequenceDiagram
     Admin->>AS: PUT /admin/v1/roles/:id/menus
     AS->>KC: add / remove the role's composite menu roles
     AS-->>Admin: 200 { menuKeys }
-    Note over UI,KC: people see the change at their next token renewal or sign-in
+    Note over UI,KC: users see the change at their next token renewal or sign-in
 ```
 
-A menu change reaches people at their next token renewal or sign-in. The realm's access-token lifespan is 12 hours today; both
+A menu change reaches users at their next token renewal or sign-in. The realm's access-token lifespan is 12 hours today; both
 consoles force a renewal when their browser tab regains focus, at most every 30 seconds.
 
-The admin service takes part only when an admin changes which pages a role holds (Keycloak composite roles, each change paired
+The admin service takes part only when an admin changes which menus a role holds (Keycloak composite roles, each change paired
 with its reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).
 
 ---
@@ -186,7 +186,7 @@ with its reversal); see [design-keycloak-menus.md](design-keycloak-menus.md).
 ## Flow 6 — Users list (a read)
 
 `GET /admin/v1/users`. Every list is read from Keycloak on the spot: nothing is cached and no database table is read. The
-filters, the sort and the page are applied by this service, in memory, after Keycloak has returned the people.
+filters, the sort and the page are applied by this service, in memory, after Keycloak has returned the users.
 
 ```mermaid
 sequenceDiagram
@@ -208,14 +208,14 @@ sequenceDiagram
     end
     AS->>KC: list users (up to 1000)
     AS->>AS: filter (status, facility scope, role, text), sort newest first, take the page
-    loop each person on the page who could need attention
-        AS->>KC: read the person's credentials (when was a password set?)
+    loop each user on the page who could need attention
+        AS->>KC: read the user's credentials (when was a password set?)
     end
     AS-->>UI: 200 { data: users, pagination }
 ```
 
 Keycloak is asked for at most 1000 users and 1000 members per role, one call each; a larger realm would show only the first
-1000. The credentials are read only for people with an unverified email or an invitation or reset email still inside its
+1000. The credentials are read only for users with an unverified email or an invitation or reset email still inside its
 72-hour lifespan; they decide the "needs attention" state (`attention`, see
 [api-reference.md](api-reference.md#attention)).
 

@@ -1,7 +1,7 @@
 # cce-admin-service
 
-The backend of the CCE admin console (`cce-admin-ui`). Administrators use it to manage people, roles, which console pages each
-role can see, and which API calls each role may make. People, roles and pages live in Keycloak (realm `cce`); the service changes
+The backend of the CCE admin console (`cce-admin-ui`). Administrators use it to manage users, roles, which console menus each
+role can see, and which API calls each role may make. Users, roles and menus live in Keycloak (realm `cce`); the service changes
 them through Keycloak's Admin API, signing in as the service account `cce-admin-service`, and Keycloak sends the invitation and
 password-reset emails. In the shared Postgres database `ccedb` the service keeps only two tables: `api_permissions`, the rules
 gateway-service enforces (it reloads them every 15 s), and `admin_audit_log`, a record of every change. Spring Boot 3.3.5,
@@ -35,6 +35,6 @@ The full steps (Keycloak clients, the console, local email, the gateway) are in
 - [API reference](docs/api-reference.md): every endpoint, its request and response, and the error codes.
 - [Flow diagrams](docs/flow-diagrams.md): step-by-step diagrams of the main requests.
 - [Data dictionary](docs/data-dictionary.md): the two database tables and the Flyway migrations.
-- [Keycloak: people](docs/design-keycloak-users.md): how people and their attributes are kept in Keycloak.
-- [Keycloak: menus and roles](docs/design-keycloak-menus.md): how roles and the pages they show are kept in Keycloak.
+- [Keycloak: users](docs/design-keycloak-users.md): how users and their attributes are kept in Keycloak.
+- [Keycloak: menus and roles](docs/design-keycloak-menus.md): how roles and the menus they show are kept in Keycloak.
 - [End-to-end report](docs/e2e-report.md): results of the recorded end-to-end runs.

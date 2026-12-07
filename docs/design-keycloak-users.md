@@ -1,6 +1,6 @@
-# Design — Keycloak is the source of truth for people
+# Design — Keycloak is the source of truth for users
 
-**Status: built.** People, their enabled flag, their role assignments and a few admin-only attributes live only in
+**Status: built.** Users, their enabled flag, their role assignments and a few admin-only attributes live only in
 Keycloak. This service keeps no copy. Covered by the service's integration tests (with an in-memory Keycloak fake)
 and the end-to-end runner ([e2e-report.md](e2e-report.md)). One item is open: a realm seed for the attributes and
 mapper (section 7).
@@ -20,23 +20,23 @@ mapper (section 7).
 
 ## 1. Why
 
-Keeping people in both this service's database and Keycloak caused real problems:
+Keeping users in both this service's database and Keycloak caused real problems:
 
-- People created directly in Keycloak (all UAT users) were invisible to the console.
+- Users created directly in Keycloak (all UAT users) were invisible to the console.
 - Role *definitions* could reach Keycloak only through gateway-service's `POST /api/permissions/sync-to-keycloak`,
   which is switched off in UAT/production, creates only **realm** roles (the deployed gateway reads **client**
   roles), deletes every realm role without a permission row, and reloads only one gateway replica.
-- Matching a person by **email** broke when the email changed.
+- Matching a user by **email** broke when the email changed.
 
-The admin module serves tens of users. One source of truth for people beats a second copy.
+The admin module serves tens of users. One source of truth for users beats a second copy.
 
 ## 2. The design
 
 | Concern | Owner (source of truth) |
 |---|---|
-| Who a person is: account, password, login, email verification, enabled | **Keycloak** |
-| Which roles a person holds | **Keycloak** (role mappings, in the pocket named by `JWT_ROLES_CLAIM_PATH`) |
-| Extra facts about a person: facility scope, system user, invite/reset dates | **Keycloak user attributes** (admin-only, declared in the realm's User profile) |
+| Who a user is: account, password, login, email verification, enabled | **Keycloak** |
+| Which roles a user holds | **Keycloak** (role mappings, in the pocket named by `JWT_ROLES_CLAIM_PATH`) |
+| Extra facts about a user: facility scope, system user, invite/reset dates | **Keycloak user attributes** (admin-only, declared in the realm's User profile) |
 | Role definitions (the role exists) | **Keycloak**, written by this service |
 | Role details: display name, description, system flag | **Keycloak** role attributes (`cce_*`), see [design-keycloak-menus.md](design-keycloak-menus.md) |
 | Role → menus | **Keycloak** composite roles, see [design-keycloak-menus.md](design-keycloak-menus.md) |
@@ -45,7 +45,7 @@ The admin module serves tens of users. One source of truth for people beats a se
 
 The two tables are described in [data-dictionary.md](data-dictionary.md).
 
-**This service is the only writer** to Keycloak's people, roles and attributes, and to its own tables.
+**This service is the only writer** to Keycloak's users, roles and attributes, and to its own tables.
 
 **gateway-service is not changed.** Its sync endpoint stays in place, but this service never calls it — otherwise
 the sync would delete, on the next permission save, any realm role this service created that has no permission
@@ -67,7 +67,7 @@ Every check reads Keycloak **directly on each request** (no cache), so changes a
 | Behaviour | How it works |
 |---|---|
 | Sign-in check | user found by the token's Keycloak id (`sub`); `enabled` and roles read from Keycloak. No such user or disabled → `403` |
-| Deactivate / role change | applies to this service on the next call. Deactivating also ends the person's Keycloak sessions, so refresh tokens stop working; an access token already issued stays valid at the gateway until it expires |
+| Deactivate / role change | applies to this service on the next call. Deactivating also ends the user's Keycloak sessions, so refresh tokens stop working; an access token already issued stays valid at the gateway until it expires |
 | `/me` | roles read from Keycloak for this request. Menus are not served here: they are in the login token ([design-keycloak-menus.md](design-keycloak-menus.md)) |
 | SUPER_ADMIN check, last-SUPER_ADMIN guard, role-in-use checks | Keycloak ("users in role", enabled) |
 | Users list: text / status / facility / role filters, paging | up to 1000 users read from Keycloak in one call, and up to 1000 members per console role in one call per role; filtered, sorted (newest first) and paged in this service. Fine for the tens of users the console serves; beyond 1000 users or members the list would be incomplete |
@@ -82,7 +82,7 @@ as sign-in already does.
 
 ## 4. Field mapping (`users` → Keycloak)
 
-Where each field of a person lives:
+Where each field of a user lives:
 
 | Field | In Keycloak |
 |---|---|
@@ -105,7 +105,7 @@ attributes `cce_invite_sent_at` / `cce_reset_sent_at`, and reads "has a password
 credentials endpoint — only for users who could need attention (unverified email, or an invite/reset still inside
 its window), so a page of users doesn't cost a call per row.
 
-| Status | Source (a disabled person is never flagged) |
+| Status | Source (a disabled user is never flagged) |
 |---|---|
 | `INVITE_PENDING` | no password yet, and the last invite/reset email (`cce_invite_sent_at`, else the creation time) is within the invite lifespan |
 | `INVITE_EXPIRED` | no password yet, and that email is older than the invite lifespan (`KEYCLOAK_INVITE_LIFESPAN_SECONDS`, 72 h) — also the answer to a create whose invitation email could not be sent |
@@ -145,11 +145,11 @@ Old audit rows keep their old `actor_id` (an id from the dropped `users` table) 
 ## 9. Deviation from the PRD (`CCE_Admin_Module_PRD.pdf`)
 
 The PRD keeps local `users`/`user_roles` tables, models every role as a **realm** role, and makes gateway-service's
-sync the owner of role definitions. This design deliberately differs: Keycloak holds people and their role
+sync the owner of role definitions. This design deliberately differs: Keycloak holds users and their role
 assignments; role definitions are written by this service in the pocket `JWT_ROLES_CLAIM_PATH` names; the gateway
 sync is not called (gateway-service itself is unchanged). Reason: the real UAT/production deployment (CCE Rwanda
 handover, `deploy-scripts/k8s/base/services/gateway-service.yaml`) uses client roles on `gateway-service` with the
-sync switched off, and a second copy of people causes drift. The PRD's intent — one identifier across systems, the
+sync switched off, and a second copy of users causes drift. The PRD's intent — one identifier across systems, the
 console manages access, config parity, least-privilege service account, everything audited — is kept. Needs the
 PRD owner's sign-off.
 
