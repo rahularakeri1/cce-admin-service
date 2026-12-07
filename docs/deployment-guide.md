@@ -42,7 +42,7 @@ The console's Protocols page calls `cce-protocol-service` through the gateway, w
 
 1. **A gateway route** for `/v1/protocol/**` to the protocol service, with the JWT filter. `scripts/run-gateway-local.sh` adds it
    locally; check the real environment has it.
-2. **`SUPER_ADMIN`'s protocol rows** in `api_permissions`. Flyway V5 inserts them; the gateway picks them up within its refresh
+2. **`SUPER_ADMIN`'s protocol rows** in `api_permissions`. Flyway V2 inserts them; the gateway picks them up within its refresh
    interval (see [Gateway reload](#gateway-reload)).
 3. **The admin UI's origin in the gateway's `ALLOWED_ORIGINS`** (CORS). This is required, also behind a same-origin proxy such as
    the Vite dev server. A browser sends an `Origin` header on every `POST`, and the gateway refuses an unlisted origin with an
@@ -68,7 +68,7 @@ development only.
 |---|---|---|
 | `DATABASE_URL` | `jdbc:postgresql://localhost:5432/ccedb` | The shared `ccedb` database (see [Database](#database)) |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `cce_user` / `cce_pass` | Local defaults; always set real values in a shared environment |
-| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so V1–V11 all run on a schema that already holds other services' tables |
+| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so V1 and V2 both run on a schema that already holds other services' tables |
 
 ### Tokens (must match gateway-service)
 
@@ -148,7 +148,7 @@ Jenkins CI. Required before merge, not only before deploy:
 Database `ccedb`, schema `public`: the same database and schema every other CCE service uses, not a separate one. Point
 `DATABASE_URL` at it; there is no new database to provision.
 
-Flyway runs at startup and keeps its own history in `flyway_schema_history_admin`. After V10 this service uses only two tables:
+Flyway runs at startup and keeps its own history in `flyway_schema_history_admin`. This service uses only two tables:
 
 - `api_permissions`: owned by gateway-service (this service never creates or alters it); this service writes its rows.
 - `admin_audit_log`: owned by this service.
@@ -163,8 +163,8 @@ There is no UI path to create the first admin, so the order matters:
 
 1. **Prepare the realm**: [Keycloak realm setup](#keycloak-realm-setup-once-per-environment) above, and `JWT_ROLES_CLAIM_PATH`
    set the same here and on gateway-service.
-2. **Start the service.** Flyway runs V1–V11. They create `admin_audit_log`, seed the `api_permissions` rows `SUPER_ADMIN` needs
-   (`/admin/v1/**`, `/admin/v1/me`, the protocol calls), and drop the old tables V1 also created. At startup the service also
+2. **Start the service.** Flyway runs V1 and V2. They create `admin_audit_log` and seed the `api_permissions` rows `SUPER_ADMIN`
+   needs (`/admin/v1/**`, `/admin/v1/me`, the protocol calls). At startup the service also
    makes sure `SUPER_ADMIN` exists in Keycloak as a system console role, creates the 10 menu roles `menu-<key>` and gives
    `SUPER_ADMIN` every page. Both steps are best effort: a failure is logged and retried at the next start.
 3. **Create the first `SUPER_ADMIN` user.** Create the user in Keycloak, then run `scripts/bootstrap-admin.sh <email>` with
@@ -182,23 +182,19 @@ There is no UI path to create the first admin, so the order matters:
 
 ## Upgrading a database that ran an older version
 
-Only needed for a database where an older release of this service already ran. A new environment can skip it.
+Only needed for a database where an earlier release of this service already ran. A new environment can skip it.
 
-Earlier releases kept people, menus and roles in tables. V8, V9 and V10 drop those tables and **do not copy** anything:
+Earlier releases shipped eleven migrations (`V1` to `V11`). They were replaced by the two current files, which create the same
+end state. Flyway refuses to start the service on a database whose history still lists the old eleven (their checksums no longer
+match), so nothing changes by accident. To move such a database over:
 
-| Migration | Drops | Must be in Keycloak first |
-|---|---|---|
-| V8 | `users`, `user_roles` | Each person's `facility_scope` and system flag (attributes `facility_scope`, `cce_system`) and their role mappings |
-| V9 | `menus`, `role_menus` | Each role's pages, as composite roles holding the `menu-<key>` client roles |
-| V10 | `roles` | Each console role, as a Keycloak role with the attribute `cce_console_role=true` ([design-keycloak-menus.md](design-keycloak-menus.md)) |
+1. **Check it reached the old `V11`.**
+   `select max(version::int) from flyway_schema_history_admin where version <> '0'` must return `11`. If it returns less, deploy the
+   last release with the old migrations first and follow its deployment guide: those releases also moved people, roles and menus
+   from tables into Keycloak, and skipping them loses that data.
+2. **Back up the database.**
+3. **Drop the history table:** `DROP TABLE flyway_schema_history_admin;`. No other table is touched.
+4. **Start the current version.** Flyway baselines at `0` and runs `V1` and `V2`. Both find everything in place and change nothing.
 
-The copy into Keycloak was done by the releases just before V9 and V10, at startup. So on such a database:
-
-1. **Back up both databases**: the app database (`ccedb`) and Keycloak's own, which now holds the roles. Confirm the latest backup
-   exists; do not assume a restore has been tested.
-2. Run the last release before V9 once, then the last release before V10 once. Check every role shows in Keycloak with the
-   `cce_console_role` attribute and the console lists them.
-3. Then deploy the current version. V9 and V10 cannot be undone from the service; a restore is the only way back.
-
-After the move, roles have new ids (the Keycloak role id), so bookmarked `/roles/<old id>` links stop working. People keep their
-roles, and `api_permissions` rows are untouched, because both are keyed by role name.
+One leftover can stay or go: a `SUPER_ADMIN` row for `GET /admin/v1/me/menus`, an endpoint that no longer exists. To remove it:
+`DELETE FROM api_permissions WHERE permission_name = 'SUPER_ADMIN' AND uri_pattern = '/admin/v1/me/menus';`

@@ -298,9 +298,8 @@ directly granted roles and decide which persona (if any) absorbs each one.
 
 The first `SUPER_ADMIN` cannot be created through the UI it gates. It is set up in three parts:
 
-- **Migrations** seed the `SUPER_ADMIN` `api_permissions` rows: `V2__seed.sql` (`GET /admin/v1/me`, and
-  `GET`/`POST`/`PUT`/`PATCH`/`DELETE /admin/v1/**`; it also seeds a `GET /admin/v1/me/menus` row that nothing
-  uses now) and `V5__seed_super_admin_protocol_rows.sql` (`GET`/`POST /v1/protocol/protocol-definitions/**`).
+- **Migration** `V2__seed_super_admin_permissions.sql` seeds the `SUPER_ADMIN` `api_permissions` rows: `GET /admin/v1/me`,
+  `GET`/`POST`/`PUT`/`PATCH`/`DELETE /admin/v1/**` and `GET`/`POST /v1/protocol/protocol-definitions/**`.
   Reference data, identical in every environment, no personal data.
 - **At startup** `RoleBootstrap` makes sure the `SUPER_ADMIN` Keycloak role exists, flagged as a console role and a
   system role (it never overwrites what is already set), and `MenuRoleProvisioner` gives it every page.

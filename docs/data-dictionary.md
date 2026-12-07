@@ -2,17 +2,16 @@
 
 This page describes the database tables this service uses. There are two:
 
-| Table | Owner | What this service does with it |
-|---|---|---|
-| [`api_permissions`](#2-api_permissions-gateway-rules) | `gateway-service` | Reads and writes rows. Never creates or alters the table |
-| [`admin_audit_log`](#3-admin_audit_log-who-changed-what) | This service | Appends one row for every change |
+| Table | Owner | Created by | What this service does with it |
+|---|---|---|---|
+| [`api_permissions`](#2-api_permissions-gateway-rules) | `gateway-service` | The gateway's own migration | Reads and writes rows. Never creates or alters the table |
+| [`admin_audit_log`](#3-admin_audit_log-who-changed-what) | This service | This service's migration `V1` | Appends one row for every change |
 
 Nothing else is stored in the database. People, roles and the pages each role can see live in Keycloak, not in tables.
 They are described in [design-keycloak-users.md](design-keycloak-users.md) and
 [design-keycloak-menus.md](design-keycloak-menus.md).
 
-**Where the tables live.** Database `ccedb`, schema `public`. This is the same database and schema as every other CCE service, not a
-separate `admin_service` database. This service's Flyway history is the table `flyway_schema_history_admin`.
+**Where the tables live.** Database `ccedb`, schema `public`, shared with the other CCE services.
 
 ## Contents
 
@@ -39,8 +38,8 @@ The two tables have no link to each other and no foreign key to anything. Both p
 ## 2. `api_permissions`: gateway rules
 
 Each row is one rule: a role may call one HTTP method on one URL pattern. This is the hard control on access. The gateway reads the
-table when it starts and then every 15 seconds (`PERMISSIONS_REFRESH_INTERVAL_MS`), keeps the rules in memory, and refuses any call
-no rule allows. A change made here reaches every gateway replica within that interval. No restart is needed.
+table when it starts and then again on a timer set in the gateway's configuration, keeps the rules in memory, and refuses any call
+no rule allows. A change made here reaches every gateway replica at its next reload. No restart is needed.
 
 **This table belongs to the gateway.** Its migration creates it. This service only reads and writes rows, so never add or rename
 columns here without checking the gateway first.
@@ -56,9 +55,8 @@ columns here without checking the gateway first.
 | `created_at` | `TIMESTAMP` | No | `now()` | Set when the row is inserted |
 | `updated_at` | `TIMESTAMP` | No | `now()` | Set when the row is changed |
 
-**Keys and indexes.** The gateway's own migration defines a unique key on `(permission_name, http_method, uri_pattern)` and indexes on
-`permission_name` and `resource_category`. The local development table has only the primary key, so this service also refuses a
-duplicate rule itself (`400`).
+**Keys and indexes.** The gateway's migration defines a unique key on `(permission_name, http_method, uri_pattern)` and indexes on
+`permission_name` and `resource_category`. This service also refuses a duplicate rule itself (`400`).
 
 **How this service writes it** (`PUT /roles/:id/permissions`):
 - It replaces the role's whole rule set as a difference: unchanged rules keep their row, removed rules are deleted, new rules are inserted.
@@ -78,7 +76,7 @@ Every change made through this service writes exactly one row. The table is appe
 |---|---|---|---|---|
 | `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
 | `actor_id` | `UUID` | No | | Keycloak id of the caller (the token's `sub`) |
-| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment. Empty for rows written outside a request, such as by a script |
+| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment, so the row stays readable after the person is renamed or removed |
 | `action` | `VARCHAR(50)` | No | | What happened, see [section 4](#4-audit-actions) |
 | `entity_type` | `VARCHAR(50)` | No | | `USER` or `ROLE` |
 | `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the person or role that was changed |
@@ -96,7 +94,7 @@ Every change made through this service writes exactly one row. The table is appe
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
-There is no screen or endpoint to read the log yet. Query it with SQL.
+The log is read with SQL. The console has no screen for it.
 
 **Rows that flag a problem.** Two actions mean "look at this person in Keycloak":
 - `USER_PROVISIONING_FAILED`: Keycloak created the account but a later step failed. The service deleted the account again and wrote
@@ -125,33 +123,34 @@ These are the values of `admin_audit_log.action`. All are written only after the
 | `ROLE_MENUS_UPDATED` | `PUT /roles/:id/menus` | `before` and `after` are `{ menuKeys }` |
 | `ROLE_PERMISSIONS_UPDATED` | `PUT /roles/:id/permissions` | |
 
-Older databases may also hold `MENU_CREATED`, `MENU_UPDATED`, `MENU_ORDER_UPDATED` and `MENU_DELETED` rows, and `ROLE_MENUS_UPDATED`
-rows that use `{ menuIds }`. They come from an earlier design that kept menus in tables. Nothing writes them now, and the old rows stay in
-the log. The values still exist in the `AuditAction` enum.
-
 ---
 
 ## 5. Migrations
 
-Flyway applies these in order. A migration that has run is never edited, so the older files still create tables that later ones
-remove. On a new database the final result is just the two tables above.
+Flyway applies the files in `src/main/resources/db/migration` at startup and records them in the table
+`flyway_schema_history_admin`. A new database runs all of them and ends with exactly the tables on this page.
 
-| Version | What it does |
+| Migration | What it does |
 |---|---|
-| V1 | Creates `admin_audit_log`, and also the tables V8, V9 and V10 drop again. Enables `pgcrypto` for UUID defaults. Does not touch `api_permissions` |
-| V2 | Seeds the first menus and the `SUPER_ADMIN` role (both later moved out of the database), and 7 `api_permissions` rows for `SUPER_ADMIN`. One of them, `GET /admin/v1/me/menus`, points at an endpoint that no longer exists and is harmless |
-| V3, V4 | Changes to tables that V8 and V9 later drop |
-| V5 | Adds `api_permissions` rows so `SUPER_ADMIN` can call the protocol endpoints |
-| V6 | Adds `actor_keycloak_id` and `actor_username` to `admin_audit_log` (V11 drops `actor_keycloak_id` again) |
-| V7 | Removes the foreign key from `actor_id`, so the actor is a Keycloak id |
-| V8 | Drops the `users` and `user_roles` tables. People live in Keycloak |
-| V9 | Drops the `menus` and `role_menus` tables. Menus live in Keycloak and in code |
-| V10 | Drops the `roles` table. Roles live in Keycloak |
-| V11 | Drops `admin_audit_log.actor_keycloak_id`. It repeated `actor_id`, which has held the Keycloak id since V7 |
+| `V1__create_admin_audit_log.sql` | Creates `admin_audit_log` and its three indexes |
+| `V2__seed_super_admin_permissions.sql` | Adds the `api_permissions` rows `SUPER_ADMIN` needs (below) |
 
-**Order when upgrading an old database.** V9 and V10 delete data, so run the release that copies menus and roles into Keycloak before the
-one that applies them. See the [deployment guide](deployment-guide.md).
+The rows `V2` adds, all with `permission_name` `SUPER_ADMIN`:
 
-**Setup notes.** The schema `public` already holds other services' tables, so Flyway cannot tell them from an untracked history of its
-own. The service therefore sets `baseline-on-migrate: true` with `baseline-version` `0` (override with `CCE_FLYWAY_BASELINE_VERSION`).
-`pgcrypto` must be enabled if no other service has done so.
+| `http_method` | `uri_pattern` | `resource_category` |
+|---|---|---|
+| `GET` | `/admin/v1/me` | `Admin` |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | `/admin/v1/**` | `Admin` |
+| `GET`, `POST` | `/v1/protocol/protocol-definitions/**` | `Protocol` |
+
+Both files only add what is missing (`IF NOT EXISTS`, `WHERE NOT EXISTS`), so running them on a database that already has the
+table and rows changes nothing.
+
+**A database that ran the earlier migrations.** Earlier releases had eleven files (`V1` to `V11`) that reached the same end state.
+Flyway will not start the service on such a database, because its history no longer matches the files. To move it over, once it
+has reached the old `V11`: back up the database, run `DROP TABLE flyway_schema_history_admin;`, and start the service. Flyway then
+records `V1` and `V2`, which find everything in place. The [deployment guide](deployment-guide.md#upgrading-a-database-that-ran-an-older-version)
+covers a database that has not reached the old `V11`.
+
+**Setup.** The schema `public` already holds other services' tables, so the service runs Flyway with `baseline-on-migrate: true` and
+`baseline-version` `0` (override with `CCE_FLYWAY_BASELINE_VERSION`). `pgcrypto` must be enabled if no other service has done so.

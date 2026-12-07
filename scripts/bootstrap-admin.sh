@@ -14,7 +14,7 @@
 # Because of 3 this doubles as the RECOVERY tool: if the bootstrap admin was ever disabled, re-running it restores it.
 # Needs the realm attributes from scripts/setup-realm-attributes.py to exist first (Keycloak refuses undeclared attributes).
 #
-# V2__seed.sql deliberately does NOT do this: no named admin account lives in a migration.
+# The seed migration (V2) deliberately does NOT do this: no named admin account lives in a migration.
 #
 # Usage:  scripts/bootstrap-admin.sh [admin-email]        (default: testadmin@example.com)
 # Env:    KC_URL (http://localhost:8081)  KC_REALM (cce)  KC_ADMIN (admin)  KC_ADMIN_PASSWORD (admin)

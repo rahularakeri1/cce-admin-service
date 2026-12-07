@@ -16,9 +16,6 @@ import org.springframework.stereotype.Component;
  *   <li>creates every page's {@code menu-<key>} client role that is missing;
  *   <li>makes SUPER_ADMIN hold every page, so a page added in a release reaches SUPER_ADMIN by itself.
  * </ol>
- *
- * <p>The one-time copy of the old {@code role_menus} table into Keycloak was done by the previous version (phase 3), which
- * must have run once before the version that drops the table (Flyway V9).
  */
 @Component
 public class MenuRoleProvisioner {
