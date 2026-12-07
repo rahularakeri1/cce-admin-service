@@ -18,14 +18,14 @@ import org.openphc.cce.admin.dto.CreateUserRequest;
 import org.openphc.cce.admin.dto.UserResponse;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.exception.ValidationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Creates a person in Keycloak, the only place people live (docs/design-keycloak-users.md): the account, its admin-only attributes,
+ * Creates a person in Keycloak, the only place people live (docs/architecture-overview.md §9.12): the account, its admin-only attributes,
  * its roles in the configured pocket, and the invitation email. If a step after the account exists fails, the half-created account
  * is deleted again, so a failure never leaves a stray person behind.
  */
@@ -76,7 +76,7 @@ public class UserCreationService {
           ? ConflictException.usernameInUse(username)
           : ConflictException.emailInUse(email);
     } catch (RuntimeException e) {
-      throw e instanceof SyncFailedException ? e : new SyncFailedException("Keycloak user creation failed: " + e.getMessage(), e);
+      throw e instanceof KeycloakErrorException ? e : new KeycloakErrorException("Keycloak user creation failed: " + e.getMessage(), e);
     }
 
     try {
@@ -86,7 +86,7 @@ public class UserCreationService {
       keycloak.assignRoles(keycloakId, roleNames);
     } catch (RuntimeException e) {
       undoCreation(actorId, keycloakId, username, email, e, ip);
-      throw e instanceof SyncFailedException ? e : new SyncFailedException("Keycloak could not finish creating the user: " + e.getMessage(), e);
+      throw e instanceof KeycloakErrorException ? e : new KeycloakErrorException("Keycloak could not finish creating the user: " + e.getMessage(), e);
     }
 
     Map<String, Object> after = new LinkedHashMap<>();

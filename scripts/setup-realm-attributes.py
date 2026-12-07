@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Sets up the Keycloak realm for improve/keycloak-users (docs/design-keycloak-users.md section 6). Idempotent: safe to re-run.
+Sets up the Keycloak realm for improve/keycloak-users (docs/deployment-guide.md, Keycloak realm setup). Idempotent: safe to re-run.
 
   1. User profile: declares the admin-only attributes  facility_scope, cce_system, cce_invite_sent_at, cce_reset_sent_at
      (Keycloak 24+ refuses attributes that are not declared). cce_system only accepts the values true and false.

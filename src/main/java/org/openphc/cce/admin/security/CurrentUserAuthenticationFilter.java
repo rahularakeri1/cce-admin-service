@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.UUID;
 import org.openphc.cce.admin.client.IdentityDirectory;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.service.RoleDirectory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -48,27 +48,26 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
     }
 
     // Who the caller is, whether they are enabled and which roles they hold: read from Keycloak on every request, by the
-    // token's subject (docs/design-keycloak-users.md §3). Read directly, so a deactivation or role change applies on the
+    // token's subject (docs/architecture-overview.md §9.12). Read directly, so a deactivation or role change applies on the
     // very next call.
     IdentityDirectory.DirectoryUser identity;
+    List<String> roles;
     try {
       identity =
           identityDirectory
               .findById(jwt.getSubject())
               .orElseThrow(() -> new AccessDeniedException("No Keycloak user for the token's subject"));
-    } catch (SyncFailedException e) {
+      // Only the roles this service manages count (Keycloak also maps e.g. default-roles-cce to everyone).
+      roles = roleDirectory.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
+    } catch (KeycloakErrorException e) {
       response.setStatus(HttpServletResponse.SC_BAD_GATEWAY);
       response.setContentType("application/json");
-      response.getWriter().write("{\"error\":{\"code\":\"KEYCLOAK_SYNC_FAILED\",\"message\":\"Could not read the signed-in user from Keycloak\"}}");
+      response.getWriter().write("{\"error\":{\"code\":\"KEYCLOAK_ERROR\",\"message\":\"Could not read the signed-in user from Keycloak\"}}");
       return;
     }
     if (!identity.enabled()) {
       throw new AccessDeniedException("User is disabled in Keycloak");
     }
-
-    // Only the roles this service manages count (Keycloak also maps e.g. default-roles-cce to everyone).
-    List<String> roles =
-        roleDirectory.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
 
     // Facility scope comes from the token (the 'facility_scope' claim a realm mapper puts there from the Keycloak attribute).
     List<String> scopeClaim = jwt.getClaimAsStringList("facility_scope");

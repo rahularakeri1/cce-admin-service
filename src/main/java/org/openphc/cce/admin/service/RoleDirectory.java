@@ -16,7 +16,7 @@ import org.openphc.cce.admin.entity.Role;
 import org.springframework.stereotype.Component;
 
 /**
- * The console roles, kept in Keycloak (docs/design-keycloak-menus.md, phase 6) — there is no roles table. A console role is a
+ * The console roles, kept in Keycloak (docs/architecture-overview.md §9.14) — there is no roles table. A console role is a
  * Keycloak role of the configured pocket that carries the attribute {@code cce_console_role=true}; Keycloak's own roles
  * ({@code default-roles-cce}, {@code offline_access}, …) and any role made by hand have no such flag and are ignored.
  *
@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
  * {@code cce_system}, {@code cce_created_at}, {@code cce_updated_at}). Keycloak's own description field is only kept equal to the
  * display name on create/update so the role reads well in Keycloak's console — it is never read back, because other tools (the
  * gateway's permission sync) write their own text there. A Keycloak failure is a
- * {@code SyncFailedException} (502). Reads call Keycloak every time, like the other per-request checks.
+ * {@code KeycloakErrorException} (502). Reads call Keycloak every time, like the other per-request checks.
  */
 @Component
 public class RoleDirectory {

@@ -1,20 +1,13 @@
 package org.openphc.cce.admin;
 
-import static org.mockito.Mockito.doNothing;
-
-import static org.mockito.Mockito.doThrow;
-
-import static org.mockito.ArgumentMatchers.anyString;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -30,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.entity.ApiPermission;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
 import org.openphc.cce.admin.service.RoleDirectory;
@@ -44,11 +37,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
 
-/**
- * Permissions + gateway sync against the real ccedb, with gateway-service replaced by a mock so the
- * success / failure / partial paths are deterministic. The real gateway is exercised by hand in
- * Milestone 4's exit check and by Milestone 8.
- */
+/** A role's gateway rules against the real ccedb, with Keycloak replaced by the in-memory fake. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class RolePermissionEndpointIntegrationTest {
@@ -130,7 +119,7 @@ class RolePermissionEndpointIntegrationTest {
   }
 
   @Test
-  void savingWritesRowsUnderTheRolesNameThenSyncsAndReportsSynced() throws Exception {
+  void savingWritesRowsUnderTheRolesNameAndLeavesTheKeycloakRoleAlone() throws Exception {
     UUID id = createRole();
 
     putPermissions(
@@ -138,15 +127,13 @@ class RolePermissionEndpointIntegrationTest {
             perm("GET", "/v1/insights/compliance/**", "Read compliance", "COMPLIANCE"),
             perm("POST", "/v1/events/**", null, null))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.syncStatus").value("SYNCED"))
         .andExpect(jsonPath("$.data.permissions.length()").value(2));
 
     List<ApiPermission> rows = permissionRepository.findAllByPermissionName(nameOf(id));
     assertThat(rows).hasSize(2);
     assertThat(rows).extracting(ApiPermission::getHttpMethod).containsExactlyInAnyOrder("GET", "POST");
     assertThat(rows.get(0).getCreatedAt()).isNotNull();
-    String roleName = nameOf(id); // not inside verify(): nameOf itself calls Keycloak
-    verify(keycloak, times(1)).ensureRole(roleName, "Perm test"); // the role exists in Keycloak
+    verify(keycloak, never()).saveRole(anyString(), any(), any()); // rules live in the table only
     assertThat(auditActions()).contains("ROLE_PERMISSIONS_UPDATED");
   }
 
@@ -162,53 +149,21 @@ class RolePermissionEndpointIntegrationTest {
         .andExpect(jsonPath("$.data.permissions[0].httpMethod").value("GET"))
         .andExpect(jsonPath("$.data.permissions[0].uriPattern").value("/v1/a/**"))
         .andExpect(jsonPath("$.data.permissions[0].description").value("d"))
-        .andExpect(jsonPath("$.data.permissions[0].category").value("CAT"))
-        .andExpect(jsonPath("$.data.syncStatus").doesNotExist());
+        .andExpect(jsonPath("$.data.permissions[0].category").value("CAT"));
   }
 
   @Test
-  void aSyncFailureReturns502ButTheRowsAndAuditStayCommitted() throws Exception {
+  void aKeycloakFailureWhileSavingIs502AndSavesNothing() throws Exception {
     UUID id = createRole();
-    doThrow(new SyncFailedException("gateway down")).when(keycloak).ensureRole(anyString(), any());
+    String name = nameOf(id);
+    doThrow(new KeycloakErrorException("Keycloak down")).when(keycloak).listRoles();
 
-    putPermissions(id, perm("GET", "/v1/keep/**", null, null))
+    putPermissions(id, perm("GET", "/v1/none/**", null, null))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
 
-    assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).hasSize(1);
-    assertThat(auditActions()).contains("ROLE_PERMISSIONS_UPDATED");
-    mockMvc
-        .perform(get("/admin/v1/roles/" + id + "/permissions").with(token()))
-        .andExpect(jsonPath("$.data.permissions.length()").value(1));
-  }
-
-  @Test
-  void reSyncRunsTheSyncWithoutTouchingRowsAndRecoversFromAFailure() throws Exception {
-    UUID id = createRole();
-    doThrow(new SyncFailedException("down")).when(keycloak).ensureRole(anyString(), any());
-    putPermissions(id, perm("GET", "/v1/x/**", null, null)).andExpect(status().isBadGateway());
-    long rowsBefore = permissionRepository.findAllByPermissionName(nameOf(id)).size();
-    int auditBefore = auditActions().size();
-
-    doNothing().when(keycloak).ensureRole(anyString(), any()); // Keycloak is back
-    mockMvc
-        .perform(post("/admin/v1/roles/" + id + "/sync").with(token()))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.syncStatus").value("SYNCED"));
-
-    assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).hasSize((int) rowsBefore);
-    assertThat(auditActions()).hasSize(auditBefore); // re-sync changes no data, so no audit row
-  }
-
-  @Test
-  void reSyncThatFailsAgainIs502() throws Exception {
-    UUID id = createRole();
-    doThrow(new SyncFailedException("still down")).when(keycloak).ensureRole(anyString(), any());
-
-    mockMvc
-        .perform(post("/admin/v1/roles/" + id + "/sync").with(token()))
-        .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+    assertThat(permissionRepository.findAllByPermissionName(name)).isEmpty();
+    assertThat(auditActions()).doesNotContain("ROLE_PERMISSIONS_UPDATED");
   }
 
   @Test
@@ -242,7 +197,6 @@ class RolePermissionEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
     assertThat(permissionRepository.findAllByPermissionName(nameOf(id))).isEmpty();
-    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -257,7 +211,6 @@ class RolePermissionEndpointIntegrationTest {
             perm("GET", "", null, null))) {
       putPermissions(id, bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
-    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -270,7 +223,6 @@ class RolePermissionEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("SYSTEM_ROLE_IMMUTABLE"));
 
     assertThat(permissionRepository.findAllByPermissionName("SUPER_ADMIN")).hasSize((int) before);
-    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -295,8 +247,6 @@ class RolePermissionEndpointIntegrationTest {
     UUID nobody = UUID.randomUUID();
     mockMvc.perform(get("/admin/v1/roles/" + nobody + "/permissions").with(token())).andExpect(status().isNotFound());
     putPermissions(nobody, perm("GET", "/a", null, null)).andExpect(status().isNotFound());
-    mockMvc.perform(post("/admin/v1/roles/" + nobody + "/sync").with(token())).andExpect(status().isNotFound());
-    verify(keycloak, never()).ensureRole(anyString(), any());
   }
 
   @Test
@@ -318,11 +268,11 @@ class RolePermissionEndpointIntegrationTest {
     UUID id = createRole();
     String name = nameOf(id);
     putPermissions(id, perm("GET", "/v1/stay/**", null, null)).andExpect(status().isOk());
-    doThrow(new SyncFailedException("down")).when(keycloak).deleteRole(anyString());
+    doThrow(new KeycloakErrorException("down")).when(keycloak).deleteRole(anyString());
 
     mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/admin/v1/roles/" + id).with(token()))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
 
     // Keycloak is the last step, so its failure rolls the whole delete back: the role, its permission rows and the audit trail
     assertThat(roleDirectory.findById(id)).isPresent();
@@ -359,6 +309,5 @@ class RolePermissionEndpointIntegrationTest {
   @Test
   void permissionEndpointsRequireAToken() throws Exception {
     mockMvc.perform(get("/admin/v1/roles/" + UUID.randomUUID() + "/permissions")).andExpect(status().isUnauthorized());
-    mockMvc.perform(post("/admin/v1/roles/" + UUID.randomUUID() + "/sync")).andExpect(status().isUnauthorized());
   }
 }

@@ -79,7 +79,7 @@ The full list, with the Keycloak and invitation settings, is in
 
 **Who may call what.** On every request the service reads the caller's roles from Keycloak (by the token's `sub`, in the place
 `JWT_ROLES_CLAIM_PATH` names). Only `/me` is open to any signed-in, enabled user; everything else under `/admin/v1` needs
-`SUPER_ADMIN`. A person without it gets `403` on `/admin/v1/users`, `/roles` and `/menus` even when calling the service
+`SUPER_ADMIN`. A user without it gets `403` on `/admin/v1/users`, `/roles` and `/menus` even when calling the service
 directly, past the gateway.
 
 Package layout and testing approach: [architecture-overview.md](architecture-overview.md).
@@ -196,7 +196,7 @@ DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn test
 
 Stop any service you started on the same port first. The tests need Postgres but not Keycloak: they use an in-memory Keycloak
 (`testsupport/FakeRealm`, `FakeKeycloak`, `FakeIdentityDirectory`). Make a caller with `testsupport/TestAccounts`
-(`superAdmin(...)` and `tokenFor(...)`); a token's subject is the person's Keycloak id.
+(`superAdmin(...)` and `tokenFor(...)`); a token's subject is the user's Keycloak id.
 
 <a id="end-to-end-run-milestone-11"></a>
 
@@ -221,7 +221,6 @@ ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=<path to gateway-service-0
 
 The runner reads the database through `docker exec` into the container `cce-local-postgres`. It starts two throw-away gateways on
 8190 (realm roles) and 8191 (client roles on `gateway-service`), signs in test users through the `cce-admin-ui` client (it turns
-that client's "direct access grants" switch on for the run and restores it), and exits non-zero on any failed check. Scenario S6
-(gateway sync failure) is retired and only prints a note; `--skip-s6` is accepted and does nothing.
+that client's "direct access grants" switch on for the run and restores it), and exits non-zero on any failed check.
 
 The last recorded results are in [e2e-report.md](e2e-report.md).

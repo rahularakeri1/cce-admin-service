@@ -7,7 +7,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.service.MenuCatalog;
 import org.openphc.cce.admin.service.MenuRoleProvisioner;
 import org.openphc.cce.admin.service.MenuRoles;
@@ -17,7 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * The startup step that keeps the menus in Keycloak complete (docs/design-keycloak-menus.md): the menu roles exist and
+ * The startup step that keeps the menus in Keycloak complete (docs/architecture-overview.md §9.13): the menu roles exist and
  * SUPER_ADMIN holds every page. Keycloak is the in-memory fake, reset before every test.
  */
 @SpringBootTest
@@ -77,7 +77,7 @@ class MenuRoleProvisionerIntegrationTest {
 
   @Test
   void aKeycloakFailureAtStartupIsLoggedAndDoesNotStopTheService() {
-    keycloak.failOn("ensureClientRole", new SyncFailedException("keycloak down"));
+    keycloak.failOn("ensureClientRole", new KeycloakErrorException("keycloak down"));
 
     assertThatCode(provisioner::onStartup).doesNotThrowAnyException();
     assertThat(menuRoles.keysOf("SUPER_ADMIN")).isEmpty();

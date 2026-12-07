@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The pages a role can be given, fixed in code (docs/design-keycloak-menus.md). Which pages a role holds lives in Keycloak:
+ * The pages a role can be given, fixed in code (docs/architecture-overview.md §9.13). Which pages a role holds lives in Keycloak:
  * each page is a client role {@code menu-<key>} on its console's client, and a console role CONTAINS the menu roles it may see
  * (a composite role), so Keycloak puts them in the person's token by itself. Label, path, icon and order here are what the admin
  * console shows when an admin ticks a role's menus; each console draws its own sidebar from its own copy of this list.

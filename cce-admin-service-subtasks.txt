@@ -596,7 +596,7 @@ ACCEPTANCE CRITERIA:
     writes an audit row (every mutation audits, even a no-op set)
 
 ================================================================================
-SUB-TASK A13: Role -> Permissions Assignment & Gateway Sync
+SUB-TASK A13: Role -> Permissions Assignment & Gateway Sync  [sync step, POST /roles/:id/sync and KEYCLOAK_SYNC_FAILED REMOVED by A22]
 ================================================================================
 
 DESCRIPTION:
@@ -852,6 +852,17 @@ SUB-TASK A21: Menu Arrangement (reorder)                             (~1.5 hours
   ACCEPTANCE: a permutation is saved and read back (GET /menus, GET /me/menus) in that order and the
   positions are 1..n; an omitted, extra, foreign or duplicated id is refused and changes nothing;
   admin tabs can be arranged; a roleless user is 403; a new menu lands last.
+
+SUB-TASK A22: Remove the Permission Sync Leftover                    (~2 hours)  [DONE]
+  Roles are created in Keycloak directly, so the Keycloak step after saving permissions had no job.
+  1. PUT /roles/:id/permissions: one DB transaction (rows + audit), Keycloak only read for the
+     checks; response { permissions } (no syncStatus).
+  2. Removed POST /roles/:id/sync, KeycloakRoleProvisioner and KeycloakGateway.ensureRole.
+  3. Error code KEYCLOAK_SYNC_FAILED renamed KEYCLOAK_ERROR (still 502): any failed Keycloak call,
+     nothing saved. The identity filter also answers 502 when reading the caller's roles fails.
+  4. Docs: api-reference, flow-diagrams (Flow 5 removed), architecture-overview, data-dictionary.
+  ACCEPTANCE: saving permissions changes no Keycloak role; a Keycloak failure while saving is 502
+  KEYCLOAK_ERROR and saves nothing; /roles/:id/sync is gone.
 
   ADDENDUM TOTAL: ~10.5 hours (A21 added in Milestone 9)
 

@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
@@ -183,7 +183,7 @@ class UserManagementIntegrationTest {
 
   @Test
   void aFailedVerificationEmailAfterAnEmailChangeIsAWarningNotAnError() throws Exception {
-    keycloak.failOn("sendActionsEmail", new SyncFailedException("smtp down"));
+    keycloak.failOn("sendActionsEmail", new KeycloakErrorException("smtp down"));
 
     callPut(path(target), profile("First", "Last", "changed@example.org", null))
         .andExpect(status().isOk())
@@ -228,11 +228,11 @@ class UserManagementIntegrationTest {
 
   @Test
   void keycloakFailingDuringAProfileEditChangesNothingAndWritesNoAudit() throws Exception {
-    keycloak.failOn("updateUser", new SyncFailedException("keycloak down"));
+    keycloak.failOn("updateUser", new KeycloakErrorException("keycloak down"));
 
     callPut(path(target), profile("Changed", "Name", target.email, "Elsewhere"))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
 
     assertThat(target.firstName).isEqualTo("First");
     assertThat(target.attributes).containsEntry("facility_scope", "Kigali");
@@ -241,7 +241,7 @@ class UserManagementIntegrationTest {
 
   @Test
   void ifTheFacilityScopeStepFailsTheProfileChangeIsReversed() throws Exception {
-    keycloak.failOnNthCall("setAttributes", 1, new SyncFailedException("attribute rejected")); // the second call (the restore) works
+    keycloak.failOnNthCall("setAttributes", 1, new KeycloakErrorException("attribute rejected")); // the second call (the restore) works
 
     callPut(path(target), profile("Changed", "Name", "changed@example.org", "Elsewhere")).andExpect(status().isBadGateway());
 
@@ -312,7 +312,7 @@ class UserManagementIntegrationTest {
 
   @Test
   void keycloakFailingToDisableLeavesThePersonActiveAndWritesNoAudit() throws Exception {
-    keycloak.failOn("setEnabled", new SyncFailedException("down"));
+    keycloak.failOn("setEnabled", new KeycloakErrorException("down"));
 
     callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isBadGateway());
 
@@ -322,7 +322,7 @@ class UserManagementIntegrationTest {
 
   @Test
   void ifEndingSessionsFailsTheDisableIsReversed() throws Exception {
-    keycloak.failOn("logoutUser", new SyncFailedException("logout failed"));
+    keycloak.failOn("logoutUser", new KeycloakErrorException("logout failed"));
 
     callPatch(path(target) + "/status", "{\"status\":\"INACTIVE\"}").andExpect(status().isBadGateway());
 
@@ -419,7 +419,7 @@ class UserManagementIntegrationTest {
   void ifRemovingFailsAfterAssigningTheAssignIsReversed() throws Exception {
     give(target, roles.get(0));
     // only the REMOVAL of the old role fails (the first removeRoles call); reversing the assign (the second) works
-    keycloak.failOnNthCall("removeRoles", 1, new SyncFailedException("remove failed"));
+    keycloak.failOnNthCall("removeRoles", 1, new KeycloakErrorException("remove failed"));
 
     callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
 
@@ -431,7 +431,7 @@ class UserManagementIntegrationTest {
   @Test
   void ifKeycloakCannotBeReversedEitherAReconciliationRowIsWritten() throws Exception {
     give(target, roles.get(0));
-    keycloak.failOn("removeRoles", new SyncFailedException("remove failed")); // breaks the removal AND the reversal
+    keycloak.failOn("removeRoles", new KeycloakErrorException("remove failed")); // breaks the removal AND the reversal
 
     callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isBadGateway());
 
@@ -558,18 +558,18 @@ class UserManagementIntegrationTest {
 
   @Test
   void anEmailFailureOnResetIsA502BecauseTheEmailIsTheWholeOperation() throws Exception {
-    keycloak.failOn("sendActionsEmail", new SyncFailedException("smtp down"));
+    keycloak.failOn("sendActionsEmail", new KeycloakErrorException("smtp down"));
 
     callPost(path(target) + "/reset-password")
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_SYNC_FAILED"));
+        .andExpect(jsonPath("$.error.code").value("KEYCLOAK_ERROR"));
     assertThat(audit()).isEmpty(); // nothing happened, so nothing audited
     assertThat(target.attributes).doesNotContainKey("cce_reset_sent_at");
   }
 
   @Test
   void ifOnlyStampingTheResetTimeFailsTheResetStillSucceeds() throws Exception {
-    keycloak.failOn("setAttributes", new SyncFailedException("stamp failed"));
+    keycloak.failOn("setAttributes", new KeycloakErrorException("stamp failed"));
 
     callPost(path(target) + "/reset-password").andExpect(status().isOk());
     assertThat(auditActions()).containsExactly("USER_PASSWORD_RESET");

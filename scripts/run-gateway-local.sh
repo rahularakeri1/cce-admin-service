@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts the existing gateway-service jar against the LOCAL stack (deploy-scripts/local), so the
-# admin console's permission sync (POST /api/permissions/sync-to-keycloak) has a real gateway to call.
+# Starts the existing gateway-service jar against the LOCAL stack (deploy-scripts/local), so the admin
+# console's calls go through a real gateway that enforces api_permissions.
 # Foreground; Ctrl-C to stop. gateway-service is not part of the compose stack, and its defaults point
 # at a different database/Keycloak, hence the overrides below.
 #

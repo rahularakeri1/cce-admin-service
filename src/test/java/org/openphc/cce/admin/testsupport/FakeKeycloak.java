@@ -14,7 +14,7 @@ import org.openphc.cce.admin.client.KeycloakUser;
 import org.openphc.cce.admin.client.KeycloakUserExistsException;
 import org.openphc.cce.admin.client.KeycloakUserProfile;
 import org.openphc.cce.admin.client.KeycloakUserSpec;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
@@ -79,15 +79,9 @@ public class FakeKeycloak implements KeycloakGateway {
   private FakeRealm.Person need(String id) {
     FakeRealm.Person p = realm.person(id);
     if (p == null) {
-      throw new SyncFailedException("Keycloak has no user " + id);
+      throw new KeycloakErrorException("Keycloak has no user " + id);
     }
     return p;
-  }
-
-  @Override
-  public void ensureRole(String roleName, String description) {
-    enter("ensureRole", roleName);
-    realm.addRole(roleName);
   }
 
   @Override
@@ -151,11 +145,11 @@ public class FakeKeycloak implements KeycloakGateway {
 
   private void needComposable(String roleName, String clientId, Collection<String> clientRoleNames) {
     if (!realm.roleExists(roleName)) {
-      throw new SyncFailedException("Keycloak has no role " + roleName);
+      throw new KeycloakErrorException("Keycloak has no role " + roleName);
     }
     for (String n : clientRoleNames) {
       if (!realm.clientRoleExists(clientId, n)) {
-        throw new SyncFailedException("Keycloak client " + clientId + " has no role " + n);
+        throw new KeycloakErrorException("Keycloak client " + clientId + " has no role " + n);
       }
     }
   }
@@ -188,7 +182,7 @@ public class FakeKeycloak implements KeycloakGateway {
     FakeRealm.Person p = need(keycloakUserId);
     for (String n : roleNames) {
       if (!realm.roleExists(n)) {
-        throw new SyncFailedException("Keycloak has no role " + n);
+        throw new KeycloakErrorException("Keycloak has no role " + n);
       }
     }
     p.roles.addAll(roleNames);
@@ -198,7 +192,7 @@ public class FakeKeycloak implements KeycloakGateway {
   public String findUserId(String username) {
     enter("findUserId", username);
     return realm.all().stream().filter(p -> username.equalsIgnoreCase(p.username)).map(p -> p.keycloakId).findFirst()
-        .orElseThrow(() -> new SyncFailedException("Keycloak has no user " + username));
+        .orElseThrow(() -> new KeycloakErrorException("Keycloak has no user " + username));
   }
 
   @Override

@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Where a user's roles live in Keycloak, taken from the same {@code JWT_ROLES_CLAIM_PATH} gateway-service reads
- * (docs/design-keycloak-users.md §2): {@code realm_access.roles} means realm roles, {@code resource_access.<client>.roles}
+ * (docs/architecture-overview.md §9.2): {@code realm_access.roles} means realm roles, {@code resource_access.<client>.roles}
  * means client roles on that client. Any other value refuses to start, so a typo can never silently send roles to the wrong
  * place.
  */

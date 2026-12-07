@@ -1,8 +1,8 @@
 # End-to-end report
 
-> **Snapshot, not current results.** Two recorded runs: 2026-11-27 on `demo-client`, when people, roles and menus were still in
-> database tables, and 2026-12-01 after people moved into Keycloak (roles and menus still in tables). Neither run covers the current
-> code, where roles and menus also live in Keycloak and a role's pages come from the login token. The runner
+> **Snapshot, not current results.** Two recorded runs: 2026-11-27 on `demo-client`, when users, roles and menus were still in
+> database tables, and 2026-12-01 after users moved into Keycloak (roles and menus still in tables). Neither run covers the current
+> code, where roles and menus also live in Keycloak and a role's menus come from the login token. The runner
 > `scripts/e2e/run_e2e.py` has been updated for that: S1, S7, S9 and F2 now check the token's menu roles instead of
 > `GET /me/menus`, which no longer exists. Re-run it for current results. Results below are kept as they were recorded; notes in
 > *italics* mark what has changed since.
@@ -19,13 +19,13 @@ stack**: Keycloak, Postgres (`ccedb`), `cce-admin-service`, `gateway-service`, `
 - [What was and was not covered](#what-was-and-was-not-covered)
 - [Findings](#findings)
 - [Results](#results)
-- [Re-run after people moved into Keycloak (2026-12-01)](#re-run-after-people-moved-into-keycloak-2026-12-01)
+- [Re-run after users moved into Keycloak (2026-12-01)](#re-run-after-users-moved-into-keycloak-2026-12-01)
 - [How the run protects your data](#how-the-run-protects-your-data)
 - [Browser click-through (manual)](#browser-click-through-manual)
 
 ## What was and was not covered
 
-| Covered by the runner (API level) | Not covered — needs a person in a browser |
+| Covered by the runner (API level) | Not covered — needs a human tester in a browser |
 |---|---|
 | Every console endpoint behind S1–S9, with real Keycloak tokens | How the screens look and read (copy, spacing, icons, dimmed and locked states) |
 | Keycloak side effects (account, realm roles, disabled state) checked in Keycloak itself | The themed sign-in and sign-out redirects, the "Update password" screen |
@@ -202,9 +202,9 @@ A browser click-through checklist is at the end of this page.
 | info | after adding the client role, token has: `{'roles': ['E2E_S1_73F659']}` |
 | PASS | gateway B: with the client role on gateway-service the user is allowed |
 
-## Re-run after people moved into Keycloak (2026-12-01)
+## Re-run after users moved into Keycloak (2026-12-01)
 
-The sections above record the 2026-11-27 run on `demo-client`. On the branch where people live only in Keycloak the runner was
+The sections above record the 2026-11-27 run on `demo-client`. On the branch where users live only in Keycloak the runner was
 changed and run again (2026-12-01): **68 checks passed, 0 failed, 5 informational**, about 41 seconds, against the
 branch service on port 8095 and its own database `ccedb_kc` (the old `users` / `user_roles` tables were already dropped there, so the service demonstrably
 does not need them). Run it with `ADMIN=http://localhost:8095 DB_NAME=ccedb_kc GATEWAY_JAR=… python3 -I scripts/e2e/run_e2e.py` (see
@@ -213,9 +213,9 @@ attention, audit snapshot — added in phase 5), S7 4, S8 6, S9 4, F1 3, F2 2, F
 
 What changed in the runner:
 
-- **Bootstrap:** the driving `SUPER_ADMIN` is a Keycloak user holding the role — no database rows. The console's id for a person is their Keycloak id (checked in S2).
-- **S2 / S5:** "local users row + user_roles row exist" and "role assignments kept" now check Keycloak (the person holds the role, and still does after deactivation).
-- **F1 (was "Keycloak-only user is refused by `/me`, Q4"):** a person created directly in Keycloak with no role now gets `/me` `200` with no roles, is refused the management endpoints (`403`), and **is listed** in `GET /users` — no import step.
+- **Bootstrap:** the driving `SUPER_ADMIN` is a Keycloak user holding the role — no database rows. The console's id for a user is their Keycloak id (checked in S2).
+- **S2 / S5:** "local users row + user_roles row exist" and "role assignments kept" now check Keycloak (the user holds the role, and still does after deactivation).
+- **F1 (was "Keycloak-only user is refused by `/me`, Q4"):** a user created directly in Keycloak with no role now gets `/me` `200` with no roles, is refused the management endpoints (`403`), and **is listed** in `GET /users` — no import step.
 - **S6 retired:** it stopped the gateway and expected `502` on saving permissions because the console called the gateway sync. This version never calls it, so the scenario is now an informational note.
 - **Cleanup:** it deletes the audit rows of the driving admin, the `E2E_*` roles and their rows, and **every Keycloak user the console created** (earlier runs left some behind because users created through the API were not tracked; those leftovers were removed by hand). The run ends with 0 leftover roles, permission rows and `e2e-*` Keycloak users.
 - **Service account:** the run needs `cce-admin-service` to hold `manage-realm` (roles are realm roles locally); without it S1/S3 fail with `HTTP 403` creating the role. The same applies after granting it: restart the service (cached token).
@@ -235,7 +235,7 @@ the current runner no longer does.
 Use two private windows (the admin console and Insights share one sign-in session).
 
 - [ ] `http://localhost:3002` redirects to the themed admin sign-in; sign in as a SUPER_ADMIN; the sidebar shows Users, Roles, Protocols
-- [ ] Roles: each role lists its pages; custom roles show **Edit**, SUPER_ADMIN shows **View**; SUPER_ADMIN's pages are all ticked and locked
+- [ ] Roles: each role lists its menus; custom roles show **Edit**, SUPER_ADMIN shows **View**; SUPER_ADMIN's menus are all ticked and locked
 - [ ] Users: create a user with a role (the invite email step is not part of the automated run)
 - [ ] `http://localhost:3001` redirects to the Insights sign-in; a role with two menus sees exactly those; a typed address for another page redirects
 - [ ] Change that role's menus in the admin console, return to the Insights tab: the sidebar updates once the token is renewed (within the token lifespan), without signing in again

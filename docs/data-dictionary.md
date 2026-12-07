@@ -1,45 +1,66 @@
 # CCE Admin Service: Data Dictionary
 
-This page describes the database tables this service uses. There are two:
-
-| Table | Owner | Created by | What this service does with it |
-|---|---|---|---|
-| [`api_permissions`](#2-api_permissions-gateway-rules) | `gateway-service` | The gateway's own migration | Reads and writes rows. Never creates or alters the table |
-| [`admin_audit_log`](#3-admin_audit_log-who-changed-what) | This service | This service's migration `V1` | Appends one row for every change |
-
-Nothing else is stored in the database. People, roles and the pages each role can see live in Keycloak, not in tables.
-They are described in [design-keycloak-users.md](design-keycloak-users.md) and
-[design-keycloak-menus.md](design-keycloak-menus.md).
-
-**Where the tables live.** Database `ccedb`, schema `public`, shared with the other CCE services.
+This document describes the data the admin service keeps in its database, and how that data is used. Read it from top to
+bottom: first what is stored where, then how a change flows through the tables, then each table in detail.
 
 ## Contents
 
-- [1. How the two tables relate](#1-how-the-two-tables-relate)
-- [2. `api_permissions`: gateway rules](#2-api_permissions-gateway-rules)
-- [3. `admin_audit_log`: who changed what](#3-admin_audit_log-who-changed-what)
-- [4. Audit actions](#4-audit-actions)
-- [5. Migrations](#5-migrations)
+- [1. What is stored where](#1-what-is-stored-where)
+- [2. How the tables are used](#2-how-the-tables-are-used)
+- [3. `api_permissions`: gateway rules](#3-api_permissions-gateway-rules)
+- [4. `admin_audit_log`: who changed what](#4-admin_audit_log-who-changed-what)
+- [5. Audit actions](#5-audit-actions)
+- [6. How the tables are created](#6-how-the-tables-are-created)
 
 ---
 
-## 1. How the two tables relate
+## 1. What is stored where
 
-The two tables have no link to each other and no foreign key to anything. Both point at things that live in Keycloak, by value only:
+| Data | Stored in | Owner |
+|---|---|---|
+| Users, roles, and the menus each role can see | Keycloak (realm `cce`), not in tables | Keycloak; see [architecture-overview.md §9.12 to §9.14](architecture-overview.md#912-keycloak-is-the-source-of-truth-for-users) |
+| Which API calls each role may make | Table [`api_permissions`](#3-api_permissions-gateway-rules) | `gateway-service`, which creates the table. This service reads and writes its rows |
+| Who changed what, and when | Table [`admin_audit_log`](#4-admin_audit_log-who-changed-what) | This service, which creates the table and appends one row per change |
+
+Both tables are in database `ccedb`, schema `public`, shared with the other CCE services. Nothing else is stored in the
+database.
+
+---
+
+## 2. How the tables are used
+
+```mermaid
+flowchart LR
+    UI["Admin console"] -->|"every call, with the user's token"| GW["gateway-service"]
+    GW -->|"allowed calls only"| AS["cce-admin-service"]
+    AS -->|"users, roles, menus"| KC["Keycloak"]
+    AS -->|"a role's rules"| P[("api_permissions")]
+    AS -->|"one row per change"| L[("admin_audit_log")]
+    P -.->|"reloaded on a timer"| GW
+```
+
+1. **Every call is checked by the gateway.** It reads the caller's roles from the login token and allows the call only if
+   `api_permissions` has a rule for one of those roles, that HTTP method and that path.
+2. **An admin changes a user, a role or a role's menus.** The service makes the change in Keycloak and writes one row to
+   `admin_audit_log`.
+3. **An admin changes a role's rules** (the Permissions tab). The service replaces that role's rows in `api_permissions` and
+   writes one audit row, in one transaction. Keycloak is not changed.
+4. **The gateway reloads `api_permissions` on its timer.** The new rules apply on every gateway replica, with no restart.
+
+The tables have no foreign keys, to each other or to anything else. They point at Keycloak by value:
 
 | Column | Points at | How it stays true |
 |---|---|---|
 | `api_permissions.permission_name` | A Keycloak role, by its name. Role names never change | Deleting a role deletes its rows in the same transaction |
 | `admin_audit_log.actor_id` | The Keycloak user who made the change | Written when the change happens. The username is copied into the row too, so history stays readable after a rename or removal |
-| `admin_audit_log.entity_id` | The Keycloak user or role that was changed | Same. No foreign key, so history outlives the person or role |
+| `admin_audit_log.entity_id` | The Keycloak user or role that was changed | Same. No foreign key, so history outlives the user or role |
 
 ---
 
-## 2. `api_permissions`: gateway rules
+## 3. `api_permissions`: gateway rules
 
-Each row is one rule: a role may call one HTTP method on one URL pattern. This is the hard control on access. The gateway reads the
-table when it starts and then again on a timer set in the gateway's configuration, keeps the rules in memory, and refuses any call
-no rule allows. A change made here reaches every gateway replica at its next reload. No restart is needed.
+Each row is one rule: a role may call one HTTP method on one URL pattern. This is the hard control on access: the gateway keeps
+the rules in memory, reloads them on a timer set in its own configuration, and refuses any call no rule allows.
 
 **This table belongs to the gateway.** Its migration creates it. This service only reads and writes rows, so never add or rename
 columns here without checking the gateway first.
@@ -60,14 +81,13 @@ columns here without checking the gateway first.
 
 **How this service writes it** (`PUT /roles/:id/permissions`):
 - It replaces the role's whole rule set as a difference: unchanged rules keep their row, removed rules are deleted, new rules are inserted.
-- The rows and the audit row are written in one transaction. After that, the service makes sure the role exists in Keycloak. If that step
-  fails, the rows stay saved, the rules still apply, and the answer is `502 KEYCLOAK_SYNC_FAILED`.
-- A role that people still hold cannot be saved with no rules. A system role's rules cannot be changed.
+- The rows and the audit row are written in one transaction. Keycloak is not changed.
+- A role that users still hold cannot be saved with no rules. A system role's rules cannot be changed.
 - The service never calls the gateway.
 
 ---
 
-## 3. `admin_audit_log`: who changed what
+## 4. `admin_audit_log`: who changed what
 
 Every change made through this service writes exactly one row. The table is append-only: there is no update, no delete and no
 `updated_at` column.
@@ -76,10 +96,10 @@ Every change made through this service writes exactly one row. The table is appe
 |---|---|---|---|---|
 | `id` | `UUID` | No | `gen_random_uuid()` | Primary key |
 | `actor_id` | `UUID` | No | | Keycloak id of the caller (the token's `sub`) |
-| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment, so the row stays readable after the person is renamed or removed |
-| `action` | `VARCHAR(50)` | No | | What happened, see [section 4](#4-audit-actions) |
+| `actor_username` | `VARCHAR(100)` | Yes | | The caller's username at that moment, so the row stays readable after the user is renamed or removed |
+| `action` | `VARCHAR(50)` | No | | What happened, see [section 5](#5-audit-actions) |
 | `entity_type` | `VARCHAR(50)` | No | | `USER` or `ROLE` |
-| `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the person or role that was changed |
+| `entity_id` | `VARCHAR(255)` | No | | Keycloak id of the user or role that was changed |
 | `before` | `JSONB` | Yes | | State before the change. `null` for a create |
 | `after` | `JSONB` | Yes | | State after the change |
 | `ip_address` | `VARCHAR(45)` | Yes | | Caller's IP address (wide enough for IPv6) |
@@ -90,33 +110,33 @@ Every change made through this service writes exactly one row. The table is appe
 | Index | Columns | Use |
 |---|---|---|
 | primary key | `id` | |
-| `idx_admin_audit_log_entity` | `(entity_type, entity_id)` | What happened to this person or role |
+| `idx_admin_audit_log_entity` | `(entity_type, entity_id)` | What happened to this user or role |
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
 The log is read with SQL. The console has no screen for it.
 
-**Rows that flag a problem.** Two actions mean "look at this person in Keycloak":
+**Rows that flag a problem.** Two actions mean "look at this user in Keycloak":
 - `USER_PROVISIONING_FAILED`: Keycloak created the account but a later step failed. The service deleted the account again and wrote
   this row in its own transaction. `entity_id` is the id of the deleted account.
 - `USER_SYNC_FAILED`: a Keycloak change had to be reversed and the reversal also failed, so Keycloak may differ from what was asked.
 
 ---
 
-## 4. Audit actions
+## 5. Audit actions
 
 These are the values of `admin_audit_log.action`. All are written only after the change succeeded, except the two failure rows above.
 
 | Action | Written by | Notes |
 |---|---|---|
 | `USER_CREATED` | `POST /users` | `after` holds the id, username, email, roles and facility scope. It adds `"inviteEmailSent": false` if the invitation could not be sent |
-| `USER_PROVISIONING_FAILED` | `POST /users` | See section 3 |
+| `USER_PROVISIONING_FAILED` | `POST /users` | See section 4 |
 | `USER_UPDATED` | `PUT /users/:id` | |
 | `USER_DEACTIVATED` | `PATCH /users/:id/status` to `INACTIVE` | |
 | `USER_REACTIVATED` | `PATCH /users/:id/status` to `ACTIVE` | |
 | `USER_ROLES_UPDATED` | `PUT /users/:id/roles` | `before` and `after` hold the role names |
 | `USER_PASSWORD_RESET` | `POST /users/:id/reset-password` | `after` holds the email. Written only when the email was sent |
-| `USER_SYNC_FAILED` | `PUT /users/:id`, `PATCH /users/:id/status`, `PUT /users/:id/roles` | See section 3 |
+| `USER_SYNC_FAILED` | `PUT /users/:id`, `PATCH /users/:id/status`, `PUT /users/:id/roles` | See section 4 |
 | `ROLE_CREATED` | `POST /roles` | |
 | `ROLE_UPDATED` | `PUT /roles/:id` | |
 | `ROLE_DELETED` | `DELETE /roles/:id` | |
@@ -125,10 +145,10 @@ These are the values of `admin_audit_log.action`. All are written only after the
 
 ---
 
-## 5. Migrations
+## 6. How the tables are created
 
 Flyway applies the files in `src/main/resources/db/migration` at startup and records them in the table
-`flyway_schema_history_admin`. A new database runs all of them and ends with exactly the tables on this page.
+`flyway_schema_history_admin`. A new database runs all of them and ends with exactly the tables in this document.
 
 | Migration | What it does |
 |---|---|

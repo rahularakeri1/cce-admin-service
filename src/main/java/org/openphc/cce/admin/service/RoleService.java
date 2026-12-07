@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Roles CRUD (B-40) and the menus a role holds (B-41). Every mutation writes exactly one audit row in the same transaction —
  * including a menu save that changes nothing. A role's menus live in Keycloak: the role contains the {@code menu-<key>} client
- * roles of its pages (docs/design-keycloak-menus.md), so the login token carries them.
+ * roles of its pages (docs/architecture-overview.md §9.13), so the login token carries them.
  */
 @Service
 public class RoleService {
