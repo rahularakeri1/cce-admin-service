@@ -2,24 +2,19 @@
 
 Base path: `/admin/v1`. Content type: `application/json` on request and response.
 
-This is the hand-written contract of the service: every endpoint, its fields, its rules and its error codes, with the reason
-behind each one. The generated Swagger UI (see [Swagger / OpenAPI](#swagger--openapi)) gives the same endpoints as a live,
-explorable spec.
+This document is the contract of the service: every endpoint, its fields, its rules and its error codes, with the reason
+behind each rule. The generated Swagger UI (see [Health and Swagger](#health-and-swagger)) shows the same endpoints as a
+live, explorable spec.
 
-The service has 20 operations over 13 paths: 7 on users, 10 on roles, plus `GET /me`, `GET /menus` and `GET /health`.
-
-To see where each field is stored in Keycloak, and what it means, go to
-[Payload reference](#payload-reference-what-each-field-becomes-in-keycloak).
-
-Every endpoint except `GET /health` needs a Bearer JWT. In a deployed environment a request has already passed
-`gateway-service`'s permission check; this service validates the JWT again on its own and applies its own role check (see
-[Authorization](#authorization) and [architecture-overview.md §4](architecture-overview.md#4-how-a-request-is-handled)).
+The service has 19 operations over 12 paths: 7 on users, 9 on roles, plus `GET /me`, `GET /menus` and `GET /health`.
 
 Keycloak is the only store of users, roles and menus. The service's database holds only the gateway rules
-(`api_permissions`) and the audit log (`admin_audit_log`); see [data-dictionary.md](data-dictionary.md) for their columns.
+(`api_permissions`) and the audit log (`admin_audit_log`). See [data-dictionary.md](data-dictionary.md) for their columns, and
+[Payload reference](#payload-reference-what-each-field-becomes-in-keycloak) for where each field ends up in Keycloak.
 
 ## Contents
 
+- [Who can call what](#who-can-call-what)
 - [Response envelope](#response-envelope)
 - [Error codes](#error-codes)
 - [Current user](#current-user)
@@ -45,11 +40,31 @@ Keycloak is the only store of users, roles and menus. The service's database hol
   - [`GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`](#get-adminv1rolesidpermissions-put-adminv1rolesidpermissions)
 - [Menus](#menus)
 - [Payload reference: what each field becomes in Keycloak](#payload-reference-what-each-field-becomes-in-keycloak)
-- [Operational endpoints](#operational-endpoints)
+- [Health and Swagger](#health-and-swagger)
   - [`GET /admin/v1/health`](#get-adminv1health)
   - [Swagger / OpenAPI](#swagger--openapi)
-- [Authorization](#authorization)
 - [Protocols](#protocols)
+
+## Who can call what
+
+[Back to contents](#contents)
+
+In a deployed environment every request first passes `gateway-service`'s permission check. This service then validates the
+JWT again on its own and applies its own role check, so it never relies on the gateway alone (see
+[architecture-overview.md §4](architecture-overview.md#4-how-a-request-is-handled)).
+
+| Endpoints | Required | Otherwise |
+|---|---|---|
+| `/admin/v1/health`, Swagger | nothing | |
+| `/admin/v1/me` | a valid token whose user exists and is enabled in Keycloak (no role needed) | `401` / `403` |
+| every other `/admin/v1/**` path (users, roles, menus, permissions) | the same, plus the `SUPER_ADMIN` role | `401` / `403 FORBIDDEN` |
+
+The role check uses the console roles **Keycloak holds for the caller**, read from Keycloak on every request by the token's
+`sub`, not the role claim inside the token. So a deactivation or a role change applies to this service from the caller's next
+request.
+
+`JWT_ROLES_CLAIM_PATH` (default `realm_access.roles`) says where the roles live in Keycloak: realm roles, or
+`resource_access.<client>.roles` for the client roles of one client. Any other value stops the service at startup.
 
 ## Response envelope
 
@@ -91,7 +106,7 @@ Error:
 | 409 | `CANNOT_DEACTIVATE_SELF` | The caller tries to deactivate their own account |
 | 409 | `LAST_SUPER_ADMIN` | The change would leave no active `SUPER_ADMIN` |
 | 409 | `USER_NOT_ACTIVE` | Password reset for a deactivated user |
-| 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules; see `PUT /roles/:id/menus` under [Roles](#roles) |
+| 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules; see [`PUT /roles/:id/menus`](#get-adminv1rolesidmenus-put-adminv1rolesidmenus) |
 | 500 | `INTERNAL_ERROR` | Any other unexpected error |
 | 502 | `KEYCLOAK_ERROR` | A Keycloak call failed, including reading the signed-in user. Changes already made in Keycloak are reversed where possible; see [architecture-overview.md §6](architecture-overview.md#6-when-a-change-fails-half-way) |
 
@@ -113,8 +128,8 @@ The caller's own profile. Any signed-in user who is enabled in Keycloak may call
 
 - `id` is the caller's Keycloak user id.
 - `roles` is a list of role **names**: the console roles (flagged `cce_console_role` in Keycloak, see
-  [architecture-overview.md §3.2](architecture-overview.md#32-roles)) that Keycloak holds for the caller. It is not the raw JWT claim, which
-  also carries Keycloak's own roles (`default-roles-cce`, `offline_access`, `uma_authorization`).
+  [architecture-overview.md §3.2](architecture-overview.md#32-roles)) that Keycloak holds for the caller. It is not the raw
+  JWT claim, which also carries Keycloak's own roles (`default-roles-cce`, `offline_access`, `uma_authorization`).
 - `facilityScope` comes from the token's `facility_scope` claim (the Keycloak user attribute `facility_scope`, mapped into the
   token by the realm's `cce-profile` scope). It is `null` when the token has no such claim.
 
@@ -134,13 +149,12 @@ Insights menus, `cce-admin-ui` for the admin console's tabs). Each console keeps
 order per key, the same list `GET /menus` returns. So a sidebar still works when this service is down, and it never disagrees
 with what the gateway lets the user call.
 
-A role or menu change reaches a user at their next token renewal or sign-in. The realm's access-token lifespan is 12 hours
-today; both consoles force a renewal when their browser tab regains focus, at most every 30 seconds. Which menus a role holds is
-set with `PUT /roles/:id/menus`.
+A role or menu change reaches a user at their next token renewal or sign-in. How long a token lives is a realm setting; both
+consoles renew the token when their browser tab regains focus, at most every 30 seconds. Which menus a role holds is set with
+`PUT /roles/:id/menus`.
 
 A role needs the gateway rule `GET /admin/v1/me` only if its console calls `/me` (the admin console does). Insights needs no
-rule of this service for its sidebar. The seed data also contains a rule `GET /admin/v1/me/menus`; it matches no endpoint and
-is harmless.
+rule of this service for its sidebar.
 
 ---
 
@@ -155,9 +169,10 @@ Users are read from and written to Keycloak only; the service keeps no copy of t
 - `facilityScope` is the user attribute `facility_scope`.
 - `attention` is `INVITE_PENDING`, `INVITE_EXPIRED`, `RESET_PENDING`, `EMAIL_UNVERIFIED` or `null`, worked out from Keycloak
   (see [`attention`](#attention) below).
-- Anyone created directly in Keycloak appears in the list; there is no import step.
+- A user created directly in Keycloak appears in the list; there is no import step.
 
-The realm must first be prepared with `scripts/setup-realm-attributes.py`. See [deployment-guide.md](deployment-guide.md#keycloak-realm-setup-once-per-environment).
+The realm must first be prepared with `scripts/setup-realm-attributes.py`. See
+[deployment-guide.md](deployment-guide.md#keycloak-realm-setup-once-per-environment).
 
 `/admin/v1/users`
 
@@ -203,7 +218,7 @@ The result is sorted newest first (by Keycloak's creation time) and carries `pag
 How it works: Keycloak cannot combine these filters in one search, so the service reads up to 1000 users in one call, and the
 members of each console role (up to 1000 per role) in one call per role. It then filters, sorts and pages in memory. For each
 user on the returned page who could need attention, it also reads that user's credentials (see [`attention`](#attention)).
-A realm with more than 1000 users would show only the first 1000.
+The list therefore covers at most the first 1000 users of the realm.
 
 ### `POST /admin/v1/users`
 
@@ -268,9 +283,9 @@ After a successful send, a failure to stamp `cce_invite_sent_at` is only logged;
   `entity_id=<Keycloak account id>`, `after={keycloakId, username, email, reason}`), and the answer is
   `502 KEYCLOAK_ERROR`. If the delete fails too, the stray account remains and the audit row is how an admin finds it.
   A realm that never declared the `facility_scope` attribute (`scripts/setup-realm-attributes.py` not run) fails here whenever
-  a facility scope is sent. See [data-dictionary.md §4](data-dictionary.md#5-audit-actions).
+  a facility scope is sent. See [data-dictionary.md §5](data-dictionary.md#5-audit-actions).
 
-No email is sent in either `502` case, so nobody gets a link to an account that is not fully usable.
+No email is sent in either `502` case, so no user gets a link to an account that is not fully usable.
 
 | Status | Cause |
 |---|---|
@@ -284,7 +299,7 @@ The endpoints below change Keycloak only, as an ordered list of steps (`Keycloak
 a step fails, the steps already applied are reversed (best effort) and the answer is `502 KEYCLOAK_ERROR`. The audit row
 is written only after every step has succeeded, so a failed action leaves no audit row. If a reversal fails too, Keycloak may
 differ from what was asked, so a `USER_SYNC_FAILED` row is written in its own transaction (see
-[data-dictionary.md §4](data-dictionary.md#5-audit-actions)). There is no automatic repair. See
+[data-dictionary.md §5](data-dictionary.md#5-audit-actions)). There is no automatic repair. See
 [flow-diagrams.md Flow 3](flow-diagrams.md#flow-3--role-assignment-diff).
 
 ### `GET /admin/v1/users/:id`
@@ -349,7 +364,7 @@ when deactivating, the self check and the last-`SUPER_ADMIN` check.
 | `400` | `VALIDATION_ERROR`: invalid `status` |
 | `404` | `USER_NOT_FOUND` |
 | `409` | `SYSTEM_USER_IMMUTABLE`: the target is a system account |
-| `409` | `CANNOT_DEACTIVATE_SELF`: you cannot deactivate your own account |
+| `409` | `CANNOT_DEACTIVATE_SELF`: the caller cannot deactivate their own account |
 | `409` | `LAST_SUPER_ADMIN`: would leave no active `SUPER_ADMIN` |
 | `502` | `KEYCLOAK_ERROR`: nothing changed (if ending the sessions fails, the disable is reversed) |
 
@@ -396,8 +411,8 @@ forgets their password.
 | `409` | `USER_NOT_ACTIVE`: a deactivated user cannot use the link; reactivate first |
 | `502` | `KEYCLOAK_ERROR`: the email is the whole operation here, so a failed send fails the request (unlike creation, where it is a warning) |
 
-`cce-admin-ui` shows a **Resend invite / reset / verification** button in the Users list for anyone whose `attention` is set;
-for everyone else it is on their detail page.
+`cce-admin-ui` shows a **Resend invite / reset / verification** button in the Users list for every user whose `attention` is
+set; for other users it is on their detail page.
 
 ### `attention`
 
@@ -419,15 +434,15 @@ no password yet.
 
 ### Lockout guards
 
-The first admin is created by hand, so the service refuses actions that would leave nobody able to administer the console:
+The first admin is created by hand, so the service refuses actions that would leave no user able to administer the console:
 
 - **System accounts are read-only.** A user with `isSystem = true` (the bootstrap admin) cannot have their profile, status or
-  roles changed by anyone: `PUT /users/:id`, `PATCH /users/:id/status` (even to the current value) and `PUT /users/:id/roles`
+  roles changed: `PUT /users/:id`, `PATCH /users/:id/status` (even to the current value) and `PUT /users/:id/roles`
   answer `409 SYSTEM_USER_IMMUTABLE` before any Keycloak change. Password reset is the one exception (see above). Users
   created through the console are never system accounts.
-- **Nobody can deactivate themselves** (`409 CANNOT_DEACTIVATE_SELF`).
+- **No user can deactivate their own account** (`409 CANNOT_DEACTIVATE_SELF`).
 - **The last active `SUPER_ADMIN`** cannot be deactivated or lose the role (`409 LAST_SUPER_ADMIN`). The check asks Keycloak
-  who holds `SUPER_ADMIN` and counts those who are enabled.
+  which users hold `SUPER_ADMIN` and counts those who are enabled.
 
 A system account that was disabled outside the console is restored by re-running `scripts/bootstrap-admin.sh`.
 
@@ -458,6 +473,7 @@ Roles live in Keycloak; there is no roles table (see [architecture-overview.md �
 - `displayName`, `description`, `isSystem`, `createdAt` and `updatedAt` are attributes of the Keycloak role
   (`cce_display_name`, `cce_description`, `cce_system`, `cce_created_at`, `cce_updated_at`). Keycloak's own description field
   is set to the display name so the role reads well in Keycloak's admin console, but it is never read back.
+- At every start the service makes sure `SUPER_ADMIN` exists in Keycloak as a console role and a system role.
 - Every read asks Keycloak. A Keycloak failure on any role endpoint is `502 KEYCLOAK_ERROR`.
 - A non-UUID `:id` on any role path is `400 VALIDATION_ERROR`; an unknown one is `404 ROLE_NOT_FOUND`.
 
@@ -507,7 +523,7 @@ after Keycloak accepted the role, the Keycloak role is removed again.
 
 Changes `displayName` (required, at most 150 characters) and `description` (blank is stored as `null`). A `name` field in the
 body is ignored, not rejected, so a client can send back the whole role. Audits `ROLE_UPDATED`. `200` with the updated role.
-No console screen calls this endpoint today.
+The admin console does not use this endpoint; it is there for API clients.
 
 | Status | Cause |
 |---|---|
@@ -527,15 +543,15 @@ Only that one Keycloak role is ever deleted.
 |---|---|
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: `isSystem` is true (for example `SUPER_ADMIN`) |
-| `409` | `ROLE_IN_USE`: one or more users still hold the role (Keycloak is asked who holds it) |
+| `409` | `ROLE_IN_USE`: one or more users still hold the role (Keycloak is asked which users hold it) |
 | `502` | `KEYCLOAK_ERROR`: Keycloak could not delete the role; nothing was deleted |
 
 ### `GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`
 
-A role's menus are kept in Keycloak (see [architecture-overview.md §3.3](architecture-overview.md#33-menus)). Each menu is a client role
-`menu-<key>` on its console's client (`cce-insights-ui` for Insights menus, `cce-admin-ui` for the admin tabs; set by
-`KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` and `KEYCLOAK_ADMIN_MENU_CLIENT_ID`). The role **contains** the menu role of each of its menus (a
-composite role), so Keycloak puts them in the login token of everyone who holds the role.
+A role's menus are kept in Keycloak (see [architecture-overview.md §3.3](architecture-overview.md#33-menus)). Each menu is a
+client role `menu-<key>` on its console's client (`cce-insights-ui` for Insights menus, `cce-admin-ui` for the admin tabs; set
+by `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` and `KEYCLOAK_ADMIN_MENU_CLIENT_ID`). The role **contains** the menu role of each of its
+menus (a composite role), so Keycloak puts them in the login token of every user who holds the role.
 
 `GET` returns the role's menu keys in catalog order. It reads the role's composites on both menu clients. Labels come from
 `GET /menus`.
@@ -562,14 +578,14 @@ audited:
 
 | Rule | Code |
 |---|---|
-| `SUPER_ADMIN` must keep all three admin tabs (Users, Roles, Protocols), so nobody can lock themselves out | `ADMIN_MENU_REQUIRED` |
+| `SUPER_ADMIN` must keep all three admin tabs (Users, Roles, Protocols), so no admin is locked out of the console | `ADMIN_MENU_REQUIRED` |
 | `SUPER_ADMIN` must also keep **every other menu**: it is the role that sees everything, and removing a menu would hide it from every `SUPER_ADMIN` | `SUPER_ADMIN_MENU_REQUIRED` |
 | The **Users** and **Roles** tabs can be given only to `SUPER_ADMIN`, because every call behind them is `SUPER_ADMIN`-only | `ADMIN_MENU_SUPER_ADMIN_ONLY` |
 
 So `SUPER_ADMIN`'s menu set is fixed to the whole catalog. A request missing an admin tab gets `ADMIN_MENU_REQUIRED` (checked
-first); a request missing any other entry gets `SUPER_ADMIN_MENU_REQUIRED`. At every start the service gives `SUPER_ADMIN` any
-catalog menu it lacks, so a menu added in a release reaches it automatically. The Protocols tab and the Insights menus can be
-given to any other role.
+first); a request missing any other entry gets `SUPER_ADMIN_MENU_REQUIRED`. At every start the service creates any missing
+`menu-<key>` client role and gives `SUPER_ADMIN` any catalog menu it lacks, so a menu added in a release reaches it
+automatically. The Protocols tab and the Insights menus can be given to any other role.
 
 **On save**, inside one database transaction, the service:
 
@@ -622,7 +638,7 @@ pair appears twice; and the set is not empty while users still hold the role.
 
 Then, in one database transaction, rows are compared on `(httpMethod, uriPattern)`. Kept rows keep their `id` and get the new
 description and category; removed rows are deleted; new rows are inserted. `ROLE_PERMISSIONS_UPDATED` is audited. Keycloak is
-not changed: the rules live only in the table, and the role is joined to them by its name.
+only read, never changed: the rules live only in the table, and the role is joined to them by its name.
 
 The service never calls gateway-service. Each gateway replica re-reads `api_permissions` on its own timer, so a changed rule
 reaches every replica at its next reload, with no restart.
@@ -635,8 +651,8 @@ reaches every replica at its next reload, with no restart.
 | `400` | `VALIDATION_ERROR`: a field rule failed, `permissions` missing, or the same `(httpMethod, uriPattern)` twice in one request |
 | `404` | `ROLE_NOT_FOUND` |
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: a system role's rules cannot be changed (removing `SUPER_ADMIN`'s `/admin/v1/**` rules would lock every admin out) |
-| `409` | `ROLE_IN_USE`: an **empty** set while users still hold the role (asked of Keycloak); they would lose all gateway access. An empty set is allowed once nobody holds the role |
-| `502` | `KEYCLOAK_ERROR`: Keycloak could not be read (the signed-in user, the role, or who holds it); nothing was saved |
+| `409` | `ROLE_IN_USE`: an **empty** set while users still hold the role (asked of Keycloak); they would lose all gateway access. An empty set is allowed once no user holds the role |
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not be read (the signed-in user, the role, or which users hold it); nothing was saved |
 
 ---
 
@@ -650,7 +666,7 @@ reaches every replica at its next reload, with no restart.
 |---|---|---|
 | `GET` | `/` | The menus a role can be given (read-only) |
 
-**The catalog is fixed in code.** A menu points to a page that must exist in a console's code, so the list (keys, labels,
+**The catalog is fixed in code.** Each menu opens a screen that must exist in a console's code, so the list (keys, labels,
 paths, icons and order) changes with a release, not on a screen. Other methods on this path answer `405 METHOD_NOT_ALLOWED`.
 Which menus each role holds is set with `PUT /roles/:id/menus`.
 
@@ -672,8 +688,8 @@ within its console.
 | `admin-roles` | ADMIN | Roles | `/roles` |
 | `admin-protocols` | ADMIN | Protocols | `/protocols` |
 
-Any key not in this table, `admin-menus` included, is `404 MENU_NOT_FOUND` in `PUT /roles/:id/menus`. The admin console reads
-the labels from `GET /menus`. Like everything under `/admin/v1` except `/me` and `/health`, it needs `SUPER_ADMIN`.
+Any key not in this table is `404 MENU_NOT_FOUND` in `PUT /roles/:id/menus`. The admin console reads the labels from
+`GET /menus`. Like everything under `/admin/v1` except `/me` and `/health`, it needs `SUPER_ADMIN`.
 
 ---
 
@@ -681,7 +697,8 @@ the labels from `GET /menus`. Like everything under `/admin/v1` except `/me` and
 
 [Back to contents](#contents)
 
-Every field this service accepts, in one place. Each field goes to its own endpoint (shown in the table); they are combined here only to show the values.
+Every field this service accepts, in one place. Each field goes to its own endpoint (shown in the table); they are combined
+here only to show the values.
 
 ```json
 {
@@ -709,9 +726,9 @@ Every field this service accepts, in one place. Each field goes to its own endpo
 | `email` | Required. A valid address, at most 255 | `POST` / `PUT /users` | Keycloak user, field `email` | Where the invitation goes. A changed email is marked unverified and a verification mail is sent |
 | `firstName`, `lastName` | Optional. Free text, at most 100. Blank or missing clears it | `POST` / `PUT /users` | Keycloak user, fields `firstName`, `lastName` | Display name |
 | `facilityScope` | Optional. Free text, at most 255, for example `Kigali`. Blank removes it | `POST` / `PUT /users` | Keycloak user attribute `facility_scope` | Facility or area the user works in. Carried in the token as the claim `facility_scope` |
-| `roleIds` | Required. A list of Keycloak role ids of existing console roles. `[]` means no roles | `POST /users`, `PUT /users/:id/roles` | Keycloak realm role mappings of the user | The console roles the user holds. Only the difference is applied |
+| `roleIds` | Required. A list of Keycloak role ids of existing console roles. `[]` means no roles | `POST /users`, `PUT /users/:id/roles` | The user's Keycloak role mappings (realm roles by default; see `JWT_ROLES_CLAIM_PATH`) | The console roles the user holds. Only the difference is applied |
 | `status` | `ACTIVE` or `INACTIVE` (exact upper case) | `PATCH /users/:id/status` | Keycloak user, field `enabled` | `ACTIVE` is `enabled: true`. `INACTIVE` is `enabled: false` and ends the user's sessions |
-| `name` | Required. `UPPER_SNAKE_CASE`, starting with a letter, at most 100. Examples `FACILITY_ADMIN`, `PROTOCOL_VIEWER` | `POST /roles` | Keycloak realm role, field `name` | The role's identity. Permanent. Also the `permission_name` of its gateway rules |
+| `name` | Required. `UPPER_SNAKE_CASE`, starting with a letter, at most 100. Examples `FACILITY_ADMIN`, `PROTOCOL_VIEWER` | `POST /roles` | Keycloak role, field `name` | The role's identity. Permanent. Also the `permission_name` of its gateway rules |
 | `displayName` | Required. Free text, at most 150 | `POST` / `PUT /roles` | Keycloak role attribute `cce_display_name` (also copied to the role's `description`) | What the consoles show |
 | `description` | Optional. Free text | `POST` / `PUT /roles` | Keycloak role attribute `cce_description` | Longer text for the role |
 | `menuKeys` | Any of the 10 keys from `GET /menus`: `dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`, `ingestion` (Insights), `admin-users`, `admin-roles`, `admin-protocols` (admin console). `[]` clears them | `PUT /roles/:id/menus` | Keycloak client roles `menu-<key>` inside the role (composites), on `cce-insights-ui` or `cce-admin-ui` | The menus users with this role see. They reach the token in `resource_access.<client>.roles` |
@@ -731,9 +748,9 @@ Set by the service, not sent by the caller:
 | Keycloak user | `cce_system` = `"true"` | A system account is read-only in the console |
 | Keycloak user | `cce_invite_sent_at`, `cce_reset_sent_at` (a timestamp, for example `2026-12-04T09:30:00Z`) | When the last invitation or reset email went out. Keycloak does not record it, and the Users list uses it for [`attention`](#attention) |
 
-
-**What the UI receives.** After sign-in, a user whose role `FACILITY_ADMIN` holds the menus `dashboard`, `facilities` and `admin-users`
-gets a token like this (only the relevant claims are shown):
+**What the UI receives.** After sign-in, a user whose role `FACILITY_ADMIN` holds the menus `dashboard`, `facilities` and
+`admin-users` gets a token like this (only the relevant claims are shown, with roles in the default location
+`realm_access.roles`):
 
 ```json
 {
@@ -759,7 +776,7 @@ Each UI reads only its own client's list. In the Insights UI, a token with no `m
 
 ---
 
-## Operational endpoints
+## Health and Swagger
 
 [Back to contents](#contents)
 
@@ -779,25 +796,6 @@ never makes `/health` itself fail, so a load balancer can still read it. It does
 Generated from the controllers by springdoc-openapi, outside the base path: `/swagger-ui.html` (UI) and `/v3/api-docs` (JSON).
 Both are open without a token. The spec defines no security scheme, so Swagger UI has no **Authorize** button; to call the API,
 use a client that sends a Bearer token.
-
----
-
-## Authorization
-
-[Back to contents](#contents)
-
-The service refuses what a role may not do, independent of the gateway. It uses the console roles **Keycloak holds for the
-caller**, read from Keycloak on every request by the token's `sub`, not the role claim inside the token. `JWT_ROLES_CLAIM_PATH`
-(default `realm_access.roles`) only says where the roles live in Keycloak: realm roles, or `resource_access.<client>.roles` for
-the client roles of one client. Any other value stops the service at startup.
-
-| Endpoints | Required | Otherwise |
-|---|---|---|
-| `/admin/v1/health`, Swagger | nothing | |
-| `/admin/v1/me` | a valid token whose user exists and is enabled in Keycloak (no role needed) | `401` / `403` |
-| every other `/admin/v1/**` path (users, roles, menus, permissions) | the same, plus the `SUPER_ADMIN` role | `401` / `403 FORBIDDEN` |
-
-A deactivation or role change therefore applies to this service from the caller's next request.
 
 ---
 
@@ -821,8 +819,9 @@ Not offered: delete, rebuild-index, action definitions. Full request and respons
 A role can use them only if it has the **Protocols** menu **and** gateway rules allowing the calls. `SUPER_ADMIN` gets the menu
 at startup and the rules from the seed migration V2 (`GET` and `POST /v1/protocol/protocol-definitions/**`). For any other
 role, a `SUPER_ADMIN` gives it the Protocols menu and adds three rules on the role's Permissions tab: `GET /admin/v1/me`, and
-`GET` and `POST /v1/protocol/protocol-definitions/**`. See [architecture-overview.md](architecture-overview.md) and
-[deployment-guide.md](deployment-guide.md).
+`GET` and `POST /v1/protocol/protocol-definitions/**`. See
+[architecture-overview.md §7](architecture-overview.md#7-protocol-management) and
+[deployment-guide.md](deployment-guide.md#protocol-management).
 
 **What comes back** (the UI decides by HTTP status first):
 
@@ -838,13 +837,12 @@ instead, with a different body:
 
 - **`403`** `{ error, message: "Access denied: Insufficient permissions", status }` when the role has no matching rule.
 - An **empty `403`** when the browser's `Origin` is not in the gateway's `ALLOWED_ORIGINS` (refused by CORS before any
-  permission check; see [deployment-guide.md](deployment-guide.md)).
-- **`500`** with no `message` (only `timestamp, path, status, error, requestId`) when the protocol service is **down**; the
-  gateway does not turn that into `502`/`503`. A request with no token is also a gateway `500` ("Invalid Authorization header").
+  permission check; see [deployment-guide.md](deployment-guide.md#protocol-management)).
+- A **`5xx`** when the protocol service is down.
 
 So the UI treats any `5xx` or network failure as "protocol service unavailable".
 
 Retiring sets the status to `RETIRED` **and deletes the protocol's trigger-index entries**, so it stops matching new events;
-existing enrollments are untouched. There is no un-retire.
+existing enrollments are untouched. A retired protocol stays retired.
 
-Who uploaded or retired a protocol is not recorded.
+The protocol service does not record who uploaded or retired a protocol.
