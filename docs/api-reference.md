@@ -268,7 +268,7 @@ After a successful send, a failure to stamp `cce_invite_sent_at` is only logged;
   `entity_id=<Keycloak account id>`, `after={keycloakId, username, email, reason}`), and the answer is
   `502 KEYCLOAK_ERROR`. If the delete fails too, the stray account remains and the audit row is how an admin finds it.
   A realm that never declared the `facility_scope` attribute (`scripts/setup-realm-attributes.py` not run) fails here whenever
-  a facility scope is sent. See [data-dictionary.md §4](data-dictionary.md#4-audit-actions).
+  a facility scope is sent. See [data-dictionary.md §4](data-dictionary.md#5-audit-actions).
 
 No email is sent in either `502` case, so nobody gets a link to an account that is not fully usable.
 
@@ -284,7 +284,7 @@ The endpoints below change Keycloak only, as an ordered list of steps (`Keycloak
 a step fails, the steps already applied are reversed (best effort) and the answer is `502 KEYCLOAK_ERROR`. The audit row
 is written only after every step has succeeded, so a failed action leaves no audit row. If a reversal fails too, Keycloak may
 differ from what was asked, so a `USER_SYNC_FAILED` row is written in its own transaction (see
-[data-dictionary.md §4](data-dictionary.md#4-audit-actions)). There is no automatic repair. See
+[data-dictionary.md §4](data-dictionary.md#5-audit-actions)). There is no automatic repair. See
 [flow-diagrams.md Flow 3](flow-diagrams.md#flow-3--role-assignment-diff).
 
 ### `GET /admin/v1/users/:id`

@@ -25,7 +25,7 @@ stack**: Keycloak, Postgres (`ccedb`), `cce-admin-service`, `gateway-service`, `
 
 ## What was and was not covered
 
-| Covered by the runner (API level) | Not covered — needs a user in a browser |
+| Covered by the runner (API level) | Not covered — needs a human tester in a browser |
 |---|---|
 | Every console endpoint behind S1–S9, with real Keycloak tokens | How the screens look and read (copy, spacing, icons, dimmed and locked states) |
 | Keycloak side effects (account, realm roles, disabled state) checked in Keycloak itself | The themed sign-in and sign-out redirects, the "Update password" screen |

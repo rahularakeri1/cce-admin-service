@@ -154,7 +154,7 @@ Flyway runs at startup and keeps its own history in `flyway_schema_history_admin
 - `admin_audit_log`: owned by this service.
 
 Users, roles and which menus a role sees all live in Keycloak. Details and the list of migrations:
-[data-dictionary.md](data-dictionary.md#5-migrations). V1 runs `CREATE EXTENSION IF NOT EXISTS pgcrypto`, so unless the
+[data-dictionary.md](data-dictionary.md#6-how-the-tables-are-created). V1 runs `CREATE EXTENSION IF NOT EXISTS pgcrypto`, so unless the
 extension already exists the database user needs the right to create it.
 
 ## First deploy to a new environment
