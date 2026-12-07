@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The ONLY class that inserts into admin_audit_log — no service class should call
- * AdminAuditLogRepository directly (see docs/architecture-overview.md §6).
+ * AdminAuditLogRepository directly (see docs/architecture-overview.md §9).
  */
 @Component
 public class AuditLogWriter {

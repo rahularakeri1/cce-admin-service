@@ -16,7 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * The startup step that makes SUPER_ADMIN a flagged system console role (docs/architecture-overview.md §9.14). Keycloak is
+ * The startup step that makes SUPER_ADMIN a flagged system console role (docs/architecture-overview.md §3.2). Keycloak is
  * the in-memory fake, reset before every test.
  */
 @SpringBootTest

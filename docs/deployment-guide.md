@@ -86,7 +86,7 @@ development only.
 
 If the two services disagree, a role assigned in the console is not the role the gateway checks, and users are refused at the
 gateway. Confirm `JWT_ISSUER` and `JWT_ROLES_CLAIM_PATH` against the gateway's configuration first when setting up a new
-environment. Background: [architecture-overview.md §9.2](architecture-overview.md#92-role-claim-path) (role claim path).
+environment. Background: [architecture-overview.md §10.4](architecture-overview.md#104-role-claim-path) (role claim path).
 
 ### Keycloak Admin API and invitation email
 

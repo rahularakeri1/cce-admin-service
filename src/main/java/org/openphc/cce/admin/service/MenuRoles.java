@@ -13,7 +13,7 @@ import org.openphc.cce.admin.config.KeycloakProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * Which pages a console role holds, read from and written to Keycloak (docs/architecture-overview.md §9.13): the role CONTAINS the
+ * Which pages a console role holds, read from and written to Keycloak (docs/architecture-overview.md §3.3): the role CONTAINS the
  * {@code menu-<key>} client roles of its pages. Works in menu keys ({@link MenuCatalog}); the Keycloak names stay in here.
  */
 @Component

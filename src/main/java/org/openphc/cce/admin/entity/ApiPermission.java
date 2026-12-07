@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 /**
  * Mirrors gateway-service's existing entity field-for-field. This service never creates or
  * alters this table's DDL — it already exists, owned by gateway-service. BIGSERIAL id is the one
- * deliberate exception among the seven tables (see docs/architecture-overview.md §9.1).
+ * deliberate exception among the seven tables (see docs/architecture-overview.md §10.3).
  */
 @Entity
 @Table(name = "api_permissions")
