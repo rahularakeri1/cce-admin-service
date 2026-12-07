@@ -4,7 +4,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
- * A console role (docs/architecture-overview.md §9.14). Not a database row any more: it is a Keycloak role flagged with the
+ * A console role (docs/architecture-overview.md §3.2). Not a database row any more: it is a Keycloak role flagged with the
  * attribute {@code cce_console_role}; {@link org.openphc.cce.admin.service.RoleDirectory} reads and writes it. The name is
  * immutable and is also {@code api_permissions.permission_name}; the id is the Keycloak role id.
  */

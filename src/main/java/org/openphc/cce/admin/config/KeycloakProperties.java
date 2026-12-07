@@ -23,7 +23,7 @@ public record KeycloakProperties(
     return adminClientSecret != null && !adminClientSecret.isBlank();
   }
 
-  /** The Keycloak client whose {@code menu-*} roles are a console's pages (docs/architecture-overview.md §9.13). */
+  /** The Keycloak client whose {@code menu-*} roles are a console's pages (docs/architecture-overview.md §3.3). */
   public String menuClientId(String console) {
     return "ADMIN".equals(console) ? adminMenuClientId : insightsMenuClientId;
   }

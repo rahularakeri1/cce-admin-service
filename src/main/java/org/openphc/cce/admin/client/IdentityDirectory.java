@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Reads who a signed-in person is from the identity provider, on every request (docs/architecture-overview.md §9.12):
+ * Reads who a signed-in person is from the identity provider, on every request (docs/architecture-overview.md §3.1):
  * their Keycloak id, whether they are enabled, and the roles they hold in the configured role pocket. Keycloak is the
  * source of truth for these; an interface so integration tests can answer without a real Keycloak.
  */

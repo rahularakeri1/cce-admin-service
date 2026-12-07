@@ -13,7 +13,7 @@ To see where each field is stored in Keycloak, and what it means, go to
 
 Every endpoint except `GET /health` needs a Bearer JWT. In a deployed environment a request has already passed
 `gateway-service`'s permission check; this service validates the JWT again on its own and applies its own role check (see
-[Authorization](#authorization) and [architecture-overview.md §5](architecture-overview.md#5-request-lifecycle-authenticated-endpoints)).
+[Authorization](#authorization) and [architecture-overview.md §4](architecture-overview.md#4-how-a-request-is-handled)).
 
 Keycloak is the only store of users, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`); see [data-dictionary.md](data-dictionary.md) for their columns.
@@ -93,7 +93,7 @@ Error:
 | 409 | `USER_NOT_ACTIVE` | Password reset for a deactivated user |
 | 409 | `ADMIN_MENU_REQUIRED` / `SUPER_ADMIN_MENU_REQUIRED` / `ADMIN_MENU_SUPER_ADMIN_ONLY` | A role's menu set breaks the menu rules; see `PUT /roles/:id/menus` under [Roles](#roles) |
 | 500 | `INTERNAL_ERROR` | Any other unexpected error |
-| 502 | `KEYCLOAK_ERROR` | A Keycloak call failed, including reading the signed-in user. Changes already made in Keycloak are reversed where possible; see [architecture-overview.md §7](architecture-overview.md#7-consistency-model) |
+| 502 | `KEYCLOAK_ERROR` | A Keycloak call failed, including reading the signed-in user. Changes already made in Keycloak are reversed where possible; see [architecture-overview.md §6](architecture-overview.md#6-when-a-change-fails-half-way) |
 
 One exception handler (`GlobalExceptionHandler`) maps each domain exception to exactly one code above.
 
@@ -113,7 +113,7 @@ The caller's own profile. Any signed-in user who is enabled in Keycloak may call
 
 - `id` is the caller's Keycloak user id.
 - `roles` is a list of role **names**: the console roles (flagged `cce_console_role` in Keycloak, see
-  [architecture-overview.md §9.14](architecture-overview.md#914-roles-live-in-keycloak)) that Keycloak holds for the caller. It is not the raw JWT claim, which
+  [architecture-overview.md §3.2](architecture-overview.md#32-roles)) that Keycloak holds for the caller. It is not the raw JWT claim, which
   also carries Keycloak's own roles (`default-roles-cce`, `offline_access`, `uma_authorization`).
 - `facilityScope` comes from the token's `facility_scope` claim (the Keycloak user attribute `facility_scope`, mapped into the
   token by the realm's `cce-profile` scope). It is `null` when the token has no such claim.
@@ -262,7 +262,7 @@ After a successful send, a failure to stamp `cce_invite_sent_at` is only logged;
 - **Keycloak refuses the account as a duplicate:** nothing was created; `409 USERNAME_IN_USE` / `EMAIL_IN_USE`.
 - **Keycloak fails while creating the account:** `502 KEYCLOAK_ERROR`, no audit row. After an ambiguous failure such as a
   timeout, Keycloak may have created the account anyway. It then shows in the Users list, where an admin can use or remove
-  it (see [architecture-overview.md §7](architecture-overview.md#7-consistency-model)).
+  it (see [architecture-overview.md §6](architecture-overview.md#6-when-a-change-fails-half-way)).
 - **The account exists, but setting its attribute or assigning its roles fails:** the account is deleted again, a
   `USER_PROVISIONING_FAILED` audit row is written in its own transaction (`entity_type='USER'`,
   `entity_id=<Keycloak account id>`, `after={keycloakId, username, email, reason}`), and the answer is
@@ -449,7 +449,7 @@ A system account that was disabled outside the console is restored by re-running
 | `GET` / `PUT` | `/:id/menus` | Read / replace the role's menu set |
 | `GET` / `PUT` | `/:id/permissions` | Read / replace the role's gateway rules |
 
-Roles live in Keycloak; there is no roles table (see [architecture-overview.md §9.14](architecture-overview.md#914-roles-live-in-keycloak)).
+Roles live in Keycloak; there is no roles table (see [architecture-overview.md §3.2](architecture-overview.md#32-roles)).
 
 - A **console role** is a Keycloak role, in the location `JWT_ROLES_CLAIM_PATH` names (realm roles, or the client roles of one
   client), that carries the attribute `cce_console_role=true`. Keycloak's own roles and roles made by hand have no such flag
@@ -532,7 +532,7 @@ Only that one Keycloak role is ever deleted.
 
 ### `GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`
 
-A role's menus are kept in Keycloak (see [architecture-overview.md §9.13](architecture-overview.md#913-menus-come-from-the-login-token)). Each menu is a client role
+A role's menus are kept in Keycloak (see [architecture-overview.md §3.3](architecture-overview.md#33-menus)). Each menu is a client role
 `menu-<key>` on its console's client (`cce-insights-ui` for Insights menus, `cce-admin-ui` for the admin tabs; set by
 `KEYCLOAK_INSIGHTS_MENU_CLIENT_ID` and `KEYCLOAK_ADMIN_MENU_CLIENT_ID`). The role **contains** the menu role of each of its menus (a
 composite role), so Keycloak puts them in the login token of everyone who holds the role.

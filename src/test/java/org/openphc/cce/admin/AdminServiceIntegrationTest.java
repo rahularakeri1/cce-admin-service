@@ -21,7 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * Runs against the real local database (deploy-scripts/local) — no mocking of the database, per this
- * service's own testability convention (docs/architecture-overview.md §8). People and roles in Keycloak are
+ * service's own testability convention (docs/architecture-overview.md §9). People and roles in Keycloak are
  * the in-memory test fake (testsupport/FakeRealm).
  */
 @SpringBootTest

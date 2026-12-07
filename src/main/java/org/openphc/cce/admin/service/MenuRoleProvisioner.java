@@ -9,7 +9,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
- * At startup, keeps the menus in Keycloak complete (docs/architecture-overview.md §9.13), best effort — a failure is logged and the
+ * At startup, keeps the menus in Keycloak complete (docs/architecture-overview.md §3.3), best effort — a failure is logged and the
  * next start tries again:
  *
  * <ol>

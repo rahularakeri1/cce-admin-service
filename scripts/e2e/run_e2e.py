@@ -144,7 +144,7 @@ class Keycloak:
 kc = Keycloak()
 
 
-# The pages, fixed in code like the consoles' own lists (docs/architecture-overview.md §9.13): key -> (console, label), in sidebar order.
+# The pages, fixed in code like the consoles' own lists (docs/architecture-overview.md §3.3): key -> (console, label), in sidebar order.
 MENU_LABELS = [("dashboard", "INSIGHTS", "Dashboard"), ("facilities", "INSIGHTS", "Facilities"), ("compliance", "INSIGHTS", "Compliance"),
                ("deviations", "INSIGHTS", "Deviations"), ("patients", "INSIGHTS", "Patients"), ("events", "INSIGHTS", "Events"),
                ("ingestion", "INSIGHTS", "Ingestion"), ("admin-users", "ADMIN", "Users"), ("admin-roles", "ADMIN", "Roles"),

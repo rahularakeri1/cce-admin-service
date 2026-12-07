@@ -18,7 +18,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * GET /me. The caller and their roles are people in the in-memory Keycloak fake, reset before every test. (Menus are not asked
- * of this service any more — they are in the login token; docs/architecture-overview.md §9.13.)
+ * of this service any more — they are in the login token; docs/architecture-overview.md §3.3.)
  */
 @SpringBootTest
 @AutoConfigureMockMvc

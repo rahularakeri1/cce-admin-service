@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Provisions the FIRST SUPER_ADMIN for an environment. Idempotent — safe to re-run. Works only against Keycloak: since
-# improve/keycloak-users people and their roles live there and nowhere else (docs/architecture-overview.md §9.12), so there is no database step.
+# improve/keycloak-users people and their roles live there and nowhere else (docs/architecture-overview.md §3.1), so there is no database step.
 #
 #   1. Ensures the Keycloak role SUPER_ADMIN exists, in the pocket JWT_ROLES_CLAIM_PATH names (realm roles, or client roles on the
 #      client in resource_access.<client>.roles), flagged as a console role + system role (attributes cce_console_role=true and
 #      cce_system=true — the console's roles ARE flagged Keycloak roles, there is no roles table). It is the chicken-and-egg case in
-#      architecture-overview.md §9.4: the first admin must exist before the console can run. A SUPER_ADMIN that already exists
+#      architecture-overview.md §8: the first admin must exist before the console can run. A SUPER_ADMIN that already exists
 #      without the flags is flagged by the admin service itself at its next start.
 #   2. Assigns that role to an EXISTING Keycloak user (create the user in Keycloak first).
 #   3. Marks that user a SYSTEM account (Keycloak attribute cce_system=true) — read-only in the console, so no other admin can

@@ -70,7 +70,7 @@ public interface KeycloakGateway {
   /** Sends ONE email carrying all the given required actions, valid for {@code lifespanSeconds}. */
   void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds);
 
-  // Menus (docs/architecture-overview.md §9.13): a page is a client role on its console's client; a console role (in the configured
+  // Menus (docs/architecture-overview.md §3.3): a page is a client role on its console's client; a console role (in the configured
   // pocket) CONTAINS the menu roles it may see, so Keycloak adds them to the token by itself.
 
   /** Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). */
