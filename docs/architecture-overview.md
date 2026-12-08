@@ -349,7 +349,6 @@ config/       Spring configuration
 (`FakeRealm`, `FakeKeycloak`, `FakeIdentityDirectory`) in which users, roles and attributes really change, every call
 is recorded, and any call can be made to fail. No test needs a running Keycloak. Point `DATABASE_URL` at a database of
 their own, because Flyway migrates whatever database the tests use ([developer-setup.md](developer-setup.md)).
-`scripts/e2e/run_e2e.py` exercises the real Keycloak and gateway end to end.
 
 ---
 
@@ -361,7 +360,7 @@ A role's menus and its permissions are never derived from each other.
 
 - **Menus** are a soft control: they decide what a console shows. A mistake shows a link whose calls still fail.
 - **Permissions** are a hard control: they decide what the gateway lets through. A mistake blocks a user's work or
-  opens an API nobody meant to open.
+  opens an API no admin meant to open.
 
 Deriving one from the other ("the Compliance menu implies the Compliance APIs") would make a display mistake and a
 security mistake the same edit. Both are set on the same Role detail screen (Menus tab, Permissions tab) so neither is

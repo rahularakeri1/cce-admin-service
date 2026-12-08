@@ -13,9 +13,9 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * An in-memory Keycloak for the integration tests: the people (account, enabled, attributes, roles) and which roles exist. The
- * identity directory and the gateway fakes sit on top of it, so a test sets people up here and the service sees them exactly as
- * it would see Keycloak. (The real Keycloak path is covered by the end-to-end runner.)
+ * An in-memory Keycloak for the integration tests: the users (account, enabled, attributes, roles) and which roles exist. The
+ * identity directory and the gateway fakes sit on top of it, so a test sets users up here and the service sees them exactly as
+ * it would see Keycloak.
  */
 @Component
 public class FakeRealm {
