@@ -153,8 +153,9 @@ A role or menu change reaches a user at their next token renewal or sign-in. How
 consoles renew the token when their browser tab regains focus, at most every 30 seconds. Which menus a role holds is set with
 `PUT /roles/:id/menus`.
 
-A role needs the gateway rule `GET /admin/v1/me` only if its console calls `/me` (the admin console does). Insights needs no
-rule of this service for its sidebar.
+Neither console calls `/me`. Both show the signed-in username from the token's `preferred_username`, and the admin console
+uses the token's `sub` to know which user is the caller. So a role needs no gateway rule of this service just to open a
+console; it needs `GET /admin/v1/me` only for a client that calls `/me`.
 
 ---
 
@@ -818,7 +819,7 @@ Not offered: delete, rebuild-index, action definitions. Full request and respons
 
 A role can use them only if it has the **Protocols** menu **and** gateway rules allowing the calls. `SUPER_ADMIN` gets the menu
 at startup and the rules from the seed migration V2 (`GET` and `POST /v1/protocol/protocol-definitions/**`). For any other
-role, a `SUPER_ADMIN` gives it the Protocols menu and adds three rules on the role's Permissions tab: `GET /admin/v1/me`, and
+role, a `SUPER_ADMIN` gives it the Protocols menu and adds two rules on the role's Permissions tab:
 `GET` and `POST /v1/protocol/protocol-definitions/**`. See
 [architecture-overview.md §7](architecture-overview.md#7-protocol-management) and
 [deployment-guide.md](deployment-guide.md#protocol-management).

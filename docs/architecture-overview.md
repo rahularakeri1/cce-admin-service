@@ -268,8 +268,7 @@ Loading or retiring a protocol definition changes clinical matching, so only cho
 - **Any other role** can be made a protocol manager by a `SUPER_ADMIN`:
   1. Create the role.
   2. On its **Menus** tab, tick **Protocols**.
-  3. On its **Permissions** tab, add `GET /admin/v1/me` (the console's profile call), and `GET` and
-     `POST /v1/protocol/protocol-definitions/**` (retire is a `POST`).
+  3. On its **Permissions** tab, add `GET` and `POST /v1/protocol/protocol-definitions/**` (retire is a `POST`).
   4. Give the role to users.
 
 A role with the tab but without the rules sees the tab and gets "your role isn't allowed"; a role with the rules but
@@ -317,7 +316,8 @@ Locally, `cce-protocol-service` runs on port 8091, and `scripts/run-gateway-loca
    account and marks it a system account, so no other admin can lock it out. It talks only to Keycloak, is safe to
    re-run, and is also the recovery tool. No named admin is ever put in a migration.
 
-Every other role that should open the admin console needs its own `GET /admin/v1/me` rule ([§7](#7-protocol-management)).
+Any other role opens the admin console with no gateway rule of its own: the sidebar and header come from the login token.
+It needs rules only for the calls behind its tabs ([§7](#7-protocol-management)).
 
 **Database.** The service uses database `ccedb`, schema `public`, shared with the other CCE services
 ([§10.3](#103-one-shared-database)). Flyway creates `admin_audit_log` and adds `SUPER_ADMIN`'s rules at startup.
