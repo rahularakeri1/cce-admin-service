@@ -66,7 +66,7 @@ development only.
 |---|---|---|
 | `DATABASE_URL` | `jdbc:postgresql://localhost:5432/ccedb` | The shared `ccedb` database (see [Database](#database)) |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `cce_user` / `cce_pass` | Local defaults; always set real values in a shared environment |
-| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so every migration runs on a schema that already holds other services' tables |
+| `CCE_FLYWAY_BASELINE_VERSION` | `0` | Leave at `0`. Flyway baselines below V1, so V1 and V2 both run on a schema that already holds other services' tables |
 
 ### Tokens (must match gateway-service)
 
@@ -159,7 +159,7 @@ There is no UI path to create the first admin, so the order matters:
 
 1. **Prepare the realm**: [Keycloak realm setup](#keycloak-realm-setup-once-per-environment) above, and `JWT_ROLES_CLAIM_PATH`
    set the same here and on gateway-service.
-2. **Start the service.** Flyway runs V1 to V3. They create `admin_audit_log` and seed the `api_permissions` rows `SUPER_ADMIN`
+2. **Start the service.** Flyway runs V1 and V2. They create `admin_audit_log` and seed the `api_permissions` rows `SUPER_ADMIN`
    needs (`/admin/v1/**` and the protocol calls). At startup the service also
    makes sure `SUPER_ADMIN` exists in Keycloak as a system console role, creates the 10 menu roles `menu-<key>` and gives
    `SUPER_ADMIN` every menu. Both steps are best effort: a failure is logged and retried at the next start.
@@ -177,7 +177,7 @@ There is no UI path to create the first admin, so the order matters:
 
 Only needed for a database where an earlier release of this service already ran. A new environment can skip it.
 
-Earlier releases shipped eleven migrations (`V1` to `V11`). They were replaced by the current files, which create the same
+Earlier releases shipped eleven migrations (`V1` to `V11`). They were replaced by the two current files, which create the same
 end state. Flyway refuses to start the service on a database whose history still lists the old eleven (their checksums no longer
 match), so nothing changes by accident. To move such a database over:
 
@@ -187,5 +187,8 @@ match), so nothing changes by accident. To move such a database over:
    from tables into Keycloak, and skipping them loses that data.
 2. **Back up the database.**
 3. **Drop the history table:** `DROP TABLE flyway_schema_history_admin;`. No other table is touched.
-4. **Start the current version.** Flyway baselines at `0` and runs `V1` to `V3`. `V1` and `V2` find everything in place and
-   change nothing; `V3` removes the rules for the endpoints that no longer exist.
+4. **Start the current version.** Flyway baselines at `0` and runs `V1` and `V2`. Both find everything in place and change nothing.
+
+5. **Remove the rules for endpoints that no longer exist.** Older releases seeded `SUPER_ADMIN` rules for
+   `GET /admin/v1/me` and `GET /admin/v1/me/menus`, and an admin may have added `GET /admin/v1/me` to other roles:
+   `DELETE FROM api_permissions WHERE http_method = 'GET' AND uri_pattern IN ('/admin/v1/me', '/admin/v1/me/menus');`
