@@ -10,8 +10,8 @@ System-wide context (why the services are split, how they coordinate) is in the 
 `CCE_Admin_Module_PRD.pdf` (29 Oct 2026); where this service differs from them, [§10.5](#105-differences-from-the-prd)
 says so and why.
 
-**At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 18 operations over 11 paths (users 7,
-roles 9, and `/menus`, `/health`).
+**At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 17 operations over 10 paths (users 7,
+roles 9, and `/health`).
 
 Related: [api-reference.md](api-reference.md) (every endpoint), [data-dictionary.md](data-dictionary.md) (the two
 database tables), [flow-diagrams.md](flow-diagrams.md) (step-by-step flows), [deployment-guide.md](deployment-guide.md).
@@ -115,7 +115,9 @@ but their names count as taken.
 ### 3.3 Menus
 
 The list of menus is fixed in code (`MenuCatalog`: 10 menus, 7 for Insights and 3 admin tabs, each with key, label,
-path, icon and order). `GET /menus` serves it read-only, and each console keeps its own copy of labels, icons and order.
+path, icon and order). No endpoint serves it: each console keeps its own copy, the admin console all 10 (for a role's Menus
+tab) and Insights its 7. Adding or renaming a menu changes `MenuCatalog` and the console copies in the same release
+([api-reference.md](api-reference.md#menu-keys)).
 
 - **A menu is a Keycloak client role** named `menu-<key>`, on its console's client (`cce-insights-ui` or
   `cce-admin-ui`).
@@ -399,6 +401,9 @@ own role definitions. This service differs on purpose:
 - The gateway's role sync is not used: it would delete every Keycloak role that has no `api_permissions` rows,
   including roles made in the console.
 - Protocol management access ([§7](#7-protocol-management)) is an addition to the PRD's scope.
+- There is no `GET /me`, `GET /me/menus` or `GET /menus`. Each console reads the signed-in user (`preferred_username`,
+  `sub`) and their menus from the login token, and keeps the list of menus in its own code
+  ([§3.3](#33-menus)). The consoles make fewer calls and their sidebar and header work when this service is down.
 
 Reason: the CCE Rwanda UAT and production deployment uses client roles on `gateway-service` with the sync switched off,
 and a second copy of users drifts. The PRD's intent is kept: one identifier across systems, access managed from the
