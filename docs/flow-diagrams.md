@@ -167,7 +167,7 @@ sequenceDiagram
     KC->>KC: caller's roles → the menu roles menu-key they contain
     KC-->>UI: access token (resource_access.client.roles = menu-…)
     UI->>UI: menu keys from the token + fixed label/icon/order list in code
-    UI->>UI: draw the sidebar; a menu without its key is not drawn and its screen redirects
+    UI->>UI: draw the sidebar. A menu without its key is not drawn, and its screen redirects
     Note over UI,AS: no call to the admin service for menus
 
     Admin->>AS: PUT /admin/v1/roles/:id/menus
