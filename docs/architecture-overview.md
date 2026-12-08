@@ -10,8 +10,8 @@ System-wide context (why the services are split, how they coordinate) is in the 
 `CCE_Admin_Module_PRD.pdf` (29 Oct 2026); where this service differs from them, [§10.5](#105-differences-from-the-prd)
 says so and why.
 
-**At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 19 operations over 12 paths (users 7,
-roles 9, and `/me`, `/menus`, `/health`).
+**At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 18 operations over 11 paths (users 7,
+roles 9, and `/menus`, `/health`).
 
 Related: [api-reference.md](api-reference.md) (every endpoint), [data-dictionary.md](data-dictionary.md) (the two
 database tables), [flow-diagrams.md](flow-diagrams.md) (step-by-step flows), [deployment-guide.md](deployment-guide.md).
@@ -185,8 +185,7 @@ sequenceDiagram
 | Endpoints | Required |
 |---|---|
 | `/admin/v1/health`, Swagger (`/swagger-ui/**`, `/v3/api-docs/**`) | nothing |
-| `/admin/v1/me` | any signed-in user who exists and is enabled in Keycloak |
-| everything else under `/admin/v1/**` | `SUPER_ADMIN` |
+| everything else under `/admin/v1/**` | a signed-in user who exists and is enabled in Keycloak, with `SUPER_ADMIN` |
 
 The service checks the token and the caller's roles itself, even though the gateway already did:
 
@@ -308,7 +307,7 @@ Locally, `cce-protocol-service` runs on port 8091, and `scripts/run-gateway-loca
 
 **The first `SUPER_ADMIN`.** It cannot be created through the console it unlocks, so it is set up in three parts:
 
-1. The migration `V2__seed_super_admin_permissions.sql` adds `SUPER_ADMIN`'s gateway rules: `GET /admin/v1/me`, every
+1. The migration `V2__seed_super_admin_permissions.sql` adds `SUPER_ADMIN`'s gateway rules: every
    method on `/admin/v1/**`, and `GET`/`POST /v1/protocol/protocol-definitions/**`.
 2. At startup, `RoleBootstrap` makes sure the `SUPER_ADMIN` role exists in Keycloak as a system role, and
    `MenuRoleProvisioner` gives it every menu.
@@ -336,7 +335,7 @@ controller/   HTTP only: request and response shapes, status codes
 service/      business rules and transactions
 repository/   database access (api_permissions, admin_audit_log)
 entity/       the two tables, plus Role (a plain class: roles live in Keycloak)
-security/     token checks and the current user
+security/     token checks and reading the caller from Keycloak
 client/       every call to Keycloak
 audit/        the only code that writes admin_audit_log
 config/       Spring configuration

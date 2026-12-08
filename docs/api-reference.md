@@ -6,7 +6,7 @@ This document is the contract of the service: every endpoint, its fields, its ru
 behind each rule. The generated Swagger UI (see [Health and Swagger](#health-and-swagger)) shows the same endpoints as a
 live, explorable spec.
 
-The service has 19 operations over 12 paths: 7 on users, 9 on roles, plus `GET /me`, `GET /menus` and `GET /health`.
+The service has 18 operations over 11 paths: 7 on users, 9 on roles, plus `GET /menus` and `GET /health`.
 
 Keycloak is the only store of users, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`). See [data-dictionary.md](data-dictionary.md) for their columns, and
@@ -17,9 +17,7 @@ Keycloak is the only store of users, roles and menus. The service's database hol
 - [Who can call what](#who-can-call-what)
 - [Response envelope](#response-envelope)
 - [Error codes](#error-codes)
-- [Current user](#current-user)
-  - [`GET /me`](#get-me)
-  - [Menus are in the login token](#menus-are-in-the-login-token)
+- [Menus are in the login token](#menus-are-in-the-login-token)
 - [Users](#users)
   - [`GET /admin/v1/users`](#get-adminv1users)
   - [`POST /admin/v1/users`](#post-adminv1users)
@@ -56,12 +54,12 @@ JWT again on its own and applies its own role check, so it never relies on the g
 | Endpoints | Required | Otherwise |
 |---|---|---|
 | `/admin/v1/health`, Swagger | nothing | |
-| `/admin/v1/me` | a valid token whose user exists and is enabled in Keycloak (no role needed) | `401` / `403` |
-| every other `/admin/v1/**` path (users, roles, menus, permissions) | the same, plus the `SUPER_ADMIN` role | `401` / `403 FORBIDDEN` |
+| every other `/admin/v1/**` path (users, roles, menus, permissions) | a valid token whose user exists and is enabled in Keycloak, and the `SUPER_ADMIN` role | `401` / `403 FORBIDDEN` |
 
 The role check uses the console roles **Keycloak holds for the caller**, read from Keycloak on every request by the token's
 `sub`, not the role claim inside the token. So a deactivation or a role change applies to this service from the caller's next
-request.
+request. A token whose subject is no Keycloak user, or whose user is disabled, gets `403` before any endpoint runs. If Keycloak
+cannot be read, the answer is `502 KEYCLOAK_ERROR`.
 
 `JWT_ROLES_CLAIM_PATH` (default `realm_access.roles`) says where the roles live in Keycloak: realm roles, or
 `resource_access.<client>.roles` for the client roles of one client. Any other value stops the service at startup.
@@ -114,48 +112,25 @@ One exception handler (`GlobalExceptionHandler`) maps each domain exception to e
 
 ---
 
-## Current user
+## Menus are in the login token
 
 [Back to contents](#contents)
 
-### `GET /me`
+This service has no "me" endpoint. Each console reads what it needs about the signed-in user from the login token:
 
-The caller's own profile. Any signed-in user who is enabled in Keycloak may call it; no role is needed.
+- the username from `preferred_username`, shown in the header;
+- the user's Keycloak id from `sub` (the admin console compares it with a user's id to hide Deactivate on the user's own
+  account);
+- the menus: Keycloak puts the menu roles `menu-<key>` that the user's console roles contain into
+  `resource_access.<client>.roles` (`cce-insights-ui` for Insights menus, `cce-admin-ui` for the admin console's tabs).
 
-```json
-{ "data": { "id": "...", "username": "...", "roles": ["FACILITY_ADMIN"], "facilityScope": "..." } }
-```
-
-- `id` is the caller's Keycloak user id.
-- `roles` is a list of role **names**: the console roles (flagged `cce_console_role` in Keycloak, see
-  [architecture-overview.md §3.2](architecture-overview.md#32-roles)) that Keycloak holds for the caller. It is not the raw
-  JWT claim, which also carries Keycloak's own roles (`default-roles-cce`, `offline_access`, `uma_authorization`).
-- `facilityScope` comes from the token's `facility_scope` claim (the Keycloak user attribute `facility_scope`, mapped into the
-  token by the realm's `cce-profile` scope). It is `null` when the token has no such claim.
-
-The service looks the caller up in Keycloak by the token's `sub` on every request. A token whose subject is no Keycloak user,
-or whose user is disabled, gets `403` before any endpoint runs. If Keycloak cannot be read, the answer is
-`502 KEYCLOAK_ERROR`. A user with no console role is not refused here: `/me` answers `200` with `roles: []`. Only the
-management endpoints refuse them.
-
-The service records no logins (Keycloak owns sign-ins), so there is no `lastLoginAt`. The Users list shows a
-"needs attention" state instead; see [`attention`](#attention).
-
-### Menus are in the login token
-
-This service has no "my menus" endpoint. Each console draws its sidebar from the user's login token: Keycloak puts the menu
-roles `menu-<key>` that the user's console roles contain into `resource_access.<client>.roles` (`cce-insights-ui` for
-Insights menus, `cce-admin-ui` for the admin console's tabs). Each console keeps its own fixed list of label, icon, path and
-order per key, the same list `GET /menus` returns. So a sidebar still works when this service is down, and it never disagrees
-with what the gateway lets the user call.
+Each console keeps its own fixed list of label, icon, path and order per key, the same list `GET /menus` returns. So a sidebar
+and header still work when this service is down, and the sidebar never disagrees with what the gateway lets the user call. A
+role needs no gateway rule of this service to open a console; it needs rules only for the calls behind its tabs.
 
 A role or menu change reaches a user at their next token renewal or sign-in. How long a token lives is a realm setting; both
 consoles renew the token when their browser tab regains focus, at most every 30 seconds. Which menus a role holds is set with
 `PUT /roles/:id/menus`.
-
-Neither console calls `/me`. Both show the signed-in username from the token's `preferred_username`, and the admin console
-uses the token's `sub` to know which user is the caller. So a role needs no gateway rule of this service just to open a
-console; it needs `GET /admin/v1/me` only for a client that calls `/me`.
 
 ---
 
@@ -418,7 +393,8 @@ set; for other users it is on their detail page.
 ### `attention`
 
 `attention` tells the console that a user may need a resend. It is `null` when nothing needs attention, and always `null` for a
-disabled user. It is worked out from Keycloak:
+disabled user. The service records no logins (Keycloak owns sign-ins), so there is no `lastLoginAt`; `attention` is what the
+Users list shows instead. It is worked out from Keycloak:
 
 | Value | Meaning |
 |---|---|
@@ -690,7 +666,7 @@ within its console.
 | `admin-protocols` | ADMIN | Protocols | `/protocols` |
 
 Any key not in this table is `404 MENU_NOT_FOUND` in `PUT /roles/:id/menus`. The admin console reads the labels from
-`GET /menus`. Like everything under `/admin/v1` except `/me` and `/health`, it needs `SUPER_ADMIN`.
+`GET /menus`. Like everything under `/admin/v1` except `/health`, it needs `SUPER_ADMIN`.
 
 ---
 
