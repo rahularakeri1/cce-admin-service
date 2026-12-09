@@ -1,5 +1,5 @@
 server:
-  port: 8085
+  port: ${SERVER_PORT:8085}
 
 spring:
   application:
@@ -55,6 +55,21 @@ keycloak:
   # (resource_access.<client>.roles), so it must match the console's VITE_MENU_ROLES_CLIENT.
   insights-menu-client-id: ${KEYCLOAK_INSIGHTS_MENU_CLIENT_ID:cce-insights-ui}
   admin-menu-client-id: ${KEYCLOAK_ADMIN_MENU_CLIENT_ID:cce-admin-ui}
+
+# Monitoring, the same as cce-protocol-service and cce-matcher-service (docs/deployment-guide.md, Monitoring).
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: cce-admin-service
 
 logging:
   level:
