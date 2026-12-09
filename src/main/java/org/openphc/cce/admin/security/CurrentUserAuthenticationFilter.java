@@ -19,10 +19,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Resolves the JWT's email claim to a local user, enforces ACTIVE status (B-12) and loads that user's
- * database roles into {@link CurrentUser} (see {@link SuperAdminAuthorizationManager}). Simplified
- * from the PRD's sub/keycloak_id join — see docs/data-dictionary.md §1.1 for the accepted
- * trade-off. Runs after Spring Security has already authenticated the JWT itself.
+ * Reads the caller from Keycloak by the token's subject on every request: the user, whether they are enabled, and the
+ * console roles they hold. A missing or disabled user is refused; the result is stored as the {@link CurrentUser} for
+ * {@link SuperAdminAuthorizationManager}. Runs after Spring Security has already checked the JWT itself
+ * (docs/architecture-overview.md §4).
  */
 @Component
 public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
