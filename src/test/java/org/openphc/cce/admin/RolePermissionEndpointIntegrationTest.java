@@ -30,9 +30,9 @@ import org.openphc.cce.admin.service.RoleDirectory;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
@@ -47,7 +47,7 @@ class RolePermissionEndpointIntegrationTest {
   @Autowired private ApiPermissionRepository permissionRepository;
   @Autowired private FakeRealm realm;
   @Autowired private AdminAuditLogRepository auditLogRepository;
-  @SpyBean private KeycloakGateway keycloak; // the in-memory fake, watched: tests count calls and make some of them fail
+  @MockitoSpyBean private KeycloakGateway keycloak; // the in-memory fake, watched: tests count calls and make some of them fail
 
   private FakeRealm.Person actor;
   private final List<String> roleNames = new java.util.ArrayList<>();

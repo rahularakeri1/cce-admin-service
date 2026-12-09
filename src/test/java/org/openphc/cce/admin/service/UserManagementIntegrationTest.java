@@ -26,9 +26,9 @@ import org.openphc.cce.admin.testsupport.FakeKeycloak;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
@@ -46,7 +46,7 @@ class UserManagementIntegrationTest {
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @Autowired private FakeRealm realm;
   @Autowired private FakeKeycloak keycloak;
-  @SpyBean private AdminLockoutGuard lockoutGuard;
+  @MockitoSpyBean private AdminLockoutGuard lockoutGuard;
 
   private TestAccounts accounts;
   private FakeRealm.Person actor;

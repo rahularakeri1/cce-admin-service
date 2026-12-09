@@ -1,6 +1,6 @@
 package org.openphc.cce.admin.audit;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
 import org.openphc.cce.admin.security.CurrentUser;
 import org.openphc.cce.admin.security.CurrentUserProvider;
@@ -79,8 +79,8 @@ public class AuditLogWriter {
         .ifPresent(
             row -> {
               try {
-                com.fasterxml.jackson.databind.node.ObjectNode after =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(row.getAfter());
+                tools.jackson.databind.node.ObjectNode after =
+                    (tools.jackson.databind.node.ObjectNode) objectMapper.readTree(row.getAfter());
                 after.put("inviteEmailSent", false);
                 row.setAfter(objectMapper.writeValueAsString(after));
                 repository.save(row);
