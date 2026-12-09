@@ -367,6 +367,18 @@ class UserManagementIntegrationTest {
   }
 
   @Test
+  void changingRolesRewritesTheUsersMenuCopy() throws Exception {
+    realm.role(roles.get(0).getName()).values.put("cce_menus", List.of("dashboard"));
+    realm.role(roles.get(1).getName()).values.put("cce_menus", List.of("events"));
+    give(target, roles.get(0));
+    target.values.put(UserMenuSync.ATTR_INSIGHTS_MENUS, List.of("dashboard"));
+
+    callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isOk());
+
+    assertThat(target.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("events");
+  }
+
+  @Test
   void anEmptySetClearsAllRoles() throws Exception {
     give(target, roles.get(0), roles.get(1));
 

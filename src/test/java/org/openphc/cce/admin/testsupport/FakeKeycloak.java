@@ -118,39 +118,16 @@ public class FakeKeycloak implements KeycloakGateway {
   }
 
   @Override
-  public void ensureClientRole(String clientId, String roleName, String description) {
-    enter("ensureClientRole", clientId + "/" + roleName);
-    realm.addClientRole(clientId, roleName);
-  }
-
-  @Override
-  public List<String> clientRoleComposites(String roleName, String clientId) {
-    enter("clientRoleComposites", roleName);
-    return realm.composites(roleName, clientId);
-  }
-
-  @Override
-  public void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
-    enter("addClientRoleComposites", roleName + ":" + String.join(",", clientRoleNames));
-    needComposable(roleName, clientId, clientRoleNames);
-    clientRoleNames.forEach(n -> realm.addComposite(roleName, clientId, n));
-  }
-
-  @Override
-  public void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
-    enter("removeClientRoleComposites", roleName + ":" + String.join(",", clientRoleNames));
-    needComposable(roleName, clientId, clientRoleNames);
-    clientRoleNames.forEach(n -> realm.removeComposite(roleName, clientId, n));
-  }
-
-  private void needComposable(String roleName, String clientId, Collection<String> clientRoleNames) {
-    if (!realm.roleExists(roleName)) {
+  public void setRoleAttributeValues(String roleName, String attribute, List<String> values) {
+    enter("setRoleAttributeValues", roleName + ":" + attribute + "=" + String.join(",", values));
+    FakeRealm.RealmRole r = realm.role(roleName);
+    if (r == null) {
       throw new KeycloakErrorException("Keycloak has no role " + roleName);
     }
-    for (String n : clientRoleNames) {
-      if (!realm.clientRoleExists(clientId, n)) {
-        throw new KeycloakErrorException("Keycloak client " + clientId + " has no role " + n);
-      }
+    if (values.isEmpty()) {
+      r.values.remove(attribute);
+    } else {
+      r.values.put(attribute, List.copyOf(values));
     }
   }
 
@@ -235,6 +212,19 @@ public class FakeKeycloak implements KeycloakGateway {
   }
 
   @Override
+  public void setAttributeValues(String keycloakUserId, Map<String, List<String>> attributes) {
+    enter("setAttributeValues", null);
+    FakeRealm.Person p = need(keycloakUserId);
+    attributes.forEach((k, v) -> {
+      if (v.isEmpty()) {
+        p.values.remove(k);
+      } else {
+        p.values.put(k, List.copyOf(v));
+      }
+    });
+  }
+
+  @Override
   public Optional<KeycloakUser> getUser(String keycloakUserId) {
     enter("getUser", null);
     FakeRealm.Person p = realm.person(keycloakUserId);
@@ -283,10 +273,10 @@ public class FakeKeycloak implements KeycloakGateway {
   }
 
   private static KeycloakRole toRole(FakeRealm.RealmRole r) {
-    return new KeycloakRole(r.id, r.name, r.description, new HashMap<>(r.attributes));
+    return new KeycloakRole(r.id, r.name, r.description, new HashMap<>(r.attributes), new HashMap<>(r.values));
   }
 
   private static KeycloakUser toUser(FakeRealm.Person p) {
-    return new KeycloakUser(p.keycloakId, p.username, p.email, p.firstName, p.lastName, p.enabled, p.emailVerified, p.createdAt, new HashMap<>(p.attributes));
+    return new KeycloakUser(p.keycloakId, p.username, p.email, p.firstName, p.lastName, p.enabled, p.emailVerified, p.createdAt, new HashMap<>(p.attributes), new HashMap<>(p.values));
   }
 }

@@ -15,16 +15,9 @@ public record KeycloakProperties(
     @DefaultValue("admin") String adminPassword,
     @DefaultValue("259200") long inviteLifespanSeconds,
     @DefaultValue("") String inviteClientId,
-    @DefaultValue("") String inviteRedirectUri,
-    @DefaultValue("cce-insights-ui") String insightsMenuClientId,
-    @DefaultValue("cce-admin-ui") String adminMenuClientId) {
+    @DefaultValue("") String inviteRedirectUri) {
 
   public boolean useClientCredentials() {
     return adminClientSecret != null && !adminClientSecret.isBlank();
-  }
-
-  /** The Keycloak client whose {@code menu-*} roles are a console's pages (docs/architecture-overview.md §3.3). */
-  public String menuClientId(String console) {
-    return "ADMIN".equals(console) ? adminMenuClientId : insightsMenuClientId;
   }
 }
