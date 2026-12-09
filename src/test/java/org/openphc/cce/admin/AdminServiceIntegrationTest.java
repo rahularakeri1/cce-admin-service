@@ -15,7 +15,7 @@ import org.openphc.cce.admin.audit.AuditLogWriter;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 

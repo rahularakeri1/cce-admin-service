@@ -38,9 +38,9 @@ import org.openphc.cce.admin.service.MenuRoles;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
@@ -61,8 +61,8 @@ class RoleEndpointIntegrationTest {
   @Autowired private MenuRoles menuRoles;
   @Autowired private MenuRoleProvisioner menuRoleProvisioner;
   // The in-memory Keycloak, wrapped so a test can check a call or make one fail; never a real Keycloak.
-  @SpyBean private KeycloakGateway keycloak;
-  @SpyBean private AuditLogWriter auditLogWriter;
+  @MockitoSpyBean private KeycloakGateway keycloak;
+  @MockitoSpyBean private AuditLogWriter auditLogWriter;
 
   private FakeRealm.Person actor;
 

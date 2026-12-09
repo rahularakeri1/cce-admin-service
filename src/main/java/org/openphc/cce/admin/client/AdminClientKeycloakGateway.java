@@ -13,6 +13,7 @@ import org.keycloak.OAuth2Constants;
 import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.Keycloak;
 import org.keycloak.admin.client.KeycloakBuilder;
+import org.keycloak.admin.client.jackson3.JacksonProvider3;
 import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.admin.client.resource.RoleScopeResource;
 import org.keycloak.admin.client.resource.RolesResource;
@@ -60,6 +61,8 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .connectionPoolSize(10)
+            // A client we build ourselves gets no JSON provider by default; Jackson 3 needs this one.
+            .register(new JacksonProvider3(), 100)
             .build();
     KeycloakBuilder builder = KeycloakBuilder.builder().serverUrl(props.serverUrl()).resteasyClient(http);
     if (props.useClientCredentials()) {
