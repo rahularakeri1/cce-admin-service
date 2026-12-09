@@ -32,6 +32,8 @@ public class FakeRealm {
     public Instant createdAt = Instant.now();
     public Instant passwordCreatedAt = Instant.now();
     public final Map<String, String> attributes = new HashMap<>();
+    /** Multi-valued attributes (the menu copies cce_insights_menus, cce_admin_menus). */
+    public final Map<String, List<String>> values = new HashMap<>();
     public final Set<String> roles = new TreeSet<>();
 
     public UUID getId() {
@@ -53,6 +55,8 @@ public class FakeRealm {
     public final String name;
     public String description;
     public final Map<String, String> attributes = new HashMap<>();
+    /** Multi-valued attributes (cce_menus). */
+    public final Map<String, List<String>> values = new HashMap<>();
 
     RealmRole(String name) {
       this.name = name;
@@ -61,10 +65,6 @@ public class FakeRealm {
 
   private final Map<String, Person> people = new LinkedHashMap<>();
   private final Map<String, RealmRole> roles = new TreeMap<>();
-  /** Client roles that exist, as "clientId/name". */
-  private final Set<String> clientRoles = new TreeSet<>();
-  /** Realm role -> the client roles it contains (composite), as "clientId/name". */
-  private final Map<String, Set<String>> composites = new HashMap<>();
 
   public FakeRealm() {
     clear();
@@ -75,8 +75,6 @@ public class FakeRealm {
     people.clear();
     roles.clear();
     addConsoleRole("SUPER_ADMIN", "Super Administrator", "Full access to the admin console and every menu.", true);
-    clientRoles.clear();
-    composites.clear();
   }
 
   public synchronized Person add(Person p) {
@@ -118,7 +116,6 @@ public class FakeRealm {
 
   public synchronized void removeRole(String name) {
     roles.remove(name);
-    composites.remove(name);
     people.values().forEach(p -> p.roles.remove(name));
   }
 
@@ -134,32 +131,9 @@ public class FakeRealm {
     return new ArrayList<>(roles.values());
   }
 
-  public synchronized void addClientRole(String clientId, String name) {
-    clientRoles.add(clientId + "/" + name);
-  }
-
-  public synchronized boolean clientRoleExists(String clientId, String name) {
-    return clientRoles.contains(clientId + "/" + name);
-  }
-
-  /** The names of the client's roles that this realm role contains, sorted. */
-  public synchronized List<String> composites(String roleName, String clientId) {
-    String prefix = clientId + "/";
-    return composites.getOrDefault(roleName, Set.of()).stream()
-        .filter(c -> c.startsWith(prefix))
-        .map(c -> c.substring(prefix.length()))
-        .sorted()
-        .toList();
-  }
-
-  public synchronized void addComposite(String roleName, String clientId, String name) {
-    composites.computeIfAbsent(roleName, r -> new TreeSet<>()).add(clientId + "/" + name);
-  }
-
-  public synchronized void removeComposite(String roleName, String clientId, String name) {
-    Set<String> held = composites.get(roleName);
-    if (held != null) {
-      held.remove(clientId + "/" + name);
-    }
+  /** The role's menu keys as stored in its cce_menus attribute (empty if none). */
+  public synchronized List<String> menusOf(String roleName) {
+    RealmRole r = roles.get(roleName);
+    return r == null ? List.of() : List.copyOf(r.values.getOrDefault("cce_menus", List.of()));
   }
 }

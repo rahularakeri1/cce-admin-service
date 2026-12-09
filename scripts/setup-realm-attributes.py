@@ -2,11 +2,13 @@
 """
 Sets up the Keycloak realm for improve/keycloak-users (docs/deployment-guide.md, Keycloak realm setup). Idempotent: safe to re-run.
 
-  1. User profile: declares the admin-only attributes  facility_scope, cce_system, cce_invite_sent_at, cce_reset_sent_at
-     (Keycloak 24+ refuses attributes that are not declared). cce_system only accepts the values true and false.
-  2. Client scope  cce-profile  with a User Attribute mapper  facility_scope -> access-token claim  facility_scope  (multivalued).
+  1. User profile: declares the admin-only attributes  facility_scope, cce_system, cce_invite_sent_at, cce_reset_sent_at, and the
+     multi-valued menu copies  cce_insights_menus, cce_admin_menus  (Keycloak 24+ refuses attributes that are not declared).
+     cce_system only accepts the values true and false.
+  2. Client scope  cce-profile  with User Attribute mappers (multivalued), each into the access-token claim of the same name:
+     facility_scope, cce_insights_menus, cce_admin_menus. The consoles draw their menus from the two menu claims.
   3. Adds that scope as a DEFAULT scope of the clients  cce-insights-ui  and  cce-admin-ui, so every access token they get carries
-     the claim.
+     the claims.
 
 Usage:   python3 -I scripts/setup-realm-attributes.py
 Env:     KC (default http://localhost:8081)  REALM (cce)  KC_ADMIN (admin)  KC_ADMIN_PASSWORD (admin)  [master realm login]
@@ -16,7 +18,9 @@ import json, os, sys, urllib.error, urllib.parse, urllib.request
 
 KC = os.environ.get("KC", "http://localhost:8081").rstrip("/")
 REALM = os.environ.get("REALM", "cce")
-ATTRIBUTES = ["facility_scope", "cce_system", "cce_invite_sent_at", "cce_reset_sent_at"]
+ATTRIBUTES = ["facility_scope", "cce_system", "cce_invite_sent_at", "cce_reset_sent_at", "cce_insights_menus", "cce_admin_menus"]
+MULTIVALUED = {"cce_insights_menus", "cce_admin_menus"}
+MAPPED = ["facility_scope", "cce_insights_menus", "cce_admin_menus"]   # user attribute -> access-token claim of the same name
 SYSTEM_VALUES = {"options": {"options": ["true", "false"]}}
 SCOPE = "cce-profile"
 CLIENTS = ["cce-insights-ui", "cce-admin-ui"]
@@ -66,6 +70,9 @@ def main():
             if name == "cce_system" and existing.get("validations") != validations:
                 existing["validations"] = validations     # declared by an earlier run without the allowed values
                 tightened.append(name)
+            if name in MULTIVALUED and not existing.get("multivalued"):
+                existing["multivalued"] = True            # a menu copy holds one value per menu key
+                tightened.append(name)
             continue
         profile["attributes"].append({
             "name": name,
@@ -73,14 +80,14 @@ def main():
             "validations": validations,
             "annotations": {},
             "permissions": {"view": ["admin"], "edit": ["admin"]},   # admin-only: a user can neither see nor change it
-            "multivalued": False,
+            "multivalued": name in MULTIVALUED,
         })
         added.append(name)
     if added or tightened:
         s, b = call("PUT", "/users/profile", body=profile, token=t)
         assert s == 200, b
     print(f"user profile: declared {added or 'nothing new'}"
-          + (f", restricted {tightened} to true/false" if tightened else "")
+          + (f", updated {tightened}" if tightened else "")
           + f" (already had {sorted(have & set(ATTRIBUTES))})")
 
     # 2. client scope with the mapper
@@ -96,16 +103,17 @@ def main():
         print(f"client scope {SCOPE}: already exists")
     sid = scope["id"]
     s, mappers = call("GET", f"/client-scopes/{sid}/protocol-mappers/models", token=t)
-    if not any(m["name"] == "facility_scope" for m in mappers):
+    for name in MAPPED:
+        if any(m["name"] == name for m in mappers):
+            print(f"mapper {name}: already exists")
+            continue
         s, b = call("POST", f"/client-scopes/{sid}/protocol-mappers/models", token=t, body={
-            "name": "facility_scope", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
-            "config": {"user.attribute": "facility_scope", "claim.name": "facility_scope", "jsonType.label": "String",
+            "name": name, "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
+            "config": {"user.attribute": name, "claim.name": name, "jsonType.label": "String",
                        "multivalued": "true", "aggregate.attrs": "true", "access.token.claim": "true",
                        "id.token.claim": "false", "userinfo.token.claim": "false", "introspection.token.claim": "true"}})
         assert s == 201, b
-        print("mapper facility_scope -> access token claim facility_scope: created")
-    else:
-        print("mapper facility_scope: already exists")
+        print(f"mapper {name} -> access token claim {name}: created")
 
     # 3. default scope of the two UIs
     for client_id in CLIENTS:

@@ -4,24 +4,17 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The pages a role can be given, fixed in code (docs/architecture-overview.md §3.3). Which pages a role holds lives in Keycloak:
- * each page is a client role {@code menu-<key>} on its console's client, and a console role CONTAINS the menu roles it may see
- * (a composite role), so Keycloak puts them in the person's token by itself. Label, path, icon and order here are what the admin
- * console shows when an admin ticks a role's menus; each console draws its own sidebar from its own copy of this list.
+ * The menus a role can be given, fixed in code (docs/architecture-overview.md §3.3). Which menus a role holds lives in Keycloak,
+ * as the role's attribute {@code cce_menus} ({@link RoleMenus}); {@link UserMenuSync} copies them onto each holder, split by
+ * console, so the token carries them. Label, path, icon and order here are what the admin console shows when an admin ticks a
+ * role's menus; each console draws its own sidebar from its own copy of this list.
  */
 public final class MenuCatalog {
 
   public static final String CONSOLE_INSIGHTS = "INSIGHTS";
   public static final String CONSOLE_ADMIN = "ADMIN";
 
-  /** The prefix of a menu's Keycloak role name, so menu roles are told apart from any other role on the client. */
-  public static final String ROLE_PREFIX = "menu-";
-
-  public record Entry(String key, String console, String label, String path, String icon, int order) {
-    public String roleName() {
-      return ROLE_PREFIX + key;
-    }
-  }
+  public record Entry(String key, String console, String label, String path, String icon, int order) {}
 
   private static final List<Entry> ENTRIES =
       List.of(

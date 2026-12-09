@@ -144,7 +144,7 @@ public class RoleDirectory {
     return v == null || v.isBlank();
   }
 
-  private static boolean isConsoleRole(KeycloakRole r) {
+  public static boolean isConsoleRole(KeycloakRole r) {
     return "true".equals(r.attribute(ATTR_CONSOLE_ROLE));
   }
 

@@ -173,7 +173,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
         }
       });
     }
-    return new KeycloakRole(r.getId(), r.getName(), r.getDescription(), attrs);
+    return new KeycloakRole(r.getId(), r.getName(), r.getDescription(), attrs, allValues(r.getAttributes()));
   }
 
   @Override
@@ -327,6 +327,28 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   }
 
   @Override
+  public void setAttributeValues(String keycloakUserId, java.util.Map<String, List<String>> attributes) {
+    try {
+      var resource = realm().users().get(keycloakUserId);
+      UserRepresentation user = resource.toRepresentation();
+      java.util.Map<String, List<String>> merged =
+          user.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(user.getAttributes());
+      attributes.forEach(
+          (name, values) -> {
+            if (values.isEmpty()) {
+              merged.remove(name);
+            } else {
+              merged.put(name, List.copyOf(values));
+            }
+          });
+      user.setAttributes(merged);
+      resource.update(user);
+    } catch (RuntimeException e) {
+      throw failure("setting the user's menus", e);
+    }
+  }
+
+  @Override
   public java.util.Optional<KeycloakUser> getUser(String keycloakUserId) {
     try {
       return java.util.Optional.of(toUser(realm().users().get(keycloakUserId).toRepresentation()));
@@ -410,7 +432,16 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
         Boolean.TRUE.equals(u.isEnabled()),
         Boolean.TRUE.equals(u.isEmailVerified()),
         u.getCreatedTimestamp() == null ? null : java.time.Instant.ofEpochMilli(u.getCreatedTimestamp()),
-        attributes);
+        attributes,
+        allValues(u.getAttributes()));
+  }
+
+  private static java.util.Map<String, List<String>> allValues(java.util.Map<String, List<String>> attributes) {
+    java.util.Map<String, List<String>> all = new java.util.HashMap<>();
+    if (attributes != null) {
+      attributes.forEach((k, v) -> all.put(k, v == null ? List.of() : List.copyOf(v)));
+    }
+    return all;
   }
 
   @Override
@@ -437,84 +468,22 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
   }
 
-  private final java.util.Map<String, String> clientUuids = new java.util.concurrent.ConcurrentHashMap<>();
-
-  /** The internal id of a client, looked up once by its clientId. */
-  private String clientUuid(RealmResource realm, String clientId) {
-    return clientUuids.computeIfAbsent(
-        clientId,
-        id -> {
-          List<ClientRepresentation> found = realm.clients().findByClientId(id);
-          if (found.isEmpty()) {
-            throw new IllegalStateException("Keycloak client '" + id + "' does not exist in realm " + props.realm());
-          }
-          return found.get(0).getId();
-        });
-  }
-
   @Override
-  public void ensureClientRole(String clientId, String roleName, String description) {
+  public void setRoleAttributeValues(String roleName, String attribute, List<String> values) {
     try {
-      RealmResource realm = realm();
-      RolesResource roles = realm.clients().get(clientUuid(realm, clientId)).roles();
-      try {
-        roles.get(roleName).toRepresentation();
-      } catch (NotFoundException e) {
-        RoleRepresentation role = new RoleRepresentation();
-        role.setName(roleName);
-        role.setDescription(description);
-        role.setClientRole(true);
-        roles.create(role);
-      }
-    } catch (RuntimeException e) {
-      throw failure("creating role " + roleName + " on client " + clientId, e);
-    }
-  }
-
-  @Override
-  public List<String> clientRoleComposites(String roleName, String clientId) {
-    try {
-      RealmResource realm = realm();
-      return rolesResource(realm).get(roleName).getClientRoleComposites(clientUuid(realm, clientId)).stream()
-          .map(RoleRepresentation::getName)
-          .sorted()
-          .toList();
-    } catch (NotFoundException e) {
-      return List.of();
-    } catch (RuntimeException e) {
-      throw failure("reading the menus of role " + roleName, e);
-    }
-  }
-
-  @Override
-  public void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
-    changeComposites(roleName, clientId, clientRoleNames, true);
-  }
-
-  @Override
-  public void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
-    changeComposites(roleName, clientId, clientRoleNames, false);
-  }
-
-  private void changeComposites(String roleName, String clientId, Collection<String> clientRoleNames, boolean add) {
-    if (clientRoleNames.isEmpty()) {
-      return;
-    }
-    try {
-      RealmResource realm = realm();
-      RolesResource clientRoles = realm.clients().get(clientUuid(realm, clientId)).roles();
-      List<RoleRepresentation> reps = new ArrayList<>();
-      for (String name : clientRoleNames) {
-        reps.add(clientRoles.get(name).toRepresentation());
-      }
-      var role = rolesResource(realm).get(roleName);
-      if (add) {
-        role.addComposites(reps);
+      RolesResource roles = rolesResource(realm());
+      RoleRepresentation role = roles.get(roleName).toRepresentation();
+      java.util.Map<String, List<String>> merged =
+          role.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(role.getAttributes());
+      if (values.isEmpty()) {
+        merged.remove(attribute);
       } else {
-        role.deleteComposites(reps);
+        merged.put(attribute, List.copyOf(values));
       }
+      role.setAttributes(merged);
+      roles.get(roleName).update(role);
     } catch (RuntimeException e) {
-      throw failure((add ? "adding menus to" : "removing menus from") + " role " + roleName, e);
+      throw failure("setting " + attribute + " on role " + roleName + " (" + pocket + ")", e);
     }
   }
 

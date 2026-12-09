@@ -39,13 +39,19 @@ public class UserCreationService {
   private final AuditLogWriter auditLogWriter;
   private final KeycloakGateway keycloak;
   private final KeycloakProperties keycloakProperties;
+  private final UserMenuSync userMenuSync;
 
   public UserCreationService(
-      RoleDirectory roleDirectory, AuditLogWriter auditLogWriter, KeycloakGateway keycloak, KeycloakProperties keycloakProperties) {
+      RoleDirectory roleDirectory,
+      AuditLogWriter auditLogWriter,
+      KeycloakGateway keycloak,
+      KeycloakProperties keycloakProperties,
+      UserMenuSync userMenuSync) {
     this.roleDirectory = roleDirectory;
     this.auditLogWriter = auditLogWriter;
     this.keycloak = keycloak;
     this.keycloakProperties = keycloakProperties;
+    this.userMenuSync = userMenuSync;
   }
 
   public record Created(UserResponse user, List<String> warnings) {}
@@ -88,6 +94,9 @@ public class UserCreationService {
       undoCreation(actorId, keycloakId, username, email, e, ip);
       throw e instanceof KeycloakErrorException ? e : new KeycloakErrorException("Keycloak could not finish creating the user: " + e.getMessage(), e);
     }
+
+    // The menu copy is derived from the roles: a failure is only logged, and the next re-sync writes it.
+    userMenuSync.syncUser(keycloakId);
 
     Map<String, Object> after = new LinkedHashMap<>();
     after.put("userId", keycloakId);

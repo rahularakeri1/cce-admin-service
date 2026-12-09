@@ -46,6 +46,12 @@ public interface KeycloakGateway {
   /** Merges these attributes into the user (a null value removes that attribute); every other attribute is kept. */
   void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes);
 
+  /**
+   * Sets multi-valued user attributes (the menu copies): each one gets exactly the given values, and an empty list removes it.
+   * Every other attribute is kept.
+   */
+  void setAttributeValues(String keycloakUserId, Map<String, List<String>> attributes);
+
   /** One person by Keycloak id, or empty. */
   java.util.Optional<KeycloakUser> getUser(String keycloakUserId);
 
@@ -70,8 +76,8 @@ public interface KeycloakGateway {
   /** Sends ONE email carrying all the given required actions, valid for {@code lifespanSeconds}. */
   void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds);
 
-  // Menus (docs/architecture-overview.md §3.3): a page is a client role on its console's client; a console role (in the configured
-  // pocket) CONTAINS the menu roles it may see, so Keycloak adds them to the token by itself.
+  // Roles of the configured pocket. A console role's menus are its multi-valued attribute cce_menus (docs/architecture-overview.md
+  // §3.3).
 
   /** Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). */
   List<KeycloakRole> listRoles();
@@ -85,15 +91,9 @@ public interface KeycloakGateway {
    */
   KeycloakRole saveRole(String roleName, String description, Map<String, String> attributes);
 
-  /** Creates this client role on {@code clientId} if it is missing (its description is set on creation only). */
-  void ensureClientRole(String clientId, String roleName, String description);
-
-  /** The names of {@code clientId}'s roles that the console role {@code roleName} contains (empty if the role does not exist). */
-  List<String> clientRoleComposites(String roleName, String clientId);
-
-  /** Makes the console role {@code roleName} contain these roles of {@code clientId} (ones it already contains are ignored). */
-  void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames);
-
-  /** Makes the console role {@code roleName} stop containing these roles of {@code clientId} (others are untouched). */
-  void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames);
+  /**
+   * Gives the existing role's multi-valued attribute exactly these values (an empty list removes it). The description and every
+   * other attribute are kept.
+   */
+  void setRoleAttributeValues(String roleName, String attribute, List<String> values);
 }
