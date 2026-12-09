@@ -79,6 +79,6 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
     String path = request.getServletPath();
-    return path.equals("/admin/v1/health");
+    return path.equals("/admin/v1/health") || path.startsWith("/actuator/");
   }
 }
