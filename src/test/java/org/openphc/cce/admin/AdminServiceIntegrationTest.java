@@ -51,7 +51,7 @@ class AdminServiceIntegrationTest {
 
   @Test
   void protectedPathWithNoTokenReturns401() throws Exception {
-    mockMvc.perform(get("/admin/v1/me")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/admin/v1/users")).andExpect(status().isUnauthorized());
   }
 
   @Test

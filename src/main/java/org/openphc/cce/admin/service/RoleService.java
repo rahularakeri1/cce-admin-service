@@ -147,7 +147,7 @@ public class RoleService {
   }
 
   /**
-   * Makes the role hold exactly {@code requested} (menu keys from GET /menus). The audit row is written first, inside the
+   * Makes the role hold exactly {@code requested} (menu keys from MenuCatalog). The audit row is written first, inside the
    * transaction, and Keycloak changed last: if Keycloak fails, its changes are undone and the audit row rolls back with the
    * transaction, so nothing is recorded that did not happen. (As for user changes, a failure of the database commit itself,
    * after Keycloak succeeded, would keep the Keycloak change without its audit row.)

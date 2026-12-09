@@ -69,12 +69,8 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
       throw new AccessDeniedException("User is disabled in Keycloak");
     }
 
-    // Facility scope comes from the token (the 'facility_scope' claim a realm mapper puts there from the Keycloak attribute).
-    List<String> scopeClaim = jwt.getClaimAsStringList("facility_scope");
-    String facilityScope = scopeClaim == null || scopeClaim.isEmpty() ? null : scopeClaim.get(0);
-
     UUID id = UUID.fromString(identity.id());
-    CurrentUser currentUser = new CurrentUser(id, identity.id(), identity.username(), roles, facilityScope);
+    CurrentUser currentUser = new CurrentUser(id, identity.id(), identity.username(), roles);
     request.setAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, currentUser);
 
     filterChain.doFilter(request, response);
