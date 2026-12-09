@@ -23,7 +23,8 @@ mvn spring-boot:run                              # migrates ccedb, serves http:/
 scripts/bootstrap-admin.sh testadmin@example.com # once: make an existing Keycloak user the first SUPER_ADMIN
 ```
 
-Check it with `curl http://localhost:8085/admin/v1/health`. API docs: `http://localhost:8085/swagger-ui.html`.
+Check it with `curl http://localhost:8085/admin/v1/health`. The API is described in
+[docs/api-reference.md](docs/api-reference.md).
 The full steps (Keycloak clients, the console, local email, the gateway) are in
 [docs/developer-setup.md](docs/developer-setup.md).
 

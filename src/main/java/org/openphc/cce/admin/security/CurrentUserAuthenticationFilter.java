@@ -83,8 +83,6 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
     String path = request.getServletPath();
-    return path.equals("/admin/v1/health")
-        || path.startsWith("/swagger-ui")
-        || path.startsWith("/v3/api-docs");
+    return path.equals("/admin/v1/health");
   }
 }

@@ -14,7 +14,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 /**
- * /health and the Swagger/OpenAPI paths are open (B-05, B-10); /me needs any signed-in ACTIVE
+ * /health is open (B-05); /me needs any signed-in ACTIVE
  * user; everything else under /admin/v1/** needs SUPER_ADMIN (Milestone 7). The JWT is re-validated
  * independently of gateway-service, defense in depth — see docs/architecture-overview.md §4.
  */
@@ -35,8 +35,7 @@ public class SecurityConfig {
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(
-                        "/admin/v1/health", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**")
+                auth.requestMatchers("/admin/v1/health")
                     .permitAll()
                     // Any signed-in ACTIVE user: every console needs these to build its own shell.
                     .requestMatchers("/admin/v1/me")
