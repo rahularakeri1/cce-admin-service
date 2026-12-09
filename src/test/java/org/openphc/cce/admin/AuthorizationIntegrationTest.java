@@ -24,7 +24,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Service-level authorization (Milestone 7): every /admin/v1/** endpoint but /me and /health needs
+ * Service-level authorization (Milestone 7): every /admin/v1/** endpoint but /health needs
  * SUPER_ADMIN, decided on the roles Keycloak holds for the caller. MockMvc bypasses the gateway entirely, so every 403
  * here comes from the service itself.
  */
@@ -33,7 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class AuthorizationIntegrationTest {
 
   private static final List<String> MANAGEMENT_PATHS =
-      List.of("/admin/v1/users", "/admin/v1/roles", "/admin/v1/menus");
+      List.of("/admin/v1/users", "/admin/v1/roles");
 
   @Autowired private MockMvc mockMvc;
   @Autowired private FakeRealm realm;
@@ -62,7 +62,7 @@ class AuthorizationIntegrationTest {
   }
 
   @Test
-  void aRolelessUserIsRefusedEveryManagementEndpointButMayReadItsOwnProfile() throws Exception {
+  void aRolelessUserIsRefusedEveryEndpoint() throws Exception {
     FakeRealm.Person roleless = track(accounts.activeUser("authz-roleless"));
 
     for (String path : MANAGEMENT_PATHS) {
@@ -71,9 +71,10 @@ class AuthorizationIntegrationTest {
           .andExpect(status().isForbidden())
           .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
-    mockMvc.perform(get("/admin/v1/me").with(TestAccounts.tokenFor(roleless))).andExpect(status().isOk());
-    // /me/menus is gone (menus come from the login token); it is no longer an open path, so it is SUPER_ADMIN-only like the rest.
-    mockMvc.perform(get("/admin/v1/me/menus").with(TestAccounts.tokenFor(roleless))).andExpect(status().isForbidden());
+    // There is no profile endpoint any more (the consoles read the token), so no path is open to a user without SUPER_ADMIN.
+    for (String gone : List.of("/admin/v1/me", "/admin/v1/me/menus", "/admin/v1/menus")) {
+      mockMvc.perform(get(gone).with(TestAccounts.tokenFor(roleless))).andExpect(status().isForbidden());
+    }
   }
 
   @Test
@@ -100,7 +101,6 @@ class AuthorizationIntegrationTest {
 
     mockMvc.perform(get("/admin/v1/users").with(TestAccounts.tokenFor(holder))).andExpect(status().isForbidden());
     mockMvc.perform(get("/admin/v1/roles").with(TestAccounts.tokenFor(holder))).andExpect(status().isForbidden());
-    mockMvc.perform(get("/admin/v1/me").with(TestAccounts.tokenFor(holder))).andExpect(status().isOk());
   }
 
   @Test
@@ -109,6 +109,15 @@ class AuthorizationIntegrationTest {
 
     for (String path : MANAGEMENT_PATHS) {
       mockMvc.perform(get(path).with(TestAccounts.tokenFor(admin))).andExpect(status().isOk());
+    }
+  }
+
+  @Test
+  void theProfileAndMenuListEndpointsAreGone() throws Exception {
+    FakeRealm.Person admin = track(accounts.superAdmin("authz-gone"));
+
+    for (String gone : List.of("/admin/v1/me", "/admin/v1/me/menus", "/admin/v1/menus")) {
+      mockMvc.perform(get(gone).with(TestAccounts.tokenFor(admin))).andExpect(status().isNotFound());
     }
   }
 
@@ -147,7 +156,6 @@ class AuthorizationIntegrationTest {
   void noTokenIsStill401AndHealthStaysOpen() throws Exception {
     mockMvc.perform(get("/admin/v1/users")).andExpect(status().isUnauthorized());
     mockMvc.perform(get("/admin/v1/roles")).andExpect(status().isUnauthorized());
-    mockMvc.perform(get("/admin/v1/me")).andExpect(status().isUnauthorized());
     mockMvc.perform(get("/admin/v1/health")).andExpect(status().isOk());
   }
 }

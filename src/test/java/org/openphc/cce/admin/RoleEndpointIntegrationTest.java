@@ -32,6 +32,7 @@ import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.openphc.cce.admin.service.RoleDirectory;
+import org.openphc.cce.admin.service.MenuCatalog;
 import org.openphc.cce.admin.service.MenuRoleProvisioner;
 import org.openphc.cce.admin.service.MenuRoles;
 import org.openphc.cce.admin.testsupport.FakeRealm;
@@ -354,9 +355,8 @@ class RoleEndpointIntegrationTest {
 
   @Test
   void theRetiredMenusTabIsNotInTheCatalogAndIsRefusedLikeAnyUnknownPage() throws Exception {
-    // The read-only Menus tab was removed: its key is gone from GET /menus and cannot be saved on a role.
-    String body = mockMvc.perform(get("/admin/v1/menus").with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-    assertThat(JsonPath.<List<String>>read(body, "$.data[*].menuKey")).doesNotContain("admin-menus");
+    // The read-only Menus tab was removed: its key is gone from the catalog and cannot be saved on a role.
+    assertThat(MenuCatalog.byKey("admin-menus")).isEmpty();
 
     putMenus(superAdminId(), List.of("admin-menus"))
         .andExpect(status().isNotFound())
@@ -445,24 +445,15 @@ class RoleEndpointIntegrationTest {
   }
 
   @Test
-  void menuCatalogIsTheFixedListInsightsFirstThenTheAdminTabsEachInOrder() throws Exception {
-    String body =
-        mockMvc.perform(get("/admin/v1/menus").with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-    assertThat(JsonPath.<List<String>>read(body, "$.data[*].menuKey")).isEqualTo(ALL_KEYS);
-    assertThat(JsonPath.<List<String>>read(body, "$.data[*].console"))
+  void menuCatalogIsTheFixedListInsightsFirstThenTheAdminTabsEachInOrder() {
+    // The consoles keep their own copy (cce-admin-ui lib/menuCatalog.ts); no endpoint serves this list.
+    List<MenuCatalog.Entry> all = MenuCatalog.all();
+    assertThat(all).extracting(MenuCatalog.Entry::key).isEqualTo(ALL_KEYS);
+    assertThat(all)
+        .extracting(MenuCatalog.Entry::console)
         .containsExactly("INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "INSIGHTS", "ADMIN", "ADMIN", "ADMIN");
-    assertThat(JsonPath.<List<Integer>>read(body, "$.data[*].sortOrder")).containsExactly(1, 2, 3, 4, 5, 6, 7, 1, 2, 3);
-    assertThat(JsonPath.<List<String>>read(body, "$.data[?(@.menuKey=='patients')].path")).containsExactly("/compliance/patients");
-  }
-
-  @Test
-  void theCatalogCanNoLongerBeEdited() throws Exception {
-    mockMvc
-        .perform(put("/admin/v1/menus").with(token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
-        .andExpect(status().isMethodNotAllowed());
-    mockMvc
-        .perform(post("/admin/v1/menus").with(token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
-        .andExpect(status().isMethodNotAllowed());
+    assertThat(all).extracting(MenuCatalog.Entry::order).containsExactly(1, 2, 3, 4, 5, 6, 7, 1, 2, 3);
+    assertThat(MenuCatalog.byKey("patients")).map(MenuCatalog.Entry::path).contains("/compliance/patients");
   }
 
   // ---- admin tab rules (Milestone 7) ------------------------------------------------------------
@@ -520,7 +511,6 @@ class RoleEndpointIntegrationTest {
   @Test
   void roleEndpointsRequireAToken() throws Exception {
     mockMvc.perform(get("/admin/v1/roles")).andExpect(status().isUnauthorized());
-    mockMvc.perform(get("/admin/v1/menus")).andExpect(status().isUnauthorized());
   }
 
   // ---- roles live in Keycloak (phase 6): this service creates/updates/removes them there, there is no roles table -------------

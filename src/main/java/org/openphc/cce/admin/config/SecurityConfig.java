@@ -14,8 +14,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 /**
- * /health is open (B-05); /me needs any signed-in ACTIVE
- * user; everything else under /admin/v1/** needs SUPER_ADMIN (Milestone 7). The JWT is re-validated
+ * /health is open (B-05); everything else under /admin/v1/** needs a signed-in ACTIVE user holding
+ * SUPER_ADMIN (Milestone 7). The JWT is re-validated
  * independently of gateway-service, defense in depth — see docs/architecture-overview.md §4.
  */
 @Configuration
@@ -37,10 +37,7 @@ public class SecurityConfig {
             auth ->
                 auth.requestMatchers("/admin/v1/health")
                     .permitAll()
-                    // Any signed-in ACTIVE user: every console needs these to build its own shell.
-                    .requestMatchers("/admin/v1/me")
-                    .authenticated()
-                    // Everything else (users, roles, menus, permissions) is SUPER_ADMIN's.
+                    // Everything else (users, roles with their menus and permissions) is SUPER_ADMIN's.
                     .anyRequest()
                     .access(superAdminAuthorizationManager))
         .oauth2ResourceServer(

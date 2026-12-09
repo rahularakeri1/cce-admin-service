@@ -3,7 +3,6 @@
 INSERT INTO api_permissions (permission_name, http_method, uri_pattern, description, resource_category)
 SELECT 'SUPER_ADMIN', v.http_method, v.uri_pattern, v.description, v.resource_category
 FROM (VALUES
-    ('GET',    '/admin/v1/me',                          'Admin console: current user profile',                        'Admin'),
     ('GET',    '/admin/v1/**',                          'Admin console: read access',                                 'Admin'),
     ('POST',   '/admin/v1/**',                          'Admin console: create access',                               'Admin'),
     ('PUT',    '/admin/v1/**',                          'Admin console: update access',                               'Admin'),
