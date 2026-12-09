@@ -6,9 +6,7 @@ Read it from top to bottom: what the service does, how it fits with the other se
 request is handled, and then the details.
 
 System-wide context (why the services are split, how they coordinate) is in the **cce-common-util** repository's
-[Architecture Overview](../../cce-common-util/docs/architecture-overview.md). The original requirements are in
-`CCE_Admin_Module_PRD.pdf` (29 Oct 2026); where this service differs from them, [§10.5](#105-differences-from-the-prd)
-says so and why.
+[Architecture Overview](../../cce-common-util/docs/architecture-overview.md).
 
 **At a glance:** Spring Boot 3.3.5, Java 21, port 8085, base path `/admin/v1`, 19 operations over 12 paths (users 7,
 roles 9, and `/me`, `/menus`, `/health`).
@@ -78,8 +76,10 @@ flowchart LR
 3. Calls to `/admin/v1/**` reach this service. It checks the token again, reads the caller from Keycloak, and then
    reads or changes Keycloak and writes the audit row.
 
-This service never calls `gateway-service`. The gateway reloads `api_permissions` by itself on every replica, on a
-timer set in the gateway's configuration, so a rule change needs no gateway restart. Neither console talks to the
+This service never calls `gateway-service`. Every gateway replica loads `api_permissions` at startup and again
+every `PERMISSIONS_REFRESH_INTERVAL` (5 minutes by default in gateway-service `release-2.1.0`), and keeps the rules it
+has if a read fails. So a rule change reaches every replica within that interval, with no gateway restart
+([deployment-guide.md](deployment-guide.md#gateway-reload)). Neither console talks to the
 database or to Keycloak's Admin API directly.
 
 ---
@@ -93,14 +93,15 @@ copied between the two, so there is nothing to keep in step.
 
 Keycloak holds each user's account, enabled flag and role assignments, plus a few admin-only attributes:
 `facility_scope` (also put on the login token), `cce_system` (a read-only system account), `cce_invite_sent_at` and
-`cce_reset_sent_at`. A user's id in the API is their Keycloak id. Every check reads Keycloak directly on each request,
-so a change applies on the next click.
+`cce_reset_sent_at` (each one's values and default: [data-dictionary.md §7.1](data-dictionary.md#71-on-users)). A user's
+id in the API is their Keycloak id. Every check reads Keycloak directly on each request, so a change applies on the next
+click.
 
 ### 3.2 Roles
 
 A console role is a Keycloak role with the attribute `cce_console_role=true`. Its id is the Keycloak role id. Its
 display name, description, system flag and times are attributes (`cce_display_name`, `cce_description`, `cce_system`,
-`cce_created_at`, `cce_updated_at`). Keycloak's own roles and roles made by hand have no such flag and are not listed,
+`cce_created_at`, `cce_updated_at`; see [data-dictionary.md §7.2](data-dictionary.md#72-on-roles)). Keycloak's own roles and roles made by hand have no such flag and are not listed,
 but their names count as taken.
 
 - **Realm roles or client roles.** `JWT_ROLES_CLAIM_PATH` decides where roles live: `realm_access.roles` means realm
@@ -184,7 +185,7 @@ sequenceDiagram
 
 | Endpoints | Required |
 |---|---|
-| `/admin/v1/health`, Swagger (`/swagger-ui/**`, `/v3/api-docs/**`) | nothing |
+| `/admin/v1/health` | nothing |
 | `/admin/v1/me` | any signed-in user who exists and is enabled in Keycloak |
 | everything else under `/admin/v1/**` | `SUPER_ADMIN` |
 
@@ -387,23 +388,29 @@ owns the table; any change to its columns must be agreed with the gateway's owne
 
 `JWT_ROLES_CLAIM_PATH` is set to the same value here and on `gateway-service`, so a role assigned in the console is the
 role the gateway checks. The local default is `realm_access.roles` (realm roles). The CCE Rwanda production handover
-documents `resource_access.gateway-service.roles` (client roles on `gateway-service`). Any other value stops the
-service at startup.
+documents `resource_access.gateway-service.roles` (client roles on `gateway-service`). gateway-service
+`release-2.1.0` defaults to `resource_access.cce-gateway.roles`, and the dev environment uses that. Any other form
+stops the service at startup.
 
-### 10.5 Differences from the PRD
+### 10.5 Keycloak is the only store of users and roles
 
-The PRD keeps users and their roles in local tables, models every role as a realm role, and lets the gateway's role sync
-own role definitions. This service differs on purpose:
-
-- Keycloak alone holds users and their role assignments; there is no second copy in a table.
+- Keycloak alone holds users and their role assignments. There is no second copy in a table, because a second copy
+  drifts.
 - This service writes role definitions, as realm or client roles depending on `JWT_ROLES_CLAIM_PATH`.
-- The gateway's role sync is not used: it would delete every Keycloak role that has no `api_permissions` rows,
-  including roles made in the console.
-- Protocol management access ([§7](#7-protocol-management)) is an addition to the PRD's scope.
+- The gateway's Keycloak role sync must be off where this module runs. gateway-service `release-2.1.0` turns it on by
+  default, and it deletes every client role that has no `api_permissions` rows, including a role just made in the
+  console ([deployment-guide.md](deployment-guide.md#the-gateways-keycloak-role-sync)).
 
-Reason: the CCE Rwanda UAT and production deployment uses client roles on `gateway-service` with the sync switched off,
-and a second copy of users drifts. The PRD's intent is kept: one identifier across systems, access managed from the
-console, the same configuration on both services, a least-privilege service account, and every change audited.
+Reason: the CCE Rwanda UAT and production deployment uses client roles on `gateway-service` with the sync switched off.
+What this keeps: one identifier across systems, access managed from the console, the same configuration on both
+services, a least-privilege service account, and every change audited.
+
+### 10.6 No Swagger
+
+The service serves no Swagger UI or OpenAPI spec. [api-reference.md](api-reference.md) is the contract.
+
+Reason: no other CCE service (gateway, protocol, matcher, collector, insights) serves one, a generated spec with no
+annotations adds little to the API reference, and it would be one more set of paths open without a token.
 
 ---
 
@@ -413,14 +420,13 @@ Everything above describes what is built. These are the questions still to be de
 
 | # | Item | Why it matters |
 |---|---|---|
-| 1 | **Sign-off on the PRD differences** ([§10.5](#105-differences-from-the-prd)) | The design is built; the PRD owner has not confirmed it |
-| 2 | **Token lifespan.** The realm's access token lives 12 h | The gateway trusts a token until it expires, so a removed role or a deactivated user keeps gateway access for up to 12 h. A shorter lifespan (for example 300 s) closes this; the consoles already renew silently. UAT's value is not known |
-| 3 | **Token audience in this service.** `jwt.audience` is configured but not checked; the signature, issuer and expiry are | The gateway checks the audience. Adding the check here is a small change |
-| 4 | **Production role setup.** Production reads roles from `resource_access.gateway-service.roles` | Check on UAT that console roles are client roles on `gateway-service` there, and that their menu roles are included |
-| 5 | **Existing direct roles.** Users today may hold single-purpose roles such as `INSIGHTS_READ`, granted directly in Keycloak | Decide whether console roles replace them or sit beside them, before go-live, so no one silently loses access |
-| 6 | **Protocol audit** | Uploads and retires are recorded only in the protocol service's log. Decide where the audit belongs |
-| 7 | **Token check in `cce-protocol-service`**, or a network policy so only the gateway can call it | Today any pod in the namespace can call it directly |
-| 8 | **Kubernetes route for this service** | The deployment files have no admin-service route or ingress yet ([deployment-guide.md](deployment-guide.md)) |
-| 9 | **Gateway endpoints without a token check.** The gateway build used locally answers `/api/permissions/**` (including the role sync) without a token | Keep those paths off any public ingress; raise with the gateway team |
-| 10 | **Can a retired protocol be restored?** The protocol API has no such call | Confirm with the protocol service team |
-| 11 | **Not built in this release:** an audit log screen, a read-only auditor role, and enforcement of `facility_scope` (stored and shown only) | Planned for a later release |
+| 1 | **Token lifespan.** The realm's access token lives 12 h | The gateway trusts a token until it expires, so a removed role or a deactivated user keeps gateway access for up to 12 h. A shorter lifespan (for example 300 s) closes this; the consoles already renew silently. UAT's value is not known |
+| 2 | **Token audience in this service.** `jwt.audience` is configured but not checked; the signature, issuer and expiry are | The gateway checks the audience. Adding the check here is a small change |
+| 3 | **Production role setup.** Production reads roles from `resource_access.gateway-service.roles` | Check on UAT that console roles are client roles on `gateway-service` there, and that their menu roles are included |
+| 4 | **Existing direct roles.** Users today may hold single-purpose roles such as `INSIGHTS_READ`, granted directly in Keycloak | Decide whether console roles replace them or sit beside them, before go-live, so no one silently loses access |
+| 5 | **Protocol audit** | Uploads and retires are recorded only in the protocol service's log. Decide where the audit belongs |
+| 6 | **Token check in `cce-protocol-service`**, or a network policy so only the gateway can call it | Today any pod in the namespace can call it directly |
+| 7 | **Kubernetes route for this service** | The deployment files have no admin-service route or ingress yet ([deployment-guide.md](deployment-guide.md)) |
+| 8 | **Gateway role sync.** gateway-service `release-2.1.0`, which runs on dev, keeps the `cce-gateway` client roles the same as `api_permissions`: it deletes roles without rules and rewrites role descriptions | Agree with the gateway team to switch it off where the admin module runs, or to have the console save a role's rules before the gateway's next reload ([deployment-guide.md](deployment-guide.md#the-gateways-keycloak-role-sync)) |
+| 9 | **Can a retired protocol be restored?** The protocol API has no such call | Confirm with the protocol service team |
+| 10 | **Not built in this release:** an audit log screen, a read-only auditor role, and enforcement of `facility_scope` (stored and shown only) | Planned for a later release |

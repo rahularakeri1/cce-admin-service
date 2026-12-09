@@ -56,12 +56,6 @@ keycloak:
   insights-menu-client-id: ${KEYCLOAK_INSIGHTS_MENU_CLIENT_ID:cce-insights-ui}
   admin-menu-client-id: ${KEYCLOAK_ADMIN_MENU_CLIENT_ID:cce-admin-ui}
 
-springdoc:
-  swagger-ui:
-    path: /swagger-ui.html
-  api-docs:
-    path: /v3/api-docs
-
 logging:
   level:
     org.openphc.cce.admin: INFO
