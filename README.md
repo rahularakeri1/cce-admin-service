@@ -18,7 +18,7 @@ cd deploy-scripts/local && cp .env.example .env && docker compose up -d && ./scr
 Then, in this repository:
 
 ```bash
-python3 -I scripts/setup-realm-attributes.py     # once per realm: user attributes and the cce-profile scope
+python3 -I scripts/setup-realm-attributes.py     # once per realm: user attributes and token mappers
 ./gradlew bootRun                                # migrates ccedb, serves http://localhost:8085/admin/v1
 scripts/bootstrap-admin.sh testadmin@example.com # once: make an existing Keycloak user the first SUPER_ADMIN
 ```
