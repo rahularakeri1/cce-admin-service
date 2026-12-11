@@ -36,9 +36,11 @@ public class UserMenuSync {
   private static final Logger log = LoggerFactory.getLogger(UserMenuSync.class);
 
   private final KeycloakGateway keycloak;
+  private final RoleList roleList;
 
-  public UserMenuSync(KeycloakGateway keycloak) {
+  public UserMenuSync(KeycloakGateway keycloak, RoleList roleList) {
     this.keycloak = keycloak;
+    this.roleList = roleList;
   }
 
   /** At startup, after RoleBootstrap has given SUPER_ADMIN every menu. */
@@ -121,7 +123,7 @@ public class UserMenuSync {
 
   private Map<String, KeycloakRole> consoleRoles() {
     Map<String, KeycloakRole> byName = new LinkedHashMap<>();
-    for (KeycloakRole r : keycloak.listRoles()) {
+    for (KeycloakRole r : roleList.all()) {
       if (RoleDirectory.isConsoleRole(r)) {
         byName.put(r.name(), r);
       }

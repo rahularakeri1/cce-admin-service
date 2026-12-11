@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.client.KeycloakRole;
 import org.openphc.cce.admin.entity.Role;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,14 +38,22 @@ public class RoleDirectory {
   public static final String ATTR_UPDATED_AT = "cce_updated_at";
 
   private final KeycloakGateway keycloak;
+  private final RoleList roleList;
 
-  public RoleDirectory(KeycloakGateway keycloak) {
+  @Autowired
+  public RoleDirectory(KeycloakGateway keycloak, RoleList roleList) {
     this.keycloak = keycloak;
+    this.roleList = roleList;
+  }
+
+  /** Without Spring (unit tests): reads the role list from Keycloak on every call. */
+  public RoleDirectory(KeycloakGateway keycloak) {
+    this(keycloak, new RoleList(keycloak));
   }
 
   /** All console roles, by name. */
   public List<Role> findAll() {
-    return keycloak.listRoles().stream()
+    return roleList.all().stream()
         .filter(RoleDirectory::isConsoleRole)
         .map(RoleDirectory::toRole)
         .sorted(java.util.Comparator.comparing(Role::getName))
@@ -86,7 +95,11 @@ public class RoleDirectory {
     attrs.put(ATTR_DESCRIPTION, description);
     attrs.put(ATTR_CREATED_AT, now);
     attrs.put(ATTR_UPDATED_AT, now);
-    return toRole(keycloak.saveRole(name, displayName, attrs));
+    try {
+      return toRole(keycloak.saveRole(name, displayName, attrs));
+    } finally {
+      roleList.invalidate();
+    }
   }
 
   /** Changes display name and description of an existing console role (name, system flag and created time stay). */
@@ -95,7 +108,11 @@ public class RoleDirectory {
     attrs.put(ATTR_DISPLAY_NAME, displayName);
     attrs.put(ATTR_DESCRIPTION, description);
     attrs.put(ATTR_UPDATED_AT, OffsetDateTime.now().toString());
-    return toRole(keycloak.saveRole(name, displayName, attrs));
+    try {
+      return toRole(keycloak.saveRole(name, displayName, attrs));
+    } finally {
+      roleList.invalidate();
+    }
   }
 
   /**
@@ -130,13 +147,21 @@ public class RoleDirectory {
     // Keycloak's own description field is left as it is on an existing role (the gateway's sync writes its text there).
     String keycloakDescription =
         existing.map(KeycloakRole::description).filter(d -> d != null && !d.isBlank()).orElse(displayName);
-    keycloak.saveRole(name, keycloakDescription, attrs);
+    try {
+      keycloak.saveRole(name, keycloakDescription, attrs);
+    } finally {
+      roleList.invalidate();
+    }
     return true;
   }
 
   /** Deletes the Keycloak role (and with it its menus and its holders' assignments). */
   public void delete(String name) {
-    keycloak.deleteRole(name);
+    try {
+      keycloak.deleteRole(name);
+    } finally {
+      roleList.invalidate();
+    }
   }
 
   private static boolean isMissing(KeycloakRole r, String attribute) {
@@ -156,7 +181,8 @@ public class RoleDirectory {
         r.attribute(ATTR_DESCRIPTION),
         "true".equals(r.attribute(ATTR_SYSTEM)),
         time(r.attribute(ATTR_CREATED_AT)),
-        time(r.attribute(ATTR_UPDATED_AT)));
+        time(r.attribute(ATTR_UPDATED_AT)),
+        RoleMenus.keysOf(r));
   }
 
   /** The console's own display name; a role flagged by hand without one falls back to its Keycloak description, then its name. */
