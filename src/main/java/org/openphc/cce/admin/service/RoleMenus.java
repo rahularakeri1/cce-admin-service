@@ -18,9 +18,11 @@ public class RoleMenus {
   public static final String ATTR_MENUS = "cce_menus";
 
   private final KeycloakGateway keycloak;
+  private final RoleList roleList;
 
-  public RoleMenus(KeycloakGateway keycloak) {
+  public RoleMenus(KeycloakGateway keycloak, RoleList roleList) {
     this.keycloak = keycloak;
+    this.roleList = roleList;
   }
 
   /** The role's menu keys, in catalog order (empty if the role does not exist). */
@@ -35,7 +37,11 @@ public class RoleMenus {
 
   /** Makes the role hold exactly {@code keys} (known keys). One Keycloak write. */
   public void replace(String roleName, Collection<String> keys) {
-    keycloak.setRoleAttributeValues(roleName, ATTR_MENUS, inCatalogOrder(keys));
+    try {
+      keycloak.setRoleAttributeValues(roleName, ATTR_MENUS, inCatalogOrder(keys));
+    } finally {
+      roleList.invalidate();
+    }
   }
 
   /** Adds these keys to what the role already holds (never removes anything). */

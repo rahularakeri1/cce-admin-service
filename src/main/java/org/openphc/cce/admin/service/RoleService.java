@@ -64,12 +64,12 @@ public class RoleService {
 
   @Transactional(readOnly = true)
   public List<RoleResponse> list() {
-    return roleDirectory.findAll().stream().map(RoleResponse::from).toList();
+    return roleDirectory.findAll().stream().map(RoleResponse::withMenus).toList();
   }
 
   @Transactional(readOnly = true)
   public RoleResponse get(UUID id) {
-    return RoleResponse.from(find(id));
+    return RoleResponse.withMenus(find(id));
   }
 
   /**

@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -690,5 +691,86 @@ class RoleEndpointIntegrationTest {
   void aRoleThatCannotBeDeletedHereIsNotRemovedFromKeycloak() throws Exception {
     mockMvc.perform(delete("/admin/v1/roles/" + superAdminId()).with(token())).andExpect(status().isConflict());
     verify(keycloak, never()).deleteRole(anyString());
+  }
+
+  // ---- the role list is read once per request, and carries each role's menus ------------------
+
+  @Test
+  void theRoleListCarriesEachRolesMenusAndCostsOneRoleListReadWithNoPerRoleLookups() throws Exception {
+    UUID id = createRole(uniqueName());
+    saveMenus(id, List.of("dashboard", "facilities"));
+    String name = nameOf(id);
+    reset(keycloak);
+
+    String list =
+        mockMvc.perform(get("/admin/v1/roles").with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertThat(JsonPath.<List<List<String>>>read(list, "$.data[?(@.name=='" + name + "')].menuKeys").get(0)).containsExactly("dashboard", "facilities");
+    assertThat(JsonPath.<List<List<String>>>read(list, "$.data[?(@.name=='SUPER_ADMIN')].menuKeys").get(0)).containsExactlyElementsOf(ALL_KEYS);
+
+    verify(keycloak, times(1)).listRoles(); // the caller check and the list share one read
+    verify(keycloak, never()).findRole(anyString()); // no lookup per role
+  }
+
+  @Test
+  void aNewRequestReadsTheRoleListAgain_nothingIsKeptBetweenRequests() throws Exception {
+    reset(keycloak);
+
+    mockMvc.perform(get("/admin/v1/roles").with(token())).andExpect(status().isOk());
+    mockMvc.perform(get("/admin/v1/roles").with(token())).andExpect(status().isOk());
+
+    verify(keycloak, times(2)).listRoles();
+  }
+
+  @Test
+  void oneRoleCarriesItsMenusToo_butCreateAndUpdateResponsesDoNot() throws Exception {
+    String name = uniqueName();
+    String created =
+        mockMvc
+            .perform(
+                post("/admin/v1/roles")
+                    .with(token())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"" + name + "\",\"displayName\":\"Test\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.menuKeys").doesNotExist())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    UUID id = UUID.fromString(JsonPath.read(created, "$.data.id"));
+    saveMenus(id, List.of("events"));
+
+    String one =
+        mockMvc.perform(get("/admin/v1/roles/" + id).with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertThat(JsonPath.<List<String>>read(one, "$.data.menuKeys")).containsExactly("events");
+  }
+
+  @Test
+  void aMenusSaveIsSeenByTheMenuCopyWrittenInTheSameRequest() throws Exception {
+    // The role list kept for the request is dropped when the role's menus change, so the holders' copies use the new menus.
+    UUID id = createRole(uniqueName());
+    FakeRealm.Person holder = accounts().activeUser("same-request-holder");
+    accounts().grant(holder, nameOf(id));
+
+    saveMenus(id, List.of("dashboard"));
+
+    assertThat(holder.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("dashboard");
+  }
+
+  @Test
+  void changingAUsersRolesReadsTheRoleListOnceForTheWholeRequest() throws Exception {
+    UUID roleId = createRole(uniqueName());
+    FakeRealm.Person user = accounts().activeUser("role-change-user");
+    reset(keycloak);
+
+    mockMvc
+        .perform(
+            put("/admin/v1/users/" + user.getId() + "/roles")
+                .with(token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roleIds\":[\"" + roleId + "\"]}"))
+        .andExpect(status().isOk());
+
+    // caller check, role ids, the user's roles, the menu copy and the response all share one read
+    verify(keycloak, times(1)).listRoles();
   }
 }
