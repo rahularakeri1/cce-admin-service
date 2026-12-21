@@ -12,6 +12,7 @@ endpoint's fields, rules and error codes, see [api-reference.md](api-reference.m
 - [Flow 5 — Sidebar render](#flow-5--sidebar-render)
 - [Flow 6 — Users list (a read)](#flow-6--users-list-a-read)
 - [Flow 7 — Roles list (a read)](#flow-7--roles-list-a-read)
+- [Flow 8 — Home dashboard (a read)](#flow-8--home-dashboard-a-read)
 
 ---
 
@@ -271,3 +272,40 @@ sequenceDiagram
 
 The whole screen costs the caller reads plus one role list read: the menus are an attribute of each role, already in that list.
 `GET /roles/:id/menus` is still there for reading one role's menus.
+
+---
+
+## Flow 8 — Home dashboard (a read)
+
+`GET /admin/v1/dashboard`, called by the console's Home page for a user who has the Users tab (so a `SUPER_ADMIN`). It
+writes nothing. Keycloak is required; the database is best effort.
+
+```mermaid
+sequenceDiagram
+    participant UI as cce-admin-ui
+    participant GW as gateway-service
+    participant AS as cce-admin-service
+    participant KC as Keycloak
+    participant DB as ccedb
+
+    UI->>GW: GET /admin/v1/dashboard, Bearer JWT
+    GW->>AS: forward, after the same token and api_permissions check as Flow 6
+    AS->>KC: read the caller (the identity check of Flow 6)
+    Note over AS: not SUPER_ADMIN: 403
+    AS->>KC: list roles (once), keep those flagged cce_console_role
+    AS->>KC: list users (up to 1000)
+    loop each console role (N)
+        AS->>KC: members of the role (up to 1000)
+    end
+    loop each user who could need attention (M)
+        AS->>KC: read the user's credentials
+    end
+    AS->>DB: last 10 admin_audit_log rows, and the failure rows of the last 30 days (at most 20) with their count
+    Note over AS: database failure: checks.database DOWN, those parts null
+    AS->>AS: count users and attention states, find roles with no members
+    AS-->>UI: 200 { data: summary }
+```
+
+Any Keycloak failure is `502 KEYCLOAK_ERROR`, and the Home page shows that Keycloak cannot be reached. The protocols card is
+not part of this flow: the console reads `cce-protocol-service` through the gateway itself (see
+[api-reference.md § Protocols](api-reference.md#protocols)).

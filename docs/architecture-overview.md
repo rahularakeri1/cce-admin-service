@@ -5,8 +5,8 @@ menus each user sees, and which API calls each role may make. This document desc
 Read it from top to bottom: what the service does, how it fits with the other services, where its data lives, how a
 request is handled, and then the details.
 
-**At a glance:** Spring Boot 4.2.0 (Jackson 3), Java 21, built with Gradle, port 8085, base path `/admin/v1`, 17 operations over 10 paths (users 7,
-roles 9, and `/health`).
+**At a glance:** Spring Boot 4.2.0 (Jackson 3), Java 21, built with Gradle, port 8085, base path `/admin/v1`, 18 operations over 11 paths (users 7,
+roles 9, `/dashboard` and `/health`).
 
 Related: [api-reference.md](api-reference.md) (every endpoint), [data-dictionary.md](data-dictionary.md) (the two
 database tables), [flow-diagrams.md](flow-diagrams.md) (step-by-step flows), [deployment-guide.md](deployment-guide.md).
@@ -460,6 +460,33 @@ contained the menu roles of its menus (a composite role).
   shared `cce-profile` scope, so the Insights token does not carry the admin menus or the other way round. Another client
   that should draw a console's menus (for example a test copy of a console) needs the same mapper; the realm script adds
   it when that client is named ([deployment-guide.md](deployment-guide.md#keycloak-realm-setup-once-per-environment)).
+
+### 10.9 The Home page reads one summary
+
+The admin console opens on a **Home** page instead of the first tab. It answers "what state is the console in, what needs
+attention, what changed recently". Endpoint: [api-reference.md § Home dashboard](api-reference.md#home-dashboard).
+
+- **One read, no new store.** `GET /dashboard` puts together what this service can already read: users and their
+  `attention` from Keycloak, the console roles and their members from Keycloak, and the last audit rows. It keeps nothing
+  and caches nothing; every call reads again.
+- **`SUPER_ADMIN` only**, like every management endpoint. No new gateway rule: `SUPER_ADMIN` already holds `GET /admin/v1/**`.
+- **Home is not a menu.** It has no menu key and nothing to assign in Keycloak. Every user with at least one admin tab sees
+  it, and its cards follow their tabs: the users, roles and activity cards need the Users tab (which only `SUPER_ADMIN` can
+  hold, so only `SUPER_ADMIN` calls `GET /dashboard`); the protocols card needs the Protocols tab. A user with only the
+  Protocols tab sees only the protocols card.
+- **Protocols are counted by the console, not here.** This service does not store or proxy protocols, so the console reads
+  `cce-protocol-service` through the gateway with the user's own token, as the Protocols tab does. The console also warns
+  about a protocol URL with more than one `ACTIVE` version (both versions keep enrolling patients).
+- **Failed changes are listed, not only counted.** The `USER_PROVISIONING_FAILED` and `USER_SYNC_FAILED` rows of the last
+  30 days come back with the username, the operation and Keycloak's reason, and whether the user exists now. A failed
+  creation has no account any more (it was deleted again), so it could never show up in a filtered Users list; listing the
+  rows on Home covers both kinds. A full, searchable history is the job of a later audit screen.
+- **No settings checks.** Home does not report Keycloak's email server or brute-force settings: an admin cannot act on them
+  from the console, and Keycloak's own screens show them. The only check is the database, to explain a card that cannot load.
+- **Partial answers over failures.** The database parts are best effort (`DOWN` / `null`), so a database problem still shows
+  the users and roles. Keycloak is required: without it the caller cannot be identified, so the call is a `502`.
+- **Known limit:** the user counts come from the same 1000-user read as the Users list; `people.capped` says when that limit
+  was reached.
 
 ---
 
