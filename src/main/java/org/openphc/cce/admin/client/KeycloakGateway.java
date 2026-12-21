@@ -12,6 +12,9 @@ import java.util.Map;
  */
 public interface KeycloakGateway {
 
+  /** The most users (or members of a role) one read returns; Home and the Users list note when it is reached. */
+  int READ_LIMIT = 1000;
+
   /** Deletes this one role from the configured pocket (a missing role is ignored). */
   void deleteRole(String roleName);
 

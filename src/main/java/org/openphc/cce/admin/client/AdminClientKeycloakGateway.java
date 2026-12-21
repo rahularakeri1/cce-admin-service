@@ -362,7 +362,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public List<KeycloakUser> listUsers() {
     try {
-      return realm().users().search("*", 0, 1000, false).stream().map(AdminClientKeycloakGateway::toUser).toList();
+      return realm().users().search("*", 0, READ_LIMIT, false).stream().map(AdminClientKeycloakGateway::toUser).toList();
     } catch (RuntimeException e) {
       throw failure("reading users", e);
     }
@@ -381,7 +381,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public List<String> usersInRole(String roleName) {
     try {
-      return rolesResource(realm()).get(roleName).getUserMembers(0, 1000).stream().map(UserRepresentation::getId).toList();
+      return rolesResource(realm()).get(roleName).getUserMembers(0, READ_LIMIT).stream().map(UserRepresentation::getId).toList();
     } catch (NotFoundException e) {
       return List.of();
     } catch (RuntimeException e) {

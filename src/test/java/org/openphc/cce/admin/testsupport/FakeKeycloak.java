@@ -234,7 +234,7 @@ public class FakeKeycloak implements KeycloakGateway {
   @Override
   public List<KeycloakUser> listUsers() {
     enter("listUsers", null);
-    return realm.all().stream().map(FakeKeycloak::toUser).toList();
+    return realm.all().stream().limit(READ_LIMIT).map(FakeKeycloak::toUser).toList();
   }
 
   @Override

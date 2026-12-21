@@ -42,7 +42,8 @@ public class UserQueryService {
 
   public record Result(List<UserResponse> users, PageMeta pagination) {}
 
-  public Result list(String status, UUID roleId, String facilityScope, String q, Integer page, Integer pageSize) {
+  public Result list(
+      String status, UUID roleId, String facilityScope, String attention, String q, Integer page, Integer pageSize) {
     int pageNo = page == null ? 0 : page;
     int size = pageSize == null ? DEFAULT_PAGE_SIZE : pageSize;
     if (pageNo < 0) {
@@ -59,6 +60,7 @@ public class UserQueryService {
         default -> throw new ValidationException("Unknown status: " + status);
       }
     }
+    Attention attentionFilter = parseAttention(attention);
     Role roleFilter = null;
     if (roleId != null) {
       roleFilter = roleDirectory.findById(roleId).orElse(null);
@@ -80,17 +82,44 @@ public class UserQueryService {
       if (needle != null && !matches(u, needle)) continue;
       matching.add(u);
     }
+    Instant now = Instant.now();
+    // With the attention filter the state must be known before paging, so it is worked out for everyone still matching (the
+    // credentials are read only for people who could need attention). Kept, so the page below doesn't ask a second time.
+    Map<String, String> attentionById = new HashMap<>();
+    if (attentionFilter != null) {
+      matching.removeIf(
+          u -> {
+            String a = attentionService.forUser(u, now);
+            attentionById.put(u.id(), a);
+            return !attentionFilter.name().equals(a);
+          });
+    }
     matching.sort(
         Comparator.comparing(KeycloakUser::createdAt, Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(KeycloakUser::id));
 
     int from = Math.min(pageNo * size, matching.size());
     int to = Math.min(from + size, matching.size());
-    Instant now = Instant.now();
     List<UserResponse> users =
         matching.subList(from, to).stream()
-            .map(u -> UserResponse.from(u, rolesByUser.getOrDefault(u.id(), List.of()), attentionService.forUser(u, now)))
+            .map(
+                u ->
+                    UserResponse.from(
+                        u,
+                        rolesByUser.getOrDefault(u.id(), List.of()),
+                        attentionById.containsKey(u.id()) ? attentionById.get(u.id()) : attentionService.forUser(u, now)))
             .toList();
     return new Result(users, new PageMeta(pageNo, size, matching.size()));
+  }
+
+  private static Attention parseAttention(String value) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    try {
+      return Attention.valueOf(value.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw new ValidationException("Unknown attention: " + value);
+    }
   }
 
   public UserResponse get(UUID id) {
