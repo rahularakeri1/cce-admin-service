@@ -836,7 +836,7 @@ The key `people` holds the counts of users.
 | `activity.failed[].operation` | What failed: `creation` for `USER_PROVISIONING_FAILED`; for `USER_SYNC_FAILED` the operation the row recorded: `profile update`, `deactivation`, `reactivation` or `role change` |
 | `activity.failed[].username`, `reason` | From the row's `after`: the user's username and Keycloak's error message |
 | `activity.failed[].personExists` | Whether Keycloak has a user with that id **now**. A failed creation is normally `false`: the half-created account was deleted again, so the fix is to create the user again. `true` means the user can be opened and checked |
-| `activity.failedLast30Days` | How many rows of the last 30 days have the action `USER_PROVISIONING_FAILED` or `USER_SYNC_FAILED`, the two "look at this user in Keycloak" actions ([data-dictionary.md §3](data-dictionary.md#3-admin_audit_log-who-changed-what)); it can be more than the 20 listed. `null` when the database could not be read |
+| `activity.failedLast30Days` | How many rows of the last 30 days have the action `USER_PROVISIONING_FAILED` or `USER_SYNC_FAILED`, the two "look at this user in Keycloak" actions ([data-dictionary.md §4](data-dictionary.md#4-admin_audit_log-who-changed-what)); it can be more than the 20 listed. `null` when the database could not be read |
 
 **What it does not include.**
 
