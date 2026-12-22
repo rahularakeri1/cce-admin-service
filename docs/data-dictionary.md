@@ -45,8 +45,10 @@ flowchart LR
    `api_permissions` has a rule for one of those roles, that HTTP method and that path.
 2. **An admin changes a user, a role or a role's menus.** The service makes the change in Keycloak and writes one row to
    `admin_audit_log`.
-3. **An admin changes a role's rules** (the Permissions tab). The service replaces that role's rows in `api_permissions` and
-   writes one audit row, in one transaction. Keycloak is not changed.
+3. **An admin changes a role's access** (the Access tab). In one transaction the service writes one audit row, rewrites the role's
+   *generated* rows in `api_permissions` (the rows its ticked screens need) and, still inside the transaction, writes the role's group in
+   Keycloak; if Keycloak fails, the transaction rolls back. Rules that no screen generated are kept. Saving a role's rules by hand
+   (`PUT /roles/:id/permissions`) replaces the rows and does not touch Keycloak.
 4. **The gateway reloads `api_permissions` on its timer.** The new rules apply on every gateway replica, with no restart.
 
 The tables have no foreign keys, to each other or to anything else. They point at Keycloak by value:
@@ -74,7 +76,7 @@ columns here without checking the gateway first.
 | `http_method` | `VARCHAR(10)` | No | | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` |
 | `uri_pattern` | `VARCHAR(512)` | No | | Ant-style path pattern. This service requires it to start with `/` and to contain no spaces |
 | `description` | `TEXT` | Yes | | Free text |
-| `resource_category` | `VARCHAR(255)` | Yes | | Group name shown as "category" in the Permissions tab |
+| `resource_category` | `VARCHAR(255)` | Yes | | Free text. A value that starts with `screen:` (for example `screen:dashboard`) marks a **generated** row: the rows of a role's ticked screens, which only the Access tab's save rewrites. Any other value, or none, is an "other rule" that is kept as it is |
 | `created_at` | `TIMESTAMP` | No | `now()` | Set when the row is inserted |
 | `updated_at` | `TIMESTAMP` | No | `now()` | Set when the row is changed |
 
@@ -219,10 +221,11 @@ menu attributes ([7.3](#73-on-groups)); it never overwrites any other value that
 ### 7.3 On groups
 
 Each console role has a Keycloak group of the same name. The group maps the role (a realm role or a client role, as
-`JWT_ROLES_CLAIM_PATH` says), holds the users who have the role as its members, and carries the role's menus as attributes.
+`JWT_ROLES_CLAIM_PATH` says), holds the users who have the role as its members, and carries the role's screens as attributes ([api-reference.md, Screens](api-reference.md#screens)).
 Group attributes need no declaration in Keycloak. Only the groups of console roles are managed; any other group is left alone.
 
 | Attribute | Set by | Values | When missing | Used for |
 |---|---|---|---|---|
-| `cce_insights_menus` | The console: `PUT /roles/:id/menus`; the service at startup gives `SUPER_ADMIN` every menu | Multi-valued: the Insights menu keys (`dashboard`, `facilities`, …) of the role ([api-reference.md](api-reference.md#menu-keys)). A key not in the catalog is ignored | No Insights menus | Keycloak's *User Attribute* mapper (with *Aggregate attribute values*) on the `cce-insights-ui` client puts the menus of all the user's groups into the claim `cce_insights_menus`, only in the Insights UI's token |
-| `cce_admin_menus` | As `cce_insights_menus` | Multi-valued: the admin console's menu keys (`admin-users`, `admin-roles`, `admin-protocols`) | No admin tabs | The same, for the claim `cce_admin_menus` in the admin console's token |
+| `cce_insights_menus` | The console: `PUT /roles/:id/access` (or `PUT /roles/:id/menus`); the service at startup gives `SUPER_ADMIN` every menu | Multi-valued: the Insights menu keys (`dashboard`, `facilities`, …) of the role ([api-reference.md](api-reference.md#menu-keys)). A key not in the catalog is ignored | No Insights menus | Keycloak's *User Attribute* mapper (with *Aggregate attribute values*) on the `cce-insights-ui` client puts the menus of all the user's groups into the claim `cce_insights_menus`, only in the Insights UI's token |
+| `cce_admin_menus` | As `cce_insights_menus` | Multi-valued: the admin console's menu keys (`admin-users`, `admin-roles`, `admin-protocols`) and, for a role saved through the Access tab, the Protocols action keys (`admin-protocols:view`, `:upload`, `:retire`, `:reindex`) | No admin tabs | The same, for the claim `cce_admin_menus` in the admin console's token. The console shows an action's button only when its key is there |
+| `cce_data_screens` | The Access tab (`PUT /roles/:id/access`) | Multi-valued: the data-only screens the role holds (`practitioners`, `intelligence`, `exports`) | None | The Access tab, and the rows these screens generate. It is **not** put in any token |
