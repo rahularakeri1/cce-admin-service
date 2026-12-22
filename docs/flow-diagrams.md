@@ -51,10 +51,9 @@ flowchart TD
     C -->|yes| F["create the Keycloak account"]
     F -->|Keycloak already has that username/email| G0["409 USERNAME_IN_USE / EMAIL_IN_USE<br/>(nothing created)"]
     F -->|fails| G["502 KEYCLOAK_ERROR — no audit row<br/>(after a timeout the account may exist anyway, see note)"]
-    F -->|succeeds| H["set attribute facility_scope (only if given),<br/>then assign the roles"]
+    F -->|succeeds| H["set attribute facility_scope (only if given),<br/>then add the user to the group of each role"]
     H -->|fails| I["delete the account again (best effort),<br/>audit USER_PROVISIONING_FAILED in its own transaction,<br/>entity_id = Keycloak account id — 502 KEYCLOAK_ERROR"]
-    H -->|succeeds| H2["write the menu copy cce_insights_menus / cce_admin_menus<br/>(a failure is only logged; the next re-sync writes it)"]
-    H2 --> J["audit USER_CREATED (entity_id = Keycloak id)"]
+    H -->|succeeds| J["audit USER_CREATED (entity_id = Keycloak id)"]
     J --> K["send VERIFY_EMAIL + UPDATE_PASSWORD<br/>action email (72 h link)"]
     K -->|send fails| L["201 Created with a warning: invitation not sent<br/>audit row gets inviteEmailSent:false; attention = INVITE_EXPIRED"]
     K -->|succeeds| N["stamp attribute cce_invite_sent_at<br/>(a failure to stamp is only logged)"]
@@ -94,14 +93,14 @@ flowchart TD
     D -->|no| E["200 — no Keycloak change, no audit row"]
     D -->|yes| F3{"removing SUPER_ADMIN from the<br/>last active holder? (asked of Keycloak)"}
     F3 -->|yes| F4["409 LAST_SUPER_ADMIN — nothing changed"]
-    F3 -->|no| H["Keycloak: assign ONLY the added roles, then remove ONLY the removed roles"]
+    F3 -->|no| H["Keycloak: add the user to ONLY the groups of the added roles,<br/>then remove them from ONLY the groups of the removed roles"]
     H -->|a call fails| I["reverse the calls already applied (best effort) — 502 KEYCLOAK_ERROR, no audit row"]
-    H -->|succeeds| J["audit USER_ROLES_UPDATED"]
-    J --> J2["rewrite the user's menu copy (a failure is only logged;<br/>the next re-sync writes it) — 200"]
+    H -->|succeeds| J["audit USER_ROLES_UPDATED — 200"]
     I -->|a reversal failed too| M["USER_SYNC_FAILED audit row, own transaction"]
 ```
 
-Only the changed roles are touched: a user with 5 roles who gains a 6th costs one Keycloak assign call, not six.
+Only the changed roles are touched: a user with 5 roles who gains a 6th costs one Keycloak add-to-group call, not six. The
+menus follow with the groups, so there is nothing to rewrite.
 
 The same pattern (apply changes, each with its reversal, then audit) is used by:
 
@@ -167,47 +166,23 @@ sequenceDiagram
 
     User->>UI: sign in (Keycloak, PKCE)
     UI->>KC: authorization code + PKCE
-    KC->>KC: the login client's User Attribute mapper copies that console's menus<br/>(cce-insights-ui gets cce_insights_menus, cce-admin-ui gets cce_admin_menus)
+    KC->>KC: the login client's User Attribute mapper (aggregate on) collects that console's menus<br/>from the user's groups (cce-insights-ui gets cce_insights_menus, cce-admin-ui gets cce_admin_menus)
     KC-->>UI: access token (that console's menus claim only)
     UI->>UI: menu keys from its own claim + fixed label/icon/order list in code
     UI->>UI: draw the sidebar. A menu without its key is not drawn, and its screen redirects
     Note over UI,AS: no call to the admin service for menus
 
     Admin->>AS: PUT /admin/v1/roles/:id/menus
-    AS->>KC: write the role's cce_menus attribute (with the audit row, in one transaction)
-    AS->>KC: list the role's holders
-    loop each holder whose menus changed
-        AS->>KC: write the user's cce_insights_menus / cce_admin_menus
-    end
+    AS->>KC: write the role's group attributes cce_insights_menus / cce_admin_menus<br/>(with the audit row, in one transaction)
     AS-->>Admin: 200 { menuKeys }
-    Note over UI,KC: users see the change at their next token renewal or sign-in
+    Note over UI,KC: every member sees the change at their next token renewal or sign-in
 ```
 
 A menu change reaches users at their next token renewal or sign-in. How long a token lives is a realm setting; both consoles
 renew the token when their browser tab regains focus, at most every 30 seconds.
 
-The admin service takes part only in keeping the menus in Keycloak: the role's `cce_menus` attribute and each user's copy.
-A copy write that fails is only logged. At startup and every `MENU_SYNC_INTERVAL` (5 minutes by default) the service re-syncs
-every copy:
-
-```mermaid
-sequenceDiagram
-    participant AS as cce-admin-service (UserMenuSync)
-    participant KC as Keycloak
-
-    AS->>KC: list roles, keep those flagged cce_console_role (with cce_menus)
-    loop each console role (N)
-        AS->>KC: members of the role (up to 1000)
-    end
-    AS->>KC: list users with their attributes (up to 1000)
-    AS->>AS: each user's menus = every menu of every console role they hold, split by console
-    loop each user whose copy differs (or who holds no console role but has a copy)
-        AS->>KC: write cce_insights_menus / cce_admin_menus
-    end
-```
-
-So a copy that missed an update, or a role or attribute changed by hand in Keycloak, is right again within that interval;
-see [architecture-overview.md §3.3](architecture-overview.md#33-menus).
+The admin service takes part only in writing the menus on the role's group. It writes no user and runs no job: Keycloak reads
+the groups when it builds each token (see [architecture-overview.md §3.3](architecture-overview.md#33-menus)).
 
 ---
 
@@ -232,7 +207,7 @@ sequenceDiagram
     AS->>AS: check query params (400 on a bad one)
     AS->>KC: list roles, keep those flagged cce_console_role
     loop each console role (N)
-        AS->>KC: members of the role (up to 1000)
+        AS->>KC: members of the role's group (up to 1000)
     end
     AS->>KC: list users (up to 1000)
     AS->>AS: filter (status, facility scope, role, text), sort newest first, take the page
@@ -265,12 +240,14 @@ sequenceDiagram
     GW->>AS: forward, after the same token and api_permissions check as Flow 6
     AS->>KC: read the caller (the identity check of Flow 6)
     AS->>KC: list roles (once, the response reuses this read)
+    AS->>KC: list groups with their attributes (one call)
     AS->>AS: keep roles flagged cce_console_role, sort by name
-    AS->>AS: menu keys from each role's cce_menus attribute
+    AS->>AS: menu keys from the attributes of each role's group
     AS-->>UI: 200 { data: roles, each with menuKeys }
 ```
 
-The whole screen costs the caller reads plus one role list read: the menus are an attribute of each role, already in that list.
+The whole screen costs the caller reads plus one role list read and one group list read: the menus are attributes of each role's
+group, and the group list carries them.
 `GET /roles/:id/menus` is still there for reading one role's menus.
 
 ---
@@ -295,7 +272,7 @@ sequenceDiagram
     AS->>KC: list roles (once), keep those flagged cce_console_role
     AS->>KC: list users (up to 1000)
     loop each console role (N)
-        AS->>KC: members of the role (up to 1000)
+        AS->>KC: members of the role's group (up to 1000)
     end
     loop each user who could need attention (M)
         AS->>KC: read the user's credentials
