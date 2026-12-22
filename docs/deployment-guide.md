@@ -253,10 +253,62 @@ For an environment that has the gateway and the Insights console but not yet the
 4. **Existing Insights users.** The Insights console draws its sidebar from the token. A user with no console role that
    carries menus has no menus claim and sees "No access". Before the Insights menus mapper goes live, give every existing
    Insights user a console role with the menus they need. Their data access through the gateway does not change.
+   `scripts/onboard-existing-users.py` does this ([below](#onboarding-existing-insights-users)).
 5. **Order.** Deploy the admin service first, then the consoles, so a console never calls a service that is not there.
 6. **Back up** the realm's roles, groups and users first, and run the realm script and the checks above.
 
 There is nothing to migrate: the first rollout starts on groups.
+
+### Onboarding existing Insights users
+
+An environment that already runs the gateway and the Insights console has users who hold gateway roles directly (for example
+`INSIGHTS_READ`) and no console roles, so no groups and no menus in their tokens. `scripts/onboard-existing-users.py` puts the
+people among them into one starter console role, so they keep their sidebar when the menus mapper goes live.
+
+**The starter role is `INSIGHTS_VIEWER`:**
+
+| | |
+|---|---|
+| Menus | the 7 Insights menus (`dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`, `ingestion`); **no admin console tab** |
+| Gateway rule | `GET /v1/insights/**` (the same as `INSIGHTS_READ`; it also keeps the role alive under the gateway's role sync) |
+| Group | made by the service with the role, so the menus reach the token |
+
+It is **additive**: the users keep the gateway roles they hold, so their data access does not change; the new role only adds
+the menus. It never gives `SUPER_ADMIN`. That role includes the Users and Roles tabs and every `/admin/v1/**` call, so it goes
+only to the named admins, through `bootstrap-admin.sh` ([above](#first-deploy-to-a-new-environment)). Narrower roles
+(`FACILITY_ADMIN`, `PATIENT_VIEWER`, a Protocols role) are not seeded: an admin creates them in the console when someone needs one.
+
+**Who is picked.** An enabled user who holds `INSIGHTS_READ` and holds no gateway role other than `INSIGHTS_READ` and
+`COMPLIANCE_READ`. Anyone with another role (an emitter, a test suite, an HIE adapter: `COLLECTOR_EVENTS_WRITE`,
+`EMITTER_INBOUND_WRITE`, `COMPLIANCE_WRITE`, …) is treated as a system account and skipped, and so is a user who already holds a
+console role. `--include` and `--exclude` (comma-separated usernames) override the choice.
+
+**Running it.** The default is read-only and prints each user, their roles and what it would do:
+
+```
+python3 -I scripts/onboard-existing-users.py            # list only
+user                    gateway roles                    decision
+alice                   INSIGHTS_READ                    add to INSIGHTS_VIEWER
+bob                     INSIGHTS_READ, COMPLIANCE_READ   add to INSIGHTS_VIEWER
+emitter-inbound         EMITTER_INBOUND_WRITE            skip: system account (EMITTER_INBOUND_WRITE)
+carol                   FACILITY_ADMIN (console)         skip: already holds a console role
+```
+
+With `--apply` it makes the changes **through the admin service**, so the role, its group, its audit rows and its rule are made
+the normal way. It needs the service running and a `SUPER_ADMIN`'s access token in `ADMIN_TOKEN` (copy it from a signed-in
+session, or use `ADMIN_USER`, `ADMIN_PASSWORD` and `TOKEN_CLIENT`, a client that allows password login). In order it:
+
+1. creates `INSIGHTS_VIEWER` if missing (`POST /roles`);
+2. sets its 7 menus (`PUT /roles/:id/menus`);
+3. makes sure it has the rule `GET /v1/insights/**` (`PUT /roles/:id/permissions`, keeping any other rule);
+4. gives the role to each picked user (`PUT /users/:id/roles`, keeping any console role they already hold).
+
+Safe to re-run: what is already in place is skipped. Reading needs a Keycloak admin login (`KC`, `REALM`, `KC_ADMIN`,
+`KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH`, like the other scripts); writing needs the service (`ADMIN_API`, default
+`http://localhost:8085/admin/v1`). Other options: `--role` (default `INSIGHTS_VIEWER`), `--source-role` (default `INSIGHTS_READ`).
+
+**Order.** Run it after the admin service is deployed and before the Insights menus mapper goes live (and before an Insights
+UI that reads the menus claim is deployed). A user's menus then reach their token at the next renewal.
 
 ## Upgrading a database that ran an older version
 
