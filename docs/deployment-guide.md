@@ -242,20 +242,47 @@ There is no UI path to create the first admin, so the order matters:
 
 ### Checklist for a first rollout of the admin module
 
-For an environment that has the gateway and the Insights console but not yet the admin module (the dev environment today):
+For an environment that has the gateway and the Insights console but not yet the admin module (the dev environment, read on
+2026-12-22). Everything below is **configuration and deployment**: the gateway (release-2.1.0) needs no code change.
 
-1. **Gateway route.** Add a route for `/admin/**` to the admin service, with the JWT filter, as in `gateway-service`'s
-   configuration. Without it the admin console's calls never reach the service.
-2. **Role location.** If console roles are client roles of `cce-gateway`, set `JWT_ROLES_CLAIM_PATH=resource_access.cce-gateway.roles`
+**What dev had on 2026-12-22:** no admin service or console deployment, no gateway route for `/admin/**`, no `/admin` ingress path,
+`ALLOWED_ORIGINS` empty (it comes from the `cce-config` config map), `KEYCLOAK_ROLE_SYNC_ENABLED=true`, and the roles claim and
+audience already right (`resource_access.cce-gateway.roles`, `cce-gateway`). Console roles there are client roles of `cce-gateway`.
+
+1. **Keycloak clients.** Create `cce-admin-ui` (public, PKCE, the console's redirect URI, with the `gateway-audience` scope so the
+   token's audience includes `cce-gateway`) and `cce-admin-service` (confidential, service account, with the `realm-management`
+   roles in [Keycloak realm setup](#keycloak-realm-setup-once-per-environment); its secret goes into the environment's secret store).
+   Then run the realm script.
+2. **Gateway route.** Add a route for `/admin/**` to the admin service, with the JWT filter, in the gateway's environment settings, in
+   the same pattern as its other routes (5 is the next free index on dev; the service name and port are the deployment's):
+
+   ```
+   SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_ROUTES_5_ID=cce-admin-service
+   SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_ROUTES_5_URI=http://cce-admin-service:8085
+   SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_ROUTES_5_PREDICATES_0=Path=/admin/**
+   SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_ROUTES_5_FILTERS_0_NAME=JwtValidationFilter
+   ```
+
+   Without it the admin console's calls never reach the service.
+3. **Gateway settings.** `ALLOWED_ORIGINS` must contain the admin console's address, or the browser's saves (POST, PUT) are refused.
+   `JWT_ROLES_CLAIM_PATH` must equal the admin service's value. `PERMISSIONS_REFRESH_INTERVAL` is `5m` by default; a shorter value
+   makes a changed rule apply sooner.
+4. **Ingress.** Add a path for the admin console's address, and for `/admin` if the console is served from the same host, to the
+   environment's ingress. Dev's ingress today sends only `/insights`, `/v1`, `/auth`, `/grafana` and `/kafka-ui`.
+5. **Role location.** If console roles are client roles of `cce-gateway`, set `JWT_ROLES_CLAIM_PATH=resource_access.cce-gateway.roles`
    here and on the gateway. Each group then maps a client role of that client; nothing else differs.
-3. **Gateway role sync.** Decide it with the owners of the environment ([above](#the-gateways-keycloak-role-sync)): turn it off
-   where the admin module runs, or make sure every console role always has at least one `api_permissions` row.
-4. **Existing Insights users.** The Insights console draws its sidebar from the token. A user with no console role that
+6. **Gateway role sync.** Decide it with the owners of the environment ([above](#the-gateways-keycloak-role-sync)): set
+   `KEYCLOAK_ROLE_SYNC_ENABLED=false` where the admin module runs, or make sure every console role always has at least one
+   `api_permissions` row. It is a setting of the shared gateway, so it affects every user of that environment.
+7. **Existing Insights users.** The Insights console draws its sidebar from the token. A user with no console role that
    carries menus has no menus claim and sees "No access". Before the Insights menus mapper goes live, give every existing
    Insights user a console role with the menus they need. Their data access through the gateway does not change.
    `scripts/onboard-existing-users.py` does this ([below](#onboarding-existing-insights-users)).
-5. **Order.** Deploy the admin service first, then the consoles, so a console never calls a service that is not there.
-6. **Back up** the realm's roles, groups and users first, and run the realm script and the checks above.
+8. **Order.** Deploy the admin service first, then the consoles, so a console never calls a service that is not there.
+9. **Back up** the realm's roles, groups and users first, and run the realm script and the checks above.
+
+Make every change in the environment's deployment files (here `deploy-scripts`), not on the running pods: a manual edit is overwritten
+by the next deploy.
 
 There is nothing to migrate: the first rollout starts on groups.
 
