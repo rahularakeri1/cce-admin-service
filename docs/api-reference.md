@@ -7,6 +7,8 @@ behind each rule. The service serves no Swagger UI or OpenAPI spec
 ([architecture-overview.md §10.6](architecture-overview.md#106-no-swagger)).
 
 The service has 18 operations over 11 paths: 7 on users, 9 on roles, plus `GET /dashboard` and `GET /health`.
+For a map of why each endpoint exists, who calls it from which screen and what happens behind it, see
+[endpoint-catalog.md](endpoint-catalog.md).
 
 Keycloak is the only store of users, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`). See [data-dictionary.md](data-dictionary.md) for their columns, and
