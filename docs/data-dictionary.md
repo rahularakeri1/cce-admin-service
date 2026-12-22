@@ -116,7 +116,9 @@ Every change made through this service writes exactly one row. The table is appe
 | `idx_admin_audit_log_actor` | `actor_id` | What this administrator did |
 | `idx_admin_audit_log_created` | `created_at` | Time-range queries |
 
-The log is read with SQL. The console has no screen for it.
+The only reader today is the Home page's `GET /dashboard`: the last 10 rows, and the two failure actions below over the last
+30 days ([api-reference.md § Home dashboard](api-reference.md#home-dashboard)). There is no screen to search the whole log
+yet; query it with SQL.
 
 **Rows that flag a problem.** Two actions mean "look at this user in Keycloak":
 - `USER_PROVISIONING_FAILED`: Keycloak created the account but a later step failed. The service deleted the account again and wrote
@@ -185,8 +187,8 @@ attributes, listed here. Every value is a string. When an attribute is missing, 
 
 ### 7.1 On users
 
-All six are declared in the realm's user profile by `scripts/setup-realm-attributes.py`, admin-only (a user can neither see
-nor change them in their Keycloak account), and single-valued except the two menu copies. Keycloak refuses an attribute that is not declared, so the
+All four are declared in the realm's user profile by `scripts/setup-realm-attributes.py`, admin-only (a user can neither see
+nor change them in their Keycloak account), and single-valued. Keycloak refuses an attribute that is not declared, so the
 script must run once per environment ([deployment-guide.md](deployment-guide.md#keycloak-realm-setup-once-per-environment)).
 
 | Attribute | Set by | Values | When missing | Used for |
@@ -195,8 +197,6 @@ script must run once per environment ([deployment-guide.md](deployment-guide.md#
 | `cce_system` | `scripts/bootstrap-admin.sh`, on the user it is run for (the first `SUPER_ADMIN`) | `true` or `false` (the user profile allows no other value) | `false` | A system account (`isSystem` in the API): the console refuses to change its profile, status or roles (`409 SYSTEM_USER_IMMUTABLE`), so no admin can lock it out. A password reset is still allowed |
 | `cce_invite_sent_at` | The service, when the invitation email is sent at user creation | An ISO-8601 UTC time, e.g. `2026-12-09T05:12:30.123Z` | The account's creation time is used | Working out `attention`: `INVITE_PENDING` while the link is inside its lifespan (`KEYCLOAK_INVITE_LIFESPAN_SECONDS`, 72 h), `INVITE_EXPIRED` after it ([api-reference.md](api-reference.md#attention)) |
 | `cce_reset_sent_at` | The service, when a password-reset email is sent | An ISO-8601 UTC time | No reset sent | `RESET_PENDING` while the reset link is inside its lifespan and the password is older than the email |
-| `cce_insights_menus` | Only the service: when a role's menus are saved, a user is created or a user's roles change, and at every re-sync (`MENU_SYNC_INTERVAL`); `scripts/bootstrap-admin.sh` for the first `SUPER_ADMIN` | Multi-valued: the Insights menu keys (`dashboard`, `facilities`, …) of every console role the user holds, in catalog order | No Insights menus | Put in the Insights UI's access token, and only there, as the claim `cce_insights_menus` by a mapper on the `cce-insights-ui` client (its dedicated scope); the Insights sidebar is drawn from it. A copy: never edit it by hand, the next re-sync overwrites it ([architecture-overview.md §3.3](architecture-overview.md#33-menus)) |
-| `cce_admin_menus` | As `cce_insights_menus` | Multi-valued: the admin console's menu keys (`admin-users`, `admin-roles`, `admin-protocols`) | No admin tabs | The claim `cce_admin_menus`, only in the admin console's token (a mapper on the `cce-admin-ui` client); the admin console's tabs |
 
 Keycloak records nothing when it sends these emails, which is why the service stamps the two times itself.
 
@@ -209,10 +209,20 @@ A role is a console role only when it has `cce_console_role=true`. Role attribut
 | `cce_console_role` | The console when it creates a role; the service at startup for `SUPER_ADMIN` | `true` | Not a console role | Only console roles are listed, assigned and managed. Keycloak's own roles (`default-roles-cce`, `offline_access`) and roles made by hand are left alone, but their names count as taken |
 | `cce_system` | The service at startup, for `SUPER_ADMIN` (`true`); the console for every role it creates (`false`) | `true` or `false` | `false` | A system role cannot be edited, deleted or have its rules changed (`409 SYSTEM_ROLE_IMMUTABLE`) |
 | `cce_display_name` | The console: create and edit role | Required, up to 150 characters | Keycloak's own role description, then the role name | The name shown in the console. The role name itself is permanent |
-| `cce_menus` | The console: `PUT /roles/:id/menus`; the service at startup gives `SUPER_ADMIN` every menu | Multi-valued: menu keys from the catalog ([api-reference.md](api-reference.md#menu-keys)). A key not in the catalog is ignored | No menus | The role's menus. The service copies them onto every holder as `cce_insights_menus` / `cce_admin_menus` |
 | `cce_description` | The console: create and edit role | Optional free text | No description | The description shown in the console. It is kept apart from Keycloak's own description field, because other tools (such as the gateway's role sync) write their own text there |
 | `cce_created_at` | The console when it creates the role; the service at startup for `SUPER_ADMIN` | An ISO-8601 time with offset, e.g. `2026-12-09T10:43:00.123+05:30` | `1970-01-01T00:00:00Z` | `createdAt` in the API |
 | `cce_updated_at` | Set with `cce_created_at`, then on every edit | As above | `1970-01-01T00:00:00Z` | `updatedAt` in the API |
 
-At startup the service only fills in `SUPER_ADMIN`'s missing attributes, and adds any catalog menu missing from its
-`cce_menus`; it never overwrites any other value that is already set.
+At startup the service only fills in `SUPER_ADMIN`'s missing attributes, and adds any catalog menu missing from its group's
+menu attributes ([7.3](#73-on-groups)); it never overwrites any other value that is already set.
+
+### 7.3 On groups
+
+Each console role has a Keycloak group of the same name. The group maps the role (a realm role or a client role, as
+`JWT_ROLES_CLAIM_PATH` says), holds the users who have the role as its members, and carries the role's menus as attributes.
+Group attributes need no declaration in Keycloak. Only the groups of console roles are managed; any other group is left alone.
+
+| Attribute | Set by | Values | When missing | Used for |
+|---|---|---|---|---|
+| `cce_insights_menus` | The console: `PUT /roles/:id/menus`; the service at startup gives `SUPER_ADMIN` every menu | Multi-valued: the Insights menu keys (`dashboard`, `facilities`, …) of the role ([api-reference.md](api-reference.md#menu-keys)). A key not in the catalog is ignored | No Insights menus | Keycloak's *User Attribute* mapper (with *Aggregate attribute values*) on the `cce-insights-ui` client puts the menus of all the user's groups into the claim `cce_insights_menus`, only in the Insights UI's token |
+| `cce_admin_menus` | As `cce_insights_menus` | Multi-valued: the admin console's menu keys (`admin-users`, `admin-roles`, `admin-protocols`) | No admin tabs | The same, for the claim `cce_admin_menus` in the admin console's token |

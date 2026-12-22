@@ -14,7 +14,7 @@ How to deploy `cce-admin-service` (and the console that uses it, `cce-admin-ui`)
 - [Database](#database)
 - [First deploy to a new environment](#first-deploy-to-a-new-environment)
 - [Upgrading a database that ran an older version](#upgrading-a-database-that-ran-an-older-version)
-- [Moving menus from client roles to attributes](#moving-menus-from-client-roles-to-attributes)
+- [Moving menus from user copies to groups](#moving-menus-from-user-copies-to-groups)
 
 ## Images
 
@@ -101,7 +101,6 @@ environment. Background: [architecture-overview.md §10.4](architecture-overview
 | `KEYCLOAK_ADMIN_REALM` / `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` | `master` / `admin` / `admin` | Used only when no secret is set: password login as the Keycloak admin. Local development only |
 | `KEYCLOAK_INVITE_LIFESPAN_SECONDS` | `259200` (72 h) | How long the invitation link is valid |
 | `KEYCLOAK_INVITE_CLIENT_ID` / `KEYCLOAK_INVITE_REDIRECT_URI` | `cce-admin-ui` / `http://localhost:3002/` | Where the user lands after finishing the email link. The URI must be a valid redirect URI of that client |
-| `MENU_SYNC_INTERVAL` | `5m` | How often every user's menu copy is re-synced with their roles' menus, besides once at startup ([architecture-overview.md §3.3](architecture-overview.md#33-menus)). Every replica runs it; it writes only copies that differ |
 | `SPRING_PROFILES_ACTIVE` | *(unset)* | Set to `prod` in real environments: the service then refuses to start without `KEYCLOAK_ADMIN_CLIENT_SECRET`, so it can never fall back to `admin`/`admin` |
 
 Never write the secret into a file in the repository; supply it from the environment's secret store.
@@ -111,23 +110,25 @@ Never write the secret into a file in the repository; supply it from the environ
 1. **Realm attributes and scope.** Run `python3 -I scripts/setup-realm-attributes.py` before starting the service. It needs a
    Keycloak admin login (env `KC`, `REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD`) and is safe to re-run. It:
    - declares the admin-only user attributes `facility_scope`, `cce_system` (values `true`/`false` only), `cce_invite_sent_at`
-     and `cce_reset_sent_at`, and the multi-valued `cce_insights_menus` and `cce_admin_menus`;
+     and `cce_reset_sent_at`. The menus need no user attribute: they are attributes of the roles' groups, which need no
+     declaration;
    - creates the client scope `cce-profile` with the User Attribute mapper `facility_scope` (into the access-token claim of
      the same name) and adds it as a default scope of `cce-insights-ui` and `cce-admin-ui`;
    - adds each console's menus mapper to that console's client only, in its dedicated scope: `cce_insights_menus` on
-     `cce-insights-ui` and `cce_admin_menus` on `cce-admin-ui`. Each console's token then carries only its own menus.
+     `cce-insights-ui` and `cce_admin_menus` on `cce-admin-ui`. Each is a *User Attribute* mapper with **Aggregate attribute
+     values** on, so it collects the menus from all the user's groups. Each console's token then carries only its own menus.
      To also give other clients a console's menus, for example test copies of the consoles, re-run it with
      `INSIGHTS_MENU_CLIENT` and `ADMIN_MENU_CLIENT` set to them, after a run with the defaults.
 
    In a realm set up by an earlier version, where `cce-profile` also carried the two menus mappers, re-running it moves
-   them: it adds the client mappers first, then removes the two from `cce-profile`. No deploy is needed, and users keep
-   their menus; each console's token drops the other console's menus at the next sign-in or token refresh.
+   them: it adds the client mappers first, then removes the two from `cce-profile`, and switches the mappers to aggregate.
+   No deploy is needed.
 
-   This is required. Keycloak refuses undeclared attributes, so without it creating a user with a facility scope fails
-   (`502`; the half-created account is removed), and no user's menus can be written, so the consoles show "No access".
+   This is required. Keycloak refuses undeclared user attributes, so without it creating a user with a facility scope fails
+   (`502`; the half-created account is removed), and without the mappers no menus reach a token, so the consoles show "No access".
 2. **Service-account client `cce-admin-service`** (confidential, service accounts on) with these `realm-management` roles:
    `view-users`, `manage-users`, `view-realm`, `manage-clients`, plus `manage-realm` when roles are realm roles
-   (`JWT_ROLES_CLAIM_PATH=realm_access.roles`). `manage-users` also covers writing each user's menu copy. After changing these
+   (`JWT_ROLES_CLAIM_PATH=realm_access.roles`). `manage-users` also covers creating a role's group and adding users to it. After changing these
    roles, restart the service: it keeps its access token until it expires.
 3. **Access token lifespan** (Realm settings → Tokens, `accessTokenLifespan`). A role's menus are in the login token, so a change
    reaches a user when their token is renewed, and a token already issued stays valid at the gateway until it expires. The demo
@@ -161,7 +162,8 @@ client roles of `KEYCLOAK_ROLES_CLIENT_ID` (default `cce-gateway`) match the per
 This clashes with the admin module when console roles are client roles on the same client
 (`JWT_ROLES_CLAIM_PATH=resource_access.cce-gateway.roles`). A role created in the console has no rules yet, so the gateway
 deletes it at its next reload, and a description edited in the console is overwritten. Set `KEYCLOAK_ROLE_SYNC_ENABLED=false`
-on the gateway wherever the admin module manages roles, until this is agreed with the gateway team
+on the gateway wherever the admin module manages roles, until this is agreed with the gateway team. A role the sync deletes
+takes its mapping off the role's group too: the group stays, with its menus, but its members lose the role
 ([architecture-overview.md §12](architecture-overview.md#12-open-items)). The dev environment runs `release-2.1.0` with the
 sync on.
 
@@ -225,18 +227,88 @@ There is no UI path to create the first admin, so the order matters:
    set the same here and on gateway-service.
 2. **Start the service.** Flyway runs V1 and V2. They create `admin_audit_log` and seed the `api_permissions` rows `SUPER_ADMIN`
    needs (`/admin/v1/**` and the protocol calls). At startup the service also
-   makes sure `SUPER_ADMIN` exists in Keycloak as a system console role with every menu, and re-syncs every user's menu copy.
-   Both steps are best effort: a failure is logged; the role is retried at the next start and the copies at the next
-   re-sync.
+   makes sure `SUPER_ADMIN` and its group exist in Keycloak as a system console role with every menu, creates a missing group
+   for any console role, and moves a user who holds a console role directly into its group. These steps are best effort: a
+   failure is logged and retried at the next start. There is no timer and no sync job.
 3. **Create the first `SUPER_ADMIN` user.** Create the user in Keycloak, then run `scripts/bootstrap-admin.sh <email>` with
    `KC_URL`, `KC_REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD` and `JWT_ROLES_CLAIM_PATH` set for the target environment. It creates the
-   `SUPER_ADMIN` role in the right place if missing, assigns it, enables the account, writes its menu copy (every menu) and sets
-   `cce_system=true`, which makes it a read-only **system account**. It talks only to Keycloak and is safe to re-run, so it is also the recovery tool for a disabled
+   `SUPER_ADMIN` role and its group in the right place if missing, adds the user to the group (which gives the role and every
+   menu), enables the account and sets `cce_system=true`, which makes it a read-only **system account**. It talks only to Keycloak and is safe to re-run, so it is also the recovery tool for a disabled
    first admin.
 4. **Check `GET /admin/v1/health`** answers without a token (`{"status":"UP"}`, or `DEGRADED` when the database is unreachable)
    before wiring monitoring to it.
 5. **Smoke test**: sign in to `cce-admin-ui` as that admin and check the sidebar loads. This exercises Keycloak → gateway →
    admin service → database.
+
+### Checklist for a first rollout of the admin module
+
+For an environment that has the gateway and the Insights console but not yet the admin module (the dev environment today):
+
+1. **Gateway route.** Add a route for `/admin/**` to the admin service, with the JWT filter, as in `gateway-service`'s
+   configuration. Without it the admin console's calls never reach the service.
+2. **Role location.** If console roles are client roles of `cce-gateway`, set `JWT_ROLES_CLAIM_PATH=resource_access.cce-gateway.roles`
+   here and on the gateway. Each group then maps a client role of that client; nothing else differs.
+3. **Gateway role sync.** Decide it with the owners of the environment ([above](#the-gateways-keycloak-role-sync)): turn it off
+   where the admin module runs, or make sure every console role always has at least one `api_permissions` row.
+4. **Existing Insights users.** The Insights console draws its sidebar from the token. A user with no console role that
+   carries menus has no menus claim and sees "No access". Before the Insights menus mapper goes live, give every existing
+   Insights user a console role with the menus they need. Their data access through the gateway does not change.
+   `scripts/onboard-existing-users.py` does this ([below](#onboarding-existing-insights-users)).
+5. **Order.** Deploy the admin service first, then the consoles, so a console never calls a service that is not there.
+6. **Back up** the realm's roles, groups and users first, and run the realm script and the checks above.
+
+There is nothing to migrate: the first rollout starts on groups.
+
+### Onboarding existing Insights users
+
+An environment that already runs the gateway and the Insights console has users who hold gateway roles directly (for example
+`INSIGHTS_READ`) and no console roles, so no groups and no menus in their tokens. `scripts/onboard-existing-users.py` puts the
+people among them into one starter console role, so they keep their sidebar when the menus mapper goes live.
+
+**The starter role is `INSIGHTS_VIEWER`:**
+
+| | |
+|---|---|
+| Menus | the 7 Insights menus (`dashboard`, `facilities`, `compliance`, `deviations`, `patients`, `events`, `ingestion`); **no admin console tab** |
+| Gateway rule | `GET /v1/insights/**` (the same as `INSIGHTS_READ`; it also keeps the role alive under the gateway's role sync) |
+| Group | made by the service with the role, so the menus reach the token |
+
+It is **additive**: the users keep the gateway roles they hold, so their data access does not change; the new role only adds
+the menus. It never gives `SUPER_ADMIN`. That role includes the Users and Roles tabs and every `/admin/v1/**` call, so it goes
+only to the named admins, through `bootstrap-admin.sh` ([above](#first-deploy-to-a-new-environment)). Narrower roles
+(`FACILITY_ADMIN`, `PATIENT_VIEWER`, a Protocols role) are not seeded: an admin creates them in the console when someone needs one.
+
+**Who is picked.** An enabled user who holds `INSIGHTS_READ` and holds no gateway role other than `INSIGHTS_READ` and
+`COMPLIANCE_READ`. Anyone with another role (an emitter, a test suite, an HIE adapter: `COLLECTOR_EVENTS_WRITE`,
+`EMITTER_INBOUND_WRITE`, `COMPLIANCE_WRITE`, …) is treated as a system account and skipped, and so is a user who already holds a
+console role. `--include` and `--exclude` (comma-separated usernames) override the choice.
+
+**Running it.** The default is read-only and prints each user, their roles and what it would do:
+
+```
+python3 -I scripts/onboard-existing-users.py            # list only
+user                    gateway roles                    decision
+alice                   INSIGHTS_READ                    add to INSIGHTS_VIEWER
+bob                     INSIGHTS_READ, COMPLIANCE_READ   add to INSIGHTS_VIEWER
+emitter-inbound         EMITTER_INBOUND_WRITE            skip: system account (EMITTER_INBOUND_WRITE)
+carol                   FACILITY_ADMIN (console)         skip: already holds a console role
+```
+
+With `--apply` it makes the changes **through the admin service**, so the role, its group, its audit rows and its rule are made
+the normal way. It needs the service running and a `SUPER_ADMIN`'s access token in `ADMIN_TOKEN` (copy it from a signed-in
+session, or use `ADMIN_USER`, `ADMIN_PASSWORD` and `TOKEN_CLIENT`, a client that allows password login). In order it:
+
+1. creates `INSIGHTS_VIEWER` if missing (`POST /roles`);
+2. sets its 7 menus (`PUT /roles/:id/menus`);
+3. makes sure it has the rule `GET /v1/insights/**` (`PUT /roles/:id/permissions`, keeping any other rule);
+4. gives the role to each picked user (`PUT /users/:id/roles`, keeping any console role they already hold).
+
+Safe to re-run: what is already in place is skipped. Reading needs a Keycloak admin login (`KC`, `REALM`, `KC_ADMIN`,
+`KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH`, like the other scripts); writing needs the service (`ADMIN_API`, default
+`http://localhost:8085/admin/v1`). Other options: `--role` (default `INSIGHTS_VIEWER`), `--source-role` (default `INSIGHTS_READ`).
+
+**Order.** Run it after the admin service is deployed and before the Insights menus mapper goes live (and before an Insights
+UI that reads the menus claim is deployed). A user's menus then reach their token at the next renewal.
 
 ## Upgrading a database that ran an older version
 
@@ -258,24 +330,30 @@ match), so nothing changes by accident. To move such a database over:
    `GET /admin/v1/me` and `GET /admin/v1/me/menus`, and an admin may have added `GET /admin/v1/me` to other roles:
    `DELETE FROM api_permissions WHERE http_method = 'GET' AND uri_pattern IN ('/admin/v1/me', '/admin/v1/me/menus');`
 
-## Moving menus from client roles to attributes
+## Moving menus from user copies to groups
 
-Only needed for an environment where an earlier release kept menus as client roles `menu-<key>` on `cce-insights-ui` and
-`cce-admin-ui`, with console roles containing them. A new environment can skip it. Background:
-[architecture-overview.md §10.8](architecture-overview.md#108-menus-are-role-attributes-copied-onto-users).
+Only needed for an environment where an earlier release kept each role's menus in the role attribute `cce_menus` and copied
+them onto every user (`cce_insights_menus` and `cce_admin_menus` as user attributes), kept right by a sync job. A new
+environment skips it. Background:
+[architecture-overview.md §10.8](architecture-overview.md#108-menus-are-group-attributes-one-group-per-console-role). An
+environment older than that, with menus as `menu-<key>` client roles, first moves to attributes with that release's guide.
 
-Do the steps in this order, so users keep their menus throughout. Between steps 2 and 4 nobody should change a role's menus:
-the old service would write them to the old place, which is no longer read.
+Do the steps in this order. Step 1 only adds, so nobody loses a menu while it runs. Back up the realm's roles, groups and
+users first.
 
-1. **Realm.** Re-run `python3 -I scripts/setup-realm-attributes.py`. It adds the two menu attributes and their mappers; the old
-   menu roles stay, so the running consoles are not affected.
-2. **Copy each role's menus into its attribute.** Run `python3 -I scripts/migrate-menus-to-attributes.py` (same environment
-   variables as the realm script, plus `INSIGHTS_MENU_CLIENT` and `ADMIN_MENU_CLIENT`, default `cce-insights-ui` and
-   `cce-admin-ui`). For every console role that has no `cce_menus` yet, it writes the keys of the menu roles the role contains.
-   It removes nothing, prints each role and its keys, and is safe to re-run.
-3. **Deploy this service.** At startup it re-syncs every user's menu copy, so new tokens carry `cce_insights_menus` and
-   `cce_admin_menus`. Check one user's attributes in Keycloak before going on.
-4. **Deploy both consoles.** They read the new claims. Loading the new version renews the token, so users see their menus at
-   once.
-5. **Remove the old menu roles.** Run `python3 -I scripts/migrate-menus-to-attributes.py --cleanup`. It deletes the
-   `menu-<key>` client roles from both console clients, which also removes them from every console role.
+1. **Create the groups.** Run `python3 -I scripts/migrate-menus-to-groups.py` (same variables as the realm script, plus
+   `JWT_ROLES_CLAIM_PATH`). It first prints what it would do (`--dry-run`); without that flag, for every console role it
+   creates the group of the same name, maps the role onto it, copies the role's `cce_menus` into the group's two menu
+   attributes, and adds every user who holds the role directly to the group. It removes nothing, prints each change and is
+   safe to re-run. A user now holds the role twice (directly and through the group). The mappers still read only the
+   user's copy, so tokens do not change yet.
+2. **Switch the mappers.** Re-run `python3 -I scripts/setup-realm-attributes.py`: it turns *Aggregate attribute values* on in
+   each console's menus mapper. The mapper now merges the user's copy with the group's menus, which are the same, so nobody's
+   menus change.
+3. **Deploy this service.** It reads and writes the groups; the sync job is gone. Check one user's token in Keycloak
+   (Clients → the console → Client scopes → Evaluate) before going on.
+4. **Clean up.** Run `python3 -I scripts/migrate-menus-to-groups.py --cleanup`. It removes each user's direct console role
+   (the group gives it), each user's two menu attributes, and `cce_menus` from the roles. After this, restoring the old design
+   needs the backup.
+
+Menus reach a user's token at their next renewal, as always.

@@ -40,8 +40,8 @@ not create:
 1. A **public** client `cce-admin-ui` in realm `cce`, redirect URI `http://localhost:3002/*`.
 2. The realm's user attributes, the `cce-profile` client scope and each console's menus mapper. Run `python3 -I scripts/setup-realm-attributes.py`
    (safe to re-run). This is required: Keycloak refuses undeclared attributes. A local realm that still has the old
-   `menu-<key>` client roles also needs the steps in
-   [deployment-guide.md, Moving menus from client roles to attributes](deployment-guide.md#moving-menus-from-client-roles-to-attributes).
+   role attribute `cce_menus` with menu copies on users also needs the steps in
+   [deployment-guide.md, Moving menus from user copies to groups](deployment-guide.md#moving-menus-from-user-copies-to-groups).
 3. Optional locally: a **confidential** service-account client `cce-admin-service` with the `realm-management` roles `view-users`,
    `manage-users`, `view-realm`, `manage-clients`, plus `manage-realm` when roles are realm roles (the local default). Without it
    the service signs in as the Keycloak `admin` (the local defaults). To use it, set `KEYCLOAK_ADMIN_CLIENT_ID=cce-admin-service`
@@ -72,7 +72,6 @@ Runs the Flyway migrations against the configured database, then serves on port 
 | `JWT_ISSUER` | `http://localhost:8081/realms/cce` | Must match gateway-service |
 | `JWT_ROLES_CLAIM_PATH` | `realm_access.roles` | Must match gateway-service. `realm_access.roles` or `resource_access.<client>.roles`; anything else stops startup |
 | `KEYCLOAK_*` | see the deployment guide | Locally the defaults sign in as the Keycloak `admin` user in realm `master` |
-| `MENU_SYNC_INTERVAL` | `5m` | How often every user's menu copy is re-synced |
 | `SPRING_PROFILES_ACTIVE` | *(unset)* | Leave unset locally. With `prod` the service refuses to start unless `KEYCLOAK_ADMIN_CLIENT_SECRET` is set |
 
 The full list, with the Keycloak and invitation settings, is in
