@@ -7,13 +7,13 @@ import java.util.Map;
 /**
  * Everything this service needs from Keycloak's Admin API. An interface so the service layer can be
  * tested with a fake and no running Keycloak. Every method throws
- * {@link org.openphc.cce.admin.exception.SyncFailedException} when Keycloak is unreachable, times
+ * {@link org.openphc.cce.admin.exception.KeycloakErrorException} when Keycloak is unreachable, times
  * out, or answers unexpectedly — a timeout is AMBIGUOUS (Keycloak may have acted anyway).
  */
 public interface KeycloakGateway {
 
-  /** Creates the role in the configured pocket if it is missing, or updates its description. Never deletes anything else. */
-  void ensureRole(String roleName, String description);
+  /** The most users (or members of a role) one read returns; Home and the Users list note when it is reached. */
+  int READ_LIMIT = 1000;
 
   /** Deletes this one role from the configured pocket (a missing role is ignored). */
   void deleteRole(String roleName);
@@ -24,12 +24,15 @@ public interface KeycloakGateway {
    */
   String createUser(KeycloakUserSpec spec);
 
-  /** Assigns these roles, in the configured pocket. */
+  /**
+   * Gives the user these roles by adding them to each role's group (the group maps the role in the configured pocket). A missing
+   * group is made first. Adding a user who is already in the group changes nothing.
+   */
   void assignRoles(String keycloakUserId, Collection<String> roleNames);
 
   /**
    * Looks a user up by USERNAME — the one identifier that never changes (no keycloak_id is stored
-   * locally, and email is editable). Throws SyncFailedException if Keycloak has no such user.
+   * locally, and email is editable). Throws KeycloakErrorException if Keycloak has no such user.
    */
   String findUserId(String username);
 
@@ -43,8 +46,14 @@ public interface KeycloakGateway {
   /** Enables or disables the account (a disabled account cannot log in or refresh). */
   void setEnabled(String keycloakUserId, boolean enabled);
 
-  /** Removes exactly these roles, in the configured pocket (a name the user doesn't hold is ignored). */
+  /**
+   * Takes these roles away: removes the user from each role's group, and removes a role they hold directly in the configured
+   * pocket (a name the user doesn't hold is ignored).
+   */
   void removeRoles(String keycloakUserId, Collection<String> roleNames);
+
+  /** Removes only a role mapped straight onto the user (not through a group): used when a direct holder is moved into the group. */
+  void removeDirectRoles(String keycloakUserId, Collection<String> roleNames);
 
   /** Merges these attributes into the user (a null value removes that attribute); every other attribute is kept. */
   void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes);
@@ -55,11 +64,14 @@ public interface KeycloakGateway {
   /** Everyone in the realm (up to 1000), in one call. */
   List<KeycloakUser> listUsers();
 
-  /** The roles this person holds in the configured pocket. */
+  /** The roles this person holds in the configured pocket, including those their groups give. */
   List<String> rolesOf(String keycloakUserId);
 
-  /** The Keycloak ids of everyone holding this role in the configured pocket (empty if the role does not exist). */
+  /** The Keycloak ids of everyone holding this role: the members of its group and anyone who holds it directly (empty if the role does not exist). */
   List<String> usersInRole(String roleName);
+
+  /** The Keycloak ids of the users who hold this role directly, not through its group. */
+  List<String> directHoldersOf(String roleName);
 
   /** Deletes the account — used to undo a half-created user. */
   void deleteUser(String keycloakUserId);
@@ -73,13 +85,16 @@ public interface KeycloakGateway {
   /** Sends ONE email carrying all the given required actions, valid for {@code lifespanSeconds}. */
   void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds);
 
-  // Menus (docs/design-keycloak-menus.md): a page is a client role on its console's client; a console role (in the configured
-  // pocket) CONTAINS the menu roles it may see, so Keycloak adds them to the token by itself.
+  // Roles of the configured pocket. Each console role has a group of the same name that maps the role, holds its members and carries
+  // its menus as the attributes cce_insights_menus / cce_admin_menus (docs/architecture-overview.md §3.3).
 
-  /** Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). */
+  /**
+   * Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). The
+   * attributes of the role's group are added to {@link KeycloakRole#values}, so a role's menus come with it.
+   */
   List<KeycloakRole> listRoles();
 
-  /** One role of the pocket with its description and attributes, or empty if there is none by that name. */
+  /** One role of the pocket with its description, attributes and group attributes, or empty if there is none by that name. */
   java.util.Optional<KeycloakRole> findRole(String roleName);
 
   /**
@@ -88,15 +103,12 @@ public interface KeycloakGateway {
    */
   KeycloakRole saveRole(String roleName, String description, Map<String, String> attributes);
 
-  /** Creates this client role on {@code clientId} if it is missing (its description is set on creation only). */
-  void ensureClientRole(String clientId, String roleName, String description);
+  /** Makes sure the role has its group: creates a group of the same name if missing and maps the role onto it. Safe to repeat. */
+  void ensureRoleGroup(String roleName);
 
-  /** The names of {@code clientId}'s roles that the console role {@code roleName} contains (empty if the role does not exist). */
-  List<String> clientRoleComposites(String roleName, String clientId);
-
-  /** Makes the console role {@code roleName} contain these roles of {@code clientId} (ones it already contains are ignored). */
-  void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames);
-
-  /** Makes the console role {@code roleName} stop containing these roles of {@code clientId} (others are untouched). */
-  void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames);
+  /**
+   * Gives the role's group exactly these multi-valued attributes (an empty list removes one). The group is made first if
+   * missing. Every other attribute of the group is kept.
+   */
+  void setGroupAttributeValues(String roleName, Map<String, List<String>> attributes);
 }

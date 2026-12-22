@@ -24,7 +24,7 @@ import org.openphc.cce.admin.dto.UserResponse;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.NotFoundException;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.exception.ValidationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -225,7 +225,7 @@ public class UserManagementService {
       if (changes.hasUnreversedChanges()) {
         recordDrift(operation, subject, actorId, e, ip);
       }
-      throw e instanceof SyncFailedException s ? s : new SyncFailedException("Keycloak " + operation + " failed: " + e.getMessage(), e);
+      throw e instanceof KeycloakErrorException s ? s : new KeycloakErrorException("Keycloak " + operation + " failed: " + e.getMessage(), e);
     }
   }
 

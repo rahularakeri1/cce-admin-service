@@ -14,7 +14,7 @@ import org.openphc.cce.admin.client.KeycloakUser;
 import org.openphc.cce.admin.client.KeycloakUserExistsException;
 import org.openphc.cce.admin.client.KeycloakUserProfile;
 import org.openphc.cce.admin.client.KeycloakUserSpec;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
@@ -79,27 +79,21 @@ public class FakeKeycloak implements KeycloakGateway {
   private FakeRealm.Person need(String id) {
     FakeRealm.Person p = realm.person(id);
     if (p == null) {
-      throw new SyncFailedException("Keycloak has no user " + id);
+      throw new KeycloakErrorException("Keycloak has no user " + id);
     }
     return p;
   }
 
   @Override
-  public void ensureRole(String roleName, String description) {
-    enter("ensureRole", roleName);
-    realm.addRole(roleName);
-  }
-
-  @Override
   public List<KeycloakRole> listRoles() {
     enter("listRoles", null);
-    return realm.roles().stream().map(FakeKeycloak::toRole).toList();
+    return realm.roles().stream().map(this::toRole).toList();
   }
 
   @Override
   public Optional<KeycloakRole> findRole(String roleName) {
     enter("findRole", roleName);
-    return Optional.ofNullable(realm.role(roleName)).map(FakeKeycloak::toRole);
+    return Optional.ofNullable(realm.role(roleName)).map(this::toRole);
   }
 
   @Override
@@ -120,44 +114,32 @@ public class FakeKeycloak implements KeycloakGateway {
   @Override
   public void deleteRole(String roleName) {
     enter("deleteRole", roleName);
-    realm.removeRole(roleName);
+    realm.removeRole(roleName); // and its group
   }
 
   @Override
-  public void ensureClientRole(String clientId, String roleName, String description) {
-    enter("ensureClientRole", clientId + "/" + roleName);
-    realm.addClientRole(clientId, roleName);
-  }
-
-  @Override
-  public List<String> clientRoleComposites(String roleName, String clientId) {
-    enter("clientRoleComposites", roleName);
-    return realm.composites(roleName, clientId);
-  }
-
-  @Override
-  public void addClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
-    enter("addClientRoleComposites", roleName + ":" + String.join(",", clientRoleNames));
-    needComposable(roleName, clientId, clientRoleNames);
-    clientRoleNames.forEach(n -> realm.addComposite(roleName, clientId, n));
-  }
-
-  @Override
-  public void removeClientRoleComposites(String roleName, String clientId, Collection<String> clientRoleNames) {
-    enter("removeClientRoleComposites", roleName + ":" + String.join(",", clientRoleNames));
-    needComposable(roleName, clientId, clientRoleNames);
-    clientRoleNames.forEach(n -> realm.removeComposite(roleName, clientId, n));
-  }
-
-  private void needComposable(String roleName, String clientId, Collection<String> clientRoleNames) {
+  public void ensureRoleGroup(String roleName) {
+    enter("ensureRoleGroup", roleName);
     if (!realm.roleExists(roleName)) {
-      throw new SyncFailedException("Keycloak has no role " + roleName);
+      throw new KeycloakErrorException("Keycloak has no role " + roleName);
     }
-    for (String n : clientRoleNames) {
-      if (!realm.clientRoleExists(clientId, n)) {
-        throw new SyncFailedException("Keycloak client " + clientId + " has no role " + n);
+    realm.ensureGroup(roleName);
+  }
+
+  @Override
+  public void setGroupAttributeValues(String roleName, Map<String, List<String>> attributes) {
+    enter("setGroupAttributeValues", roleName + ":" + attributes);
+    if (!realm.roleExists(roleName)) {
+      throw new KeycloakErrorException("Keycloak has no role " + roleName);
+    }
+    FakeRealm.Group g = realm.ensureGroup(roleName);
+    attributes.forEach((k, v) -> {
+      if (v.isEmpty()) {
+        g.values.remove(k);
+      } else {
+        g.values.put(k, List.copyOf(v));
       }
-    }
+    });
   }
 
   @Override
@@ -188,17 +170,20 @@ public class FakeKeycloak implements KeycloakGateway {
     FakeRealm.Person p = need(keycloakUserId);
     for (String n : roleNames) {
       if (!realm.roleExists(n)) {
-        throw new SyncFailedException("Keycloak has no role " + n);
+        throw new KeycloakErrorException("Keycloak has no role " + n);
       }
     }
-    p.roles.addAll(roleNames);
+    for (String n : roleNames) {
+      realm.ensureGroup(n).members.add(p.keycloakId); // the user joins the role's group, which gives the role
+      p.roles.add(n);
+    }
   }
 
   @Override
   public String findUserId(String username) {
     enter("findUserId", username);
     return realm.all().stream().filter(p -> username.equalsIgnoreCase(p.username)).map(p -> p.keycloakId).findFirst()
-        .orElseThrow(() -> new SyncFailedException("Keycloak has no user " + username));
+        .orElseThrow(() -> new KeycloakErrorException("Keycloak has no user " + username));
   }
 
   @Override
@@ -224,7 +209,28 @@ public class FakeKeycloak implements KeycloakGateway {
   @Override
   public void removeRoles(String keycloakUserId, Collection<String> roleNames) {
     enter("removeRoles", String.join(",", roleNames));
-    need(keycloakUserId).roles.removeAll(roleNames);
+    FakeRealm.Person p = need(keycloakUserId);
+    for (String n : roleNames) {
+      FakeRealm.Group g = realm.group(n);
+      if (g != null) {
+        g.members.remove(p.keycloakId);
+      }
+      p.directRoles.remove(n);
+      p.roles.remove(n);
+    }
+  }
+
+  @Override
+  public void removeDirectRoles(String keycloakUserId, Collection<String> roleNames) {
+    enter("removeDirectRoles", String.join(",", roleNames));
+    FakeRealm.Person p = need(keycloakUserId);
+    for (String n : roleNames) {
+      p.directRoles.remove(n);
+      FakeRealm.Group g = realm.group(n);
+      if (g == null || !g.members.contains(p.keycloakId)) {
+        p.roles.remove(n); // still held only if the user is in the role's group
+      }
+    }
   }
 
   @Override
@@ -250,7 +256,7 @@ public class FakeKeycloak implements KeycloakGateway {
   @Override
   public List<KeycloakUser> listUsers() {
     enter("listUsers", null);
-    return realm.all().stream().map(FakeKeycloak::toUser).toList();
+    return realm.all().stream().limit(READ_LIMIT).map(FakeKeycloak::toUser).toList();
   }
 
   @Override
@@ -263,6 +269,12 @@ public class FakeKeycloak implements KeycloakGateway {
   public List<String> usersInRole(String roleName) {
     enter("usersInRole", roleName);
     return realm.all().stream().filter(p -> p.roles.contains(roleName)).map(p -> p.keycloakId).toList();
+  }
+
+  @Override
+  public List<String> directHoldersOf(String roleName) {
+    enter("directHoldersOf", roleName);
+    return realm.all().stream().filter(p -> p.directRoles.contains(roleName)).map(p -> p.keycloakId).toList();
   }
 
   @Override
@@ -288,11 +300,17 @@ public class FakeKeycloak implements KeycloakGateway {
     need(keycloakUserId);
   }
 
-  private static KeycloakRole toRole(FakeRealm.RealmRole r) {
-    return new KeycloakRole(r.id, r.name, r.description, new HashMap<>(r.attributes));
+  /** The role with its group's attributes (the menus) added, as the real gateway returns it. */
+  private KeycloakRole toRole(FakeRealm.RealmRole r) {
+    Map<String, List<String>> values = new HashMap<>(r.values);
+    FakeRealm.Group g = realm.group(r.name);
+    if (g != null) {
+      values.putAll(g.values);
+    }
+    return new KeycloakRole(r.id, r.name, r.description, new HashMap<>(r.attributes), values);
   }
 
   private static KeycloakUser toUser(FakeRealm.Person p) {
-    return new KeycloakUser(p.keycloakId, p.username, p.email, p.firstName, p.lastName, p.enabled, p.emailVerified, p.createdAt, new HashMap<>(p.attributes));
+    return new KeycloakUser(p.keycloakId, p.username, p.email, p.firstName, p.lastName, p.enabled, p.emailVerified, p.createdAt, new HashMap<>(p.attributes), new HashMap<>(p.values));
   }
 }

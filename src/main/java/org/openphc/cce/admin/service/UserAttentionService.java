@@ -6,7 +6,7 @@ import java.util.Optional;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.openphc.cce.admin.client.KeycloakUser;
 import org.openphc.cce.admin.config.KeycloakProperties;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.springframework.stereotype.Service;
 
 /** "Needs attention" for one person, worked out from what Keycloak already told us plus (only when needed) their credentials. */
@@ -32,7 +32,7 @@ public class UserAttentionService {
             () -> {
               try {
                 return keycloak.passwordCreatedAt(user.id());
-              } catch (SyncFailedException e) {
+              } catch (KeycloakErrorException e) {
                 return Optional.empty();
               }
             });

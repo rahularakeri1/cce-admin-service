@@ -16,7 +16,7 @@ class SeedMigrationsIntegrationTest {
   @Autowired private JdbcTemplate jdbc;
 
   @Test
-  void v5GivesSuperAdminExactlyGetAndPostOnProtocolDefinitions() {
+  void v2GivesSuperAdminExactlyGetAndPostOnProtocolDefinitions() {
     List<Map<String, Object>> rows =
         jdbc.queryForList(
             "select http_method, uri_pattern, resource_category from api_permissions"
@@ -30,7 +30,7 @@ class SeedMigrationsIntegrationTest {
   }
 
   @Test
-  void v9AndV10DroppedTheMenuAndRoleTablesTheyLiveInKeycloakNow() {
+  void noUserRoleOrMenuTablesTheyLiveInKeycloak() {
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema = 'public'"

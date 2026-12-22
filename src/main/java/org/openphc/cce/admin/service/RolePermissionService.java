@@ -21,8 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * A role's permission set lives in gateway-service's api_permissions table, keyed by
- * permission_name = role name. This service only writes rows (never DDL) and never calls gateway:
- * the sync happens AFTER this transaction commits, in a separate bean (GatewaySyncService).
+ * permission_name = role name. This service only writes rows (never DDL) and never calls the gateway, which reloads the
+ * table on its own timer.
  */
 @Service
 public class RolePermissionService {
@@ -45,25 +45,18 @@ public class RolePermissionService {
     this.auditLogWriter = auditLogWriter;
   }
 
-  public record Saved(String roleName, List<PermissionResponse> permissions) {}
-
   @Transactional(readOnly = true)
   public List<PermissionResponse> get(UUID roleId) {
     return rows(find(roleId).getName()).stream().map(PermissionResponse::from).toList();
   }
 
-  @Transactional(readOnly = true)
-  public String roleName(UUID roleId) {
-    return find(roleId).getName();
-  }
-
   /**
    * Replaces the role's rows with exactly {@code requested}, as a diff on (method, pattern): kept
    * rows keep their id and get the new description/category, removed rows are deleted, new rows
-   * are inserted. One transaction, one audit row — written even when the sync that follows fails.
+   * are inserted. One transaction, one audit row.
    */
   @Transactional
-  public Saved replace(UUID roleId, List<PermissionInput> requested, UUID actorId, String ip) {
+  public List<PermissionResponse> replace(UUID roleId, List<PermissionInput> requested, UUID actorId, String ip) {
     Role role = find(roleId);
     if (role.isSystem()) {
       throw ConflictException.systemRoleImmutable(role.getName());
@@ -121,7 +114,7 @@ public class RolePermissionService {
     auditLogWriter.write(
         actorId, AuditAction.ROLE_PERMISSIONS_UPDATED, ENTITY_TYPE, roleId.toString(), beforePayload, afterPayload, ip);
 
-    return new Saved(role.getName(), after.stream().map(PermissionResponse::from).toList());
+    return after.stream().map(PermissionResponse::from).toList();
   }
 
   private List<ApiPermission> rows(String roleName) {

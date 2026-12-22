@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 /**
  * Reads roles from a configurable, dot-notation claim path (B-11). Default
  * "realm_access.roles" matches gateway-service's own default — see
- * docs/architecture-overview.md §9.2 for why this isn't yet confirmed against every real realm.
+ * docs/architecture-overview.md §10.4 for why this isn't yet confirmed against every real realm.
  * Missing/malformed claims resolve to an empty role list rather than throwing.
  */
 @Component

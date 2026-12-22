@@ -1,6 +1,6 @@
 package org.openphc.cce.admin.audit;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
 import org.openphc.cce.admin.security.CurrentUser;
 import org.openphc.cce.admin.security.CurrentUserProvider;
@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The ONLY class that inserts into admin_audit_log — no service class should call
- * AdminAuditLogRepository directly (see docs/architecture-overview.md §6).
+ * AdminAuditLogRepository directly (see docs/architecture-overview.md §9).
  */
 @Component
 public class AuditLogWriter {
@@ -79,8 +79,8 @@ public class AuditLogWriter {
         .ifPresent(
             row -> {
               try {
-                com.fasterxml.jackson.databind.node.ObjectNode after =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(row.getAfter());
+                tools.jackson.databind.node.ObjectNode after =
+                    (tools.jackson.databind.node.ObjectNode) objectMapper.readTree(row.getAfter());
                 after.put("inviteEmailSent", false);
                 row.setAfter(objectMapper.writeValueAsString(after));
                 repository.save(row);

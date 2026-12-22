@@ -1,10 +1,11 @@
 package org.openphc.cce.admin.entity;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
- * A console role (docs/design-keycloak-menus.md, phase 6). Not a database row any more: it is a Keycloak role flagged with the
+ * A console role (docs/architecture-overview.md §3.2). Not a database row any more: it is a Keycloak role flagged with the
  * attribute {@code cce_console_role}; {@link org.openphc.cce.admin.service.RoleDirectory} reads and writes it. The name is
  * immutable and is also {@code api_permissions.permission_name}; the id is the Keycloak role id.
  */
@@ -17,6 +18,7 @@ public class Role {
   private final boolean system;
   private final OffsetDateTime createdAt;
   private final OffsetDateTime updatedAt;
+  private final List<String> menuKeys;
 
   public Role(
       UUID id,
@@ -26,6 +28,18 @@ public class Role {
       boolean system,
       OffsetDateTime createdAt,
       OffsetDateTime updatedAt) {
+    this(id, name, displayName, description, system, createdAt, updatedAt, List.of());
+  }
+
+  public Role(
+      UUID id,
+      String name,
+      String displayName,
+      String description,
+      boolean system,
+      OffsetDateTime createdAt,
+      OffsetDateTime updatedAt,
+      List<String> menuKeys) {
     this.id = id;
     this.name = name;
     this.displayName = displayName;
@@ -33,6 +47,7 @@ public class Role {
     this.system = system;
     this.createdAt = createdAt;
     this.updatedAt = updatedAt;
+    this.menuKeys = menuKeys == null ? List.of() : List.copyOf(menuKeys);
   }
 
   public UUID getId() {
@@ -61,5 +76,10 @@ public class Role {
 
   public OffsetDateTime getUpdatedAt() {
     return updatedAt;
+  }
+
+  /** The menu keys the role holds (its Keycloak attribute cce_menus), in catalog order. */
+  public List<String> getMenuKeys() {
+    return menuKeys;
   }
 }

@@ -1,0 +1,95 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.2.0'
+    id 'io.spring.dependency-management' version '1.1.7'
+    id 'jacoco'
+    id 'org.sonarqube' version '7.6.0.18749'
+}
+
+group = 'org.openphc.cce'
+version = '0.1.0-SNAPSHOT'
+description = 'CCE Admin Module backend: users, roles, menus, API permissions'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Spring Boot starters
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+    // Database
+    runtimeOnly 'org.postgresql:postgresql'
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'
+    implementation 'org.flywaydb:flyway-database-postgresql'
+
+    // Keycloak: users, roles and menus live there. Its Jackson 3 build, the same as gateway-service. The calls
+    // send and read JSON only, so RESTEasy's multipart and XML providers are left out.
+    implementation('org.keycloak:keycloak-admin-client-jackson3:26.8.1') {
+        exclude group: 'org.jboss.resteasy', module: 'resteasy-multipart-provider'
+        exclude group: 'org.jboss.resteasy', module: 'resteasy-jaxb-provider'
+    }
+
+    // Observability
+    implementation 'io.micrometer:micrometer-registry-prometheus'
+
+    // Testing
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // Boot 4 ships MockMvc and the JPA slice in their own test starters.
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
+    // Tests switch metric export off by default; the Prometheus test turns it back on (@AutoConfigureMetrics).
+    testImplementation 'org.springframework.boot:spring-boot-micrometer-metrics-test'
+    testImplementation 'org.springframework.security:spring-security-test'
+    // Gradle 9 no longer puts the JUnit Platform launcher on the test classpath itself.
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+configurations.configureEach {
+    // The Keycloak admin client is built and tested with RESTEasy 6.2.19. Its Jackson 3 provider asks for RESTEasy
+    // core 7, which the 6.2 client cannot run on, so keep all of RESTEasy on 6.2.19 (as gateway-service does).
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'org.jboss.resteasy') {
+            details.useVersion '6.2.19.Final'
+        }
+    }
+}
+
+compileJava {
+    options.compilerArgs += ['-parameters']
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true      // the format Sonar ingests
+        html.required = true     // for local browsing
+    }
+}
+
+sonar {
+    properties {
+        property 'sonar.organization', 'openphc'
+        property 'sonar.projectKey', 'openphc_cce-admin-service'
+        property 'sonar.coverage.jacoco.xmlReportPaths',
+                 "${layout.buildDirectory.get()}/reports/jacoco/test/jacocoTestReport.xml"
+    }
+}
+
+tasks.named('sonar') {
+    dependsOn jacocoTestReport
+}

@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # Provisions the FIRST SUPER_ADMIN for an environment. Idempotent — safe to re-run. Works only against Keycloak: since
-# improve/keycloak-users people and their roles live there and nowhere else (docs/design-keycloak-users.md), so there is no database step.
+# improve/keycloak-users people and their roles live there and nowhere else (docs/architecture-overview.md §3.1), so there is no database step.
 #
 #   1. Ensures the Keycloak role SUPER_ADMIN exists, in the pocket JWT_ROLES_CLAIM_PATH names (realm roles, or client roles on the
 #      client in resource_access.<client>.roles), flagged as a console role + system role (attributes cce_console_role=true and
 #      cce_system=true — the console's roles ARE flagged Keycloak roles, there is no roles table). It is the chicken-and-egg case in
-#      architecture-overview.md §9.4: the first admin must exist before the console can run. A SUPER_ADMIN that already exists
+#      architecture-overview.md §8: the first admin must exist before the console can run. A SUPER_ADMIN that already exists
 #      without the flags is flagged by the admin service itself at its next start.
-#   2. Assigns that role to an EXISTING Keycloak user (create the user in Keycloak first).
-#   3. Marks that user a SYSTEM account (Keycloak attribute cce_system=true) — read-only in the console, so no other admin can
+#   2. Ensures the group SUPER_ADMIN: it maps the role, carries every menu as the group attributes cce_insights_menus and
+#      cce_admin_menus, and holds the members (every console role has a group of the same name, which gives the role and its menus —
+#      architecture-overview.md §3.3).
+#   3. Adds an EXISTING Keycloak user (create the user in Keycloak first) to that group, which gives them the role and every menu.
+#   4. Marks that user a SYSTEM account (Keycloak attribute cce_system=true) — read-only in the console, so no other admin can
 #      deactivate, edit or demote it — and makes sure the Keycloak account is ENABLED.
 #
-# Because of 3 this doubles as the RECOVERY tool: if the bootstrap admin was ever disabled, re-running it restores it.
+# Because of 4 this doubles as the RECOVERY tool: if the bootstrap admin was ever disabled, re-running it restores it.
 # Needs the realm attributes from scripts/setup-realm-attributes.py to exist first (Keycloak refuses undeclared attributes).
 #
-# V2__seed.sql deliberately does NOT do this: no named admin account lives in a migration.
+# The seed migration (V2) deliberately does NOT do this: no named admin account lives in a migration.
 #
 # Usage:  scripts/bootstrap-admin.sh [admin-email]        (default: testadmin@example.com)
 # Env:    KC_URL (http://localhost:8081)  KC_REALM (cce)  KC_ADMIN (admin)  KC_ADMIN_PASSWORD (admin)
@@ -69,7 +72,29 @@ else
   echo "Keycloak role ${ROLE} (${POCKET}): created"
 fi
 
-# --- 2. find the Keycloak user and assign the role ------------------------------------------------
+# --- 2. the group: maps the role, carries every menu (the keys are the admin service's MenuCatalog) -------------------------
+INSIGHTS_MENUS='["dashboard","facilities","compliance","deviations","patients","events","ingestion"]'
+ADMIN_MENUS='["admin-users","admin-roles","admin-protocols"]'
+GROUP_ATTRS="{\"cce_insights_menus\":${INSIGHTS_MENUS},\"cce_admin_menus\":${ADMIN_MENUS}}"
+group_id() { curl -sf "${auth[@]}" --get --data-urlencode "search=${ROLE}" --data-urlencode "exact=true" "${admin_api}/groups" \
+  | json "print(next((g['id'] for g in d if g['name']=='${ROLE}'), ''))"; }
+GROUP_ID=$(group_id)
+if [ -z "$GROUP_ID" ]; then
+  curl -sf "${auth[@]}" -H 'Content-Type: application/json' -d "{\"name\":\"${ROLE}\",\"attributes\":${GROUP_ATTRS}}" "${admin_api}/groups"
+  GROUP_ID=$(group_id)
+  echo "Keycloak group ${ROLE}: created, with every menu"
+else
+  # keep any other attribute the group has; make sure it carries every menu
+  curl -sf "${auth[@]}" "${admin_api}/groups/${GROUP_ID}" \
+    | json "a=d.setdefault('attributes',{}); a.update(${GROUP_ATTRS}); print(json.dumps(d))" \
+    | curl -sf -X PUT "${auth[@]}" -H 'Content-Type: application/json' -d @- "${admin_api}/groups/${GROUP_ID}"
+  echo "Keycloak group ${ROLE}: already exists, every menu set"
+fi
+ROLE_JSON=$(curl -sf "${auth[@]}" "${roles_api}/${ROLE}")
+curl -sf "${auth[@]}" -H 'Content-Type: application/json' -d "[${ROLE_JSON}]" "${admin_api}/groups/${GROUP_ID}/${mapping_api_suffix}"
+echo "Keycloak group ${ROLE}: maps the role (${POCKET})"
+
+# --- 3. find the Keycloak user and add them to the group ---------------------------------------------------------------------
 USER_JSON=$(curl -sf "${auth[@]}" --get --data-urlencode "email=${EMAIL}" --data-urlencode "exact=true" "${admin_api}/users")
 USER_ID=$(echo "$USER_JSON" | json 'print(d[0]["id"] if d else "")')
 if [ -z "$USER_ID" ]; then
@@ -77,13 +102,11 @@ if [ -z "$USER_ID" ]; then
   exit 1
 fi
 USERNAME=$(echo "$USER_JSON" | json 'print(d[0]["username"])')
+curl -sf -X PUT "${auth[@]}" "${admin_api}/users/${USER_ID}/groups/${GROUP_ID}"
+echo "Keycloak user ${USERNAME}: added to group ${ROLE} (the role and every menu)"
 
-ROLE_JSON=$(curl -sf "${auth[@]}" "${roles_api}/${ROLE}")
-curl -sf "${auth[@]}" -H 'Content-Type: application/json' -d "[${ROLE_JSON}]" "${admin_api}/users/${USER_ID}/${mapping_api_suffix}"
-echo "Keycloak user ${USERNAME}: ${ROLE} assigned (${POCKET})"
-
-# --- 3. system account + enabled (read the whole user first: a PUT replaces what it does not mention) ---
+# --- 4. system account + enabled (read the whole user first: a PUT replaces what it does not mention) -------------------------
 curl -sf "${auth[@]}" "${admin_api}/users/${USER_ID}" \
-  | json 'd["enabled"]=True; d.setdefault("attributes",{})["cce_system"]=["true"]; print(json.dumps(d))' \
+  | json "a=d.setdefault('attributes',{}); d['enabled']=True; a['cce_system']=['true']; print(json.dumps(d))" \
   | curl -sf -X PUT "${auth[@]}" -H 'Content-Type: application/json' -d @- "${admin_api}/users/${USER_ID}"
 echo "Keycloak user ${USERNAME}: enabled, system account (cce_system=true)"

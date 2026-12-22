@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.UUID;
 import org.openphc.cce.admin.client.IdentityDirectory;
 import org.openphc.cce.admin.entity.Role;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.openphc.cce.admin.service.RoleDirectory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -19,10 +19,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Resolves the JWT's email claim to a local user, enforces ACTIVE status (B-12) and loads that user's
- * database roles into {@link CurrentUser} (see {@link SuperAdminAuthorizationManager}). Simplified
- * from the PRD's sub/keycloak_id join — see docs/data-dictionary.md §1.1 for the accepted
- * trade-off. Runs after Spring Security has already authenticated the JWT itself.
+ * Reads the caller from Keycloak by the token's subject on every request: the user, whether they are enabled, and the
+ * console roles they hold. A missing or disabled user is refused; the result is stored as the {@link CurrentUser} for
+ * {@link SuperAdminAuthorizationManager}. Runs after Spring Security has already checked the JWT itself
+ * (docs/architecture-overview.md §4).
  */
 @Component
 public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
@@ -48,34 +48,29 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
     }
 
     // Who the caller is, whether they are enabled and which roles they hold: read from Keycloak on every request, by the
-    // token's subject (docs/design-keycloak-users.md §3). Read directly, so a deactivation or role change applies on the
+    // token's subject (docs/architecture-overview.md §3.1). Read directly, so a deactivation or role change applies on the
     // very next call.
     IdentityDirectory.DirectoryUser identity;
+    List<String> roles;
     try {
       identity =
           identityDirectory
               .findById(jwt.getSubject())
               .orElseThrow(() -> new AccessDeniedException("No Keycloak user for the token's subject"));
-    } catch (SyncFailedException e) {
+      // Only the roles this service manages count (Keycloak also maps e.g. default-roles-cce to everyone).
+      roles = roleDirectory.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
+    } catch (KeycloakErrorException e) {
       response.setStatus(HttpServletResponse.SC_BAD_GATEWAY);
       response.setContentType("application/json");
-      response.getWriter().write("{\"error\":{\"code\":\"KEYCLOAK_SYNC_FAILED\",\"message\":\"Could not read the signed-in user from Keycloak\"}}");
+      response.getWriter().write("{\"error\":{\"code\":\"KEYCLOAK_ERROR\",\"message\":\"Could not read the signed-in user from Keycloak\"}}");
       return;
     }
     if (!identity.enabled()) {
       throw new AccessDeniedException("User is disabled in Keycloak");
     }
 
-    // Only the roles this service manages count (Keycloak also maps e.g. default-roles-cce to everyone).
-    List<String> roles =
-        roleDirectory.findAllByNameIn(identity.roles()).stream().map(Role::getName).sorted().toList();
-
-    // Facility scope comes from the token (the 'facility_scope' claim a realm mapper puts there from the Keycloak attribute).
-    List<String> scopeClaim = jwt.getClaimAsStringList("facility_scope");
-    String facilityScope = scopeClaim == null || scopeClaim.isEmpty() ? null : scopeClaim.get(0);
-
     UUID id = UUID.fromString(identity.id());
-    CurrentUser currentUser = new CurrentUser(id, identity.id(), identity.username(), roles, facilityScope);
+    CurrentUser currentUser = new CurrentUser(id, identity.id(), identity.username(), roles);
     request.setAttribute(CurrentUserProvider.REQUEST_ATTRIBUTE, currentUser);
 
     filterChain.doFilter(request, response);
@@ -84,8 +79,6 @@ public class CurrentUserAuthenticationFilter extends OncePerRequestFilter {
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
     String path = request.getServletPath();
-    return path.equals("/admin/v1/health")
-        || path.startsWith("/swagger-ui")
-        || path.startsWith("/v3/api-docs");
+    return path.equals("/admin/v1/health") || path.startsWith("/actuator/");
   }
 }

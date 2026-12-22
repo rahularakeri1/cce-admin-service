@@ -20,11 +20,13 @@ import org.openphc.cce.admin.repository.ApiPermissionRepository;
 import org.openphc.cce.admin.client.KeycloakGateway;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Roles CRUD (B-40) and the menus a role holds (B-41). Every mutation writes exactly one audit row in the same transaction —
- * including a menu save that changes nothing. A role's menus live in Keycloak: the role contains the {@code menu-<key>} client
- * roles of its pages (docs/design-keycloak-menus.md), so the login token carries them.
+ * including a menu save that changes nothing. A role's menus are attributes of its Keycloak group, which the login token
+ * carries through a standard mapper (docs/architecture-overview.md §3.3).
  */
 @Service
 public class RoleService {
@@ -40,31 +42,31 @@ public class RoleService {
 
   private final RoleDirectory roleDirectory;
   private final KeycloakGateway keycloak;
-  private final MenuRoles menuRoles;
+  private final RoleMenus roleMenus;
   private final ApiPermissionRepository permissionRepository;
   private final AuditLogWriter auditLogWriter;
 
   public RoleService(
       RoleDirectory roleDirectory,
       KeycloakGateway keycloak,
-      MenuRoles menuRoles,
+      RoleMenus roleMenus,
       ApiPermissionRepository permissionRepository,
       AuditLogWriter auditLogWriter) {
     this.roleDirectory = roleDirectory;
     this.keycloak = keycloak;
-    this.menuRoles = menuRoles;
+    this.roleMenus = roleMenus;
     this.permissionRepository = permissionRepository;
     this.auditLogWriter = auditLogWriter;
   }
 
   @Transactional(readOnly = true)
   public List<RoleResponse> list() {
-    return roleDirectory.findAll().stream().map(RoleResponse::from).toList();
+    return roleDirectory.findAll().stream().map(RoleResponse::withMenus).toList();
   }
 
   @Transactional(readOnly = true)
   public RoleResponse get(UUID id) {
-    return RoleResponse.from(find(id));
+    return RoleResponse.withMenus(find(id));
   }
 
   /**
@@ -143,14 +145,14 @@ public class RoleService {
   /** The role's menu keys, read from Keycloak. */
   @Transactional(readOnly = true)
   public RoleMenusResponse menus(UUID roleId) {
-    return new RoleMenusResponse(menuRoles.keysOf(find(roleId).getName()));
+    return new RoleMenusResponse(roleMenus.keysOf(find(roleId).getName()));
   }
 
   /**
-   * Makes the role hold exactly {@code requested} (menu keys from GET /menus). The audit row is written first, inside the
-   * transaction, and Keycloak changed last: if Keycloak fails, its changes are undone and the audit row rolls back with the
-   * transaction, so nothing is recorded that did not happen. (As for user changes, a failure of the database commit itself,
-   * after Keycloak succeeded, would keep the Keycloak change without its audit row.)
+   * Makes the role hold exactly {@code requested} (menu keys from MenuCatalog). The audit row is written first, inside the
+   * transaction, and the group's attributes last: if Keycloak fails, the audit row rolls back with the transaction, so nothing is
+   * recorded that did not happen. (As for user changes, a failure of the database commit itself, after Keycloak succeeded, would
+   * keep the Keycloak change without its audit row.) No user is touched: every member's token carries the new menus from their next token on.
    */
   @Transactional
   public RoleMenusResponse replaceMenus(UUID roleId, Collection<String> requested, UUID actorId, String ip) {
@@ -163,7 +165,7 @@ public class RoleService {
     }
     enforceAdminTabRules(role, wanted);
 
-    List<String> before = menuRoles.keysOf(role.getName());
+    List<String> before = roleMenus.keysOf(role.getName());
     List<String> after = MenuCatalog.all().stream().map(MenuCatalog.Entry::key).filter(wanted::contains).toList();
     Map<String, Object> beforePayload = new LinkedHashMap<>();
     beforePayload.put("menuKeys", before);
@@ -172,9 +174,7 @@ public class RoleService {
     auditLogWriter.write(
         actorId, AuditAction.ROLE_MENUS_UPDATED, ENTITY_TYPE, roleId.toString(), beforePayload, afterPayload, ip);
 
-    // The role exists in Keycloak (that is where roles live); the menu roles may not yet on a fresh realm.
-    menuRoles.ensureMenuRolesExist();
-    menuRoles.replace(role.getName(), after);
+    roleMenus.replace(role.getName(), after);
     return new RoleMenusResponse(after);
   }
 
@@ -219,4 +219,5 @@ public class RoleService {
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value.trim();
   }
+
 }

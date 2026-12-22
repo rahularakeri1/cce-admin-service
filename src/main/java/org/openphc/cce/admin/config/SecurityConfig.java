@@ -14,9 +14,9 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 /**
- * /health and the Swagger/OpenAPI paths are open (B-05, B-10); /me and /me/menus need any signed-in ACTIVE
- * user; everything else under /admin/v1/** needs SUPER_ADMIN (Milestone 7). The JWT is re-validated
- * independently of gateway-service, defense in depth — see docs/architecture-overview.md §5.
+ * /health and the actuator endpoints are open (B-05; monitoring, like the other services); everything else under
+ * /admin/v1/** needs a signed-in ACTIVE user holding SUPER_ADMIN (Milestone 7). The JWT is re-validated independently
+ * of gateway-service, defense in depth — see docs/architecture-overview.md §4.
  */
 @Configuration
 public class SecurityConfig {
@@ -35,13 +35,12 @@ public class SecurityConfig {
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(
-                        "/admin/v1/health", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**")
+                auth.requestMatchers("/admin/v1/health")
                     .permitAll()
-                    // Any signed-in ACTIVE user: every console needs these to build its own shell.
-                    .requestMatchers("/admin/v1/me")
-                    .authenticated()
-                    // Everything else (users, roles, menus, permissions) is SUPER_ADMIN's.
+                    // Only the exposed ones exist: health (with liveness/readiness), info, prometheus, metrics.
+                    .requestMatchers("/actuator/**")
+                    .permitAll()
+                    // Everything else (users, roles with their menus and permissions) is SUPER_ADMIN's.
                     .anyRequest()
                     .access(superAdminAuthorizationManager))
         .oauth2ResourceServer(

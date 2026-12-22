@@ -8,14 +8,14 @@ How to run `cce-admin-service` and the admin console `cce-admin-ui` on your mach
 - [1. Local environment](#1-local-environment)
 - [2. Backend — `cce-admin-service`](#2-backend--cce-admin-service)
 - [3. Frontend — `cce-admin-ui`](#3-frontend--cce-admin-ui)
-- [4. Running the full loop locally](#4-running-the-full-loop-locally)
+- [4. Tests](#4-tests)
 
 ## Prerequisites
 
-- Java 21, Maven
+- Java 21 (Gradle comes with the repository: use `./gradlew`, no separate install)
 - Node 20+, npm 10+
 - Docker (for the shared local Postgres and Keycloak)
-- Python 3 (for the realm setup script and the end-to-end runner)
+- Python 3 (for the realm setup script)
 
 ## 1. Local environment
 
@@ -38,14 +38,16 @@ docker compose up -d
 not create:
 
 1. A **public** client `cce-admin-ui` in realm `cce`, redirect URI `http://localhost:3002/*`.
-2. The realm's user attributes and the `cce-profile` client scope. Run `python3 -I scripts/setup-realm-attributes.py`
-   (safe to re-run). This is required: Keycloak refuses undeclared attributes.
+2. The realm's user attributes, the `cce-profile` client scope and each console's menus mapper. Run `python3 -I scripts/setup-realm-attributes.py`
+   (safe to re-run). This is required: Keycloak refuses undeclared attributes. A local realm that still has the old
+   role attribute `cce_menus` with menu copies on users also needs the steps in
+   [deployment-guide.md, Moving menus from user copies to groups](deployment-guide.md#moving-menus-from-user-copies-to-groups).
 3. Optional locally: a **confidential** service-account client `cce-admin-service` with the `realm-management` roles `view-users`,
    `manage-users`, `view-realm`, `manage-clients`, plus `manage-realm` when roles are realm roles (the local default). Without it
    the service signs in as the Keycloak `admin` (the local defaults). To use it, set `KEYCLOAK_ADMIN_CLIENT_ID=cce-admin-service`
    and `KEYCLOAK_ADMIN_CLIENT_SECRET`, and restart the service after changing its roles.
 
-The realm seed (`deploy-scripts/k8s/seeds/cce-realm.json`) does not contain the two clients yet; create them in the Keycloak admin
+The realm seed (`deploy-scripts/k8s/seeds/cce-realm.json`) does not contain these two clients; create them in the Keycloak admin
 console at `http://localhost:8081`.
 
 Check: `psql -h localhost -U cce_user -d ccedb -c '\dt'` lists the platform's tables, including `api_permissions`.
@@ -53,16 +55,18 @@ Check: `psql -h localhost -U cce_user -d ccedb -c '\dt'` lists the platform's ta
 ## 2. Backend — `cce-admin-service`
 
 ```bash
-mvn spring-boot:run
+./gradlew bootRun
 ```
 
 Runs the Flyway migrations against the configured database, then serves on port `8085` under `/admin/v1`.
 
 - Health: `http://localhost:8085/admin/v1/health` (no token needed)
-- API docs: `http://localhost:8085/swagger-ui.html` (no Authorize button: paste a token into a request header yourself)
+- Metrics: `http://localhost:8085/actuator/prometheus` (no token needed)
+- API: described in [api-reference.md](api-reference.md); call it with any HTTP client that sends a Bearer token
 
 | Env var | Default | Notes |
 |---|---|---|
+| `SERVER_PORT` | `8085` | |
 | `DATABASE_URL` | `jdbc:postgresql://localhost:5432/ccedb` | Flyway migrates whatever this points at |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `cce_user` / `cce_pass` | Local defaults only |
 | `JWT_ISSUER` | `http://localhost:8081/realms/cce` | Must match gateway-service |
@@ -75,11 +79,11 @@ The full list, with the Keycloak and invitation settings, is in
 
 > **Use your own database when working on a branch.** Flyway migrates whatever `DATABASE_URL` points at, and the shared `ccedb`
 > is the demo database. Work on a copy (for example `createdb -T ccedb ccedb_mybranch`) and set
-> `DATABASE_URL=jdbc:postgresql://localhost:5432/ccedb_mybranch` for the service **and for `mvn test`**.
+> `DATABASE_URL=jdbc:postgresql://localhost:5432/ccedb_mybranch` for the service **and for `./gradlew test`**.
 
 **Who may call what.** On every request the service reads the caller's roles from Keycloak (by the token's `sub`, in the place
-`JWT_ROLES_CLAIM_PATH` names). Only `/me` is open to any signed-in, enabled user; everything else under `/admin/v1` needs
-`SUPER_ADMIN`. A person without it gets `403` on `/admin/v1/users`, `/roles` and `/menus` even when calling the service
+`JWT_ROLES_CLAIM_PATH` names). Everything under `/admin/v1` except `/health` needs
+`SUPER_ADMIN`. A user without it gets `403` on `/admin/v1/users` and `/roles` even when calling the service
 directly, past the gateway.
 
 Package layout and testing approach: [architecture-overview.md](architecture-overview.md).
@@ -97,7 +101,7 @@ The script:
 - creates the role `SUPER_ADMIN` if missing, flagged as a console role and system role (attributes `cce_console_role`,
   `cce_system`), in the place `JWT_ROLES_CLAIM_PATH` names (realm roles by default, or client roles on the named client);
 - assigns it to that user, **enables** the account, and sets the attribute `cce_system=true`, which makes it a **system account**
-  (read-only in the console: nobody can deactivate or edit it).
+  (read-only in the console: no user can deactivate or edit it).
 
 It talks only to Keycloak and is safe to re-run, so it is also the recovery tool if that admin is ever disabled. Env overrides:
 `KC_URL`, `KC_REALM`, `KC_ADMIN`, `KC_ADMIN_PASSWORD`, `JWT_ROLES_CLAIM_PATH` (see the script header).
@@ -119,7 +123,6 @@ The Vite dev server forwards `/admin/v1/*` to the service on `localhost:8085`, a
 | `VITE_KEYCLOAK_URL` | `${origin}/auth` | Keycloak base URL |
 | `VITE_KEYCLOAK_REALM` | required | Same realm as the service and `cce-insights-ui` |
 | `VITE_KEYCLOAK_CLIENT_ID` | `cce-admin-ui` | Its own client, separate from `cce-insights-ui` |
-| `VITE_MENU_ROLES_CLIENT` | `cce-admin-ui` | Client whose `menu-<key>` roles in the token are the console's tabs. Must equal the service's `KEYCLOAK_ADMIN_MENU_CLIENT_ID` |
 | `VITE_API_BASE_URL` | `""` | Prefixed to `/admin/v1/*` and `/v1/protocol/*` |
 | `ADMIN_SERVICE_URL` | `http://localhost:8085` | Dev server only: where `/admin/v1` is forwarded. Set to `http://localhost:8090` to go through the gateway |
 | `PORT` | `3002` | Dev server only |
@@ -128,6 +131,9 @@ The Vite dev server forwards `/admin/v1/*` to the service on `localhost:8085`, a
 injection (`window._env_`).
 
 Scripts: `npm run dev`, `build` (`tsc -b` then Vite), `test`, `test:ci`, `lint`.
+
+There is no optimistic UI: every change waits for the server, and queries are refreshed on success. A broken local Keycloak shows
+up at once as a button stuck in "pending".
 
 ### Local email for user invitations
 
@@ -156,8 +162,8 @@ Other providers are listed in the script header.
 
 You only need the gateway to try gateway-level permissions or the Protocols page. This service never calls it.
 
-When you save a role's permissions, the service writes the `api_permissions` rows and creates the role in Keycloak. The gateway
-re-reads `api_permissions` every 15 s by default (`PERMISSIONS_REFRESH_INTERVAL_MS`), so no restart is needed.
+When you save a role's permissions, the service writes only the `api_permissions` rows. The gateway re-reads them on its own
+timer (`PERMISSIONS_REFRESH_INTERVAL`), so no restart is needed.
 
 `gateway-service` is not in the compose stack, and its defaults point at another database and Keycloak. Build it once
 (`cd ../gateway-service && ./gradlew bootJar`), then:
@@ -183,45 +189,14 @@ every `POST`; without `:3002` in that list, upload and retire fail with an empty
 Testing upload: `emr-service-protocol.json` is usually already loaded locally, so upload a **copy with a different `version`**,
 and retire only that copy (retiring the real one stops it matching events).
 
-## 4. Running the full loop locally
+## 4. Tests
 
-There is no optimistic UI: every change waits for the server, and queries are refreshed on success. A broken local Keycloak shows
-up at once as a button stuck in "pending".
-
-**Unit and integration tests:**
+Unit and integration tests:
 
 ```bash
-DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> mvn test
+DATABASE_URL=jdbc:postgresql://localhost:5432/<your own database> ./gradlew test
 ```
 
 Stop any service you started on the same port first. The tests need Postgres but not Keycloak: they use an in-memory Keycloak
 (`testsupport/FakeRealm`, `FakeKeycloak`, `FakeIdentityDirectory`). Make a caller with `testsupport/TestAccounts`
-(`superAdmin(...)` and `tokenFor(...)`); a token's subject is the person's Keycloak id.
-
-<a id="end-to-end-run-milestone-11"></a>
-
-### End-to-end run
-
-`scripts/e2e/run_e2e.py` runs scenarios S1–S9, the failure paths, the user-attribute checks (P5) and the role claim path check (Q3)
-against the real local stack, then removes everything it created. It needs only the Python 3 standard library, a built gateway
-jar, and a running stack: Keycloak, Postgres, this service, the protocol service on 8091 and the insights service on 8093.
-
-```bash
-ADMIN=http://localhost:8085 DB_NAME=ccedb GATEWAY_JAR=<path to gateway-service-0.0.1-SNAPSHOT.jar> \
-  python3 -I scripts/e2e/run_e2e.py --json /tmp/e2e.json
-```
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `ADMIN` | `http://localhost:8085` | The admin service under test |
-| `DB_NAME` | `ccedb` | The database that service uses (for the runner's cleanup and its test gateways) |
-| `KC` | `http://localhost:8081` | Keycloak |
-| `GW_MAIN` | `http://localhost:8090` | Your own gateway, asked to reload its rules at the end |
-| `GATEWAY_JAR` | `../gateway-service/build/libs/gateway-service-0.0.1-SNAPSHOT.jar` (next to this repo) | The gateway jar |
-
-The runner reads the database through `docker exec` into the container `cce-local-postgres`. It starts two throw-away gateways on
-8190 (realm roles) and 8191 (client roles on `gateway-service`), signs in test users through the `cce-admin-ui` client (it turns
-that client's "direct access grants" switch on for the run and restores it), and exits non-zero on any failed check. Scenario S6
-(gateway sync failure) is retired and only prints a note; `--skip-s6` is accepted and does nothing.
-
-The last recorded results are in [e2e-report.md](e2e-report.md).
+(`superAdmin(...)` and `tokenFor(...)`); a token's subject is the user's Keycloak id.

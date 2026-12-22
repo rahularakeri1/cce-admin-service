@@ -13,7 +13,7 @@ import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.openphc.cce.admin.config.KeycloakProperties;
 import org.openphc.cce.admin.config.RolePocket;
-import org.openphc.cce.admin.exception.SyncFailedException;
+import org.openphc.cce.admin.exception.KeycloakErrorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -49,8 +49,8 @@ public class KeycloakIdentityDirectory implements IdentityDirectory {
       UserRepresentation user = resource.toRepresentation();
       List<RoleRepresentation> mapped =
           pocket.kind() == RolePocket.Kind.REALM
-              ? resource.roles().realmLevel().listAll()
-              : resource.roles().clientLevel(roleClientUuid()).listAll();
+              ? resource.roles().realmLevel().listEffective() // effective: includes the roles the user's groups give
+              : resource.roles().clientLevel(roleClientUuid()).listEffective();
       List<String> roles = mapped.stream().map(RoleRepresentation::getName).sorted().toList();
       return Optional.of(
           new DirectoryUser(
@@ -58,7 +58,7 @@ public class KeycloakIdentityDirectory implements IdentityDirectory {
     } catch (NotFoundException e) {
       return Optional.empty();
     } catch (WebApplicationException | ProcessingException e) {
-      throw new SyncFailedException("Could not read the signed-in user from Keycloak", e);
+      throw new KeycloakErrorException("Could not read the signed-in user from Keycloak", e);
     }
   }
 

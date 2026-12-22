@@ -15,13 +15,13 @@ import org.openphc.cce.admin.audit.AuditLogWriter;
 import org.openphc.cce.admin.entity.AdminAuditLog;
 import org.openphc.cce.admin.repository.AdminAuditLogRepository;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * Runs against the real local database (deploy-scripts/local) — no mocking of the database, per this
- * service's own testability convention (docs/architecture-overview.md §8). People and roles in Keycloak are
+ * service's own testability convention (docs/architecture-overview.md §9). People and roles in Keycloak are
  * the in-memory test fake (testsupport/FakeRealm).
  */
 @SpringBootTest
@@ -51,7 +51,7 @@ class AdminServiceIntegrationTest {
 
   @Test
   void protectedPathWithNoTokenReturns401() throws Exception {
-    mockMvc.perform(get("/admin/v1/me")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/admin/v1/users")).andExpect(status().isUnauthorized());
   }
 
   @Test

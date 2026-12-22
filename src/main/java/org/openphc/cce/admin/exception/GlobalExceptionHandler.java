@@ -10,6 +10,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** Maps every domain exception 1:1 to the error codes table in docs/api-reference.md. */
 @RestControllerAdvice
@@ -51,7 +52,14 @@ public class GlobalExceptionHandler {
         .body(new ErrorResponse("FORBIDDEN", ex.getMessage()));
   }
 
-  /** A method the route doesn't have (e.g. PUT /menus/{id} since the catalog became fixed in code): 405, not the 500 below. */
+  /** A path the service doesn't have (e.g. the removed GET /me and GET /menus): 404, not the 500 below. */
+  @ExceptionHandler(NoResourceFoundException.class)
+  public ResponseEntity<ErrorResponse> handleNoSuchPath(NoResourceFoundException ex) {
+    return ResponseEntity.status(HttpStatus.NOT_FOUND)
+        .body(new ErrorResponse("NOT_FOUND", "No such endpoint"));
+  }
+
+  /** A method the route doesn't have (e.g. DELETE /roles): 405, not the 500 below. */
   @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
   public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
     return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
