@@ -6,7 +6,7 @@ This document is the contract of the service: every endpoint, its fields, its ru
 behind each rule. The service serves no Swagger UI or OpenAPI spec
 ([architecture-overview.md §10.6](architecture-overview.md#106-no-swagger)).
 
-The service has 18 operations over 11 paths: 7 on users, 9 on roles, plus `GET /dashboard` and `GET /health`.
+The service has 20 operations over 12 paths: 7 on users, 11 on roles, plus `GET /dashboard` and `GET /health`.
 
 Keycloak is the only store of users, roles and menus. The service's database holds only the gateway rules
 (`api_permissions`) and the audit log (`admin_audit_log`). See [data-dictionary.md](data-dictionary.md) for their columns, and
@@ -36,6 +36,8 @@ Keycloak is the only store of users, roles and menus. The service's database hol
   - [`DELETE /admin/v1/roles/:id`](#delete-adminv1rolesid)
   - [`GET /admin/v1/roles/:id/menus`, `PUT /admin/v1/roles/:id/menus`](#get-adminv1rolesidmenus-put-adminv1rolesidmenus)
   - [`GET /admin/v1/roles/:id/permissions`, `PUT /admin/v1/roles/:id/permissions`](#get-adminv1rolesidpermissions-put-adminv1rolesidpermissions)
+  - [`GET /admin/v1/roles/:id/access`, `PUT /admin/v1/roles/:id/access`](#get-adminv1rolesidaccess-put-adminv1rolesidaccess)
+- [Screens](#screens)
 - [Menu keys](#menu-keys)
 - [Payload reference: what each field becomes in Keycloak](#payload-reference-what-each-field-becomes-in-keycloak)
 - [Home dashboard](#home-dashboard)
@@ -485,6 +487,10 @@ update responses leave it out; read it from `GET /roles/:id` or `GET /roles/:id/
 small. The menus come from the same Keycloak read as the roles, so a client needs no further call per role to show them.
 `GET /roles/:id` returns one role, also with `menuKeys`.
 
+Both also return `outOfStep` (boolean): `true` when the role has generated gateway rows that do not match its screens (a missing
+row, or a row no screen needs). It is `false` for a role with no generated rows. The Roles list shows it as a badge
+([`GET /roles/:id/access`](#get-adminv1rolesidaccess-put-adminv1rolesidaccess)).
+
 ### `POST /admin/v1/roles`
 
 ```json
@@ -646,6 +652,127 @@ changed rule reaches every replica within that interval, with no restart
 | `409` | `SYSTEM_ROLE_IMMUTABLE`: a system role's rules cannot be changed (removing `SUPER_ADMIN`'s `/admin/v1/**` rules would lock every admin out) |
 | `409` | `ROLE_IN_USE`: an **empty** set while users still hold the role (asked of Keycloak); they would lose all gateway access. An empty set is allowed once no user holds the role |
 | `502` | `KEYCLOAK_ERROR`: Keycloak could not be read (the signed-in user, the role, or which users hold it); nothing was saved |
+
+### `GET /admin/v1/roles/:id/access`, `PUT /admin/v1/roles/:id/access`
+
+A role's **access** is the set of [screens](#screens) it may use. **One tick per screen grants the menu and the data of that
+screen together**: the menu goes to the role's group in Keycloak, and the API rules the screen needs are written to
+`api_permissions` as **generated rows**. The admin never types an API path. This is what the admin console's Access tab uses
+([architecture-overview.md §3.6](architecture-overview.md#36-screens-one-tick-for-the-menu-and-its-data)).
+
+`GET` returns the role's access:
+
+```json
+{ "data": {
+  "screenKeys": ["dashboard", "facilities", "admin-protocols", "admin-protocols:view", "admin-protocols:upload"],
+  "otherRules": [
+    { "httpMethod": "GET", "uriPattern": "/v1/insights/facilities/**", "description": "...", "category": null }
+  ],
+  "incomplete": ["dashboard"],
+  "outOfStep": true
+} }
+```
+
+| Field | What it is |
+|---|---|
+| `screenKeys` | The screens the role holds, read from its group: the Insights menus (`cce_insights_menus`), the admin menus and actions (`cce_admin_menus`) and the data-only screens (`cce_data_screens`) |
+| `otherRules` | The role's `api_permissions` rows that no screen generated (typed by hand, or made before screens existed). They are shown and **kept**; only an explicit request removes one |
+| `incomplete` | Ticked screens whose generated rows are not all in the table. A role made before screens existed has its menus but few or none of the rows, so every menu screen is listed here |
+| `outOfStep` | `true` when the role has generated rows and they do not match its screens: a row is missing, or a generated row no ticked screen needs. `false` for a role with no generated rows yet. The Roles list shows it as a badge |
+
+`PUT` replaces the **complete** set of screens:
+
+```json
+{ "screenKeys": ["dashboard", "facilities", "admin-protocols", "admin-protocols:upload"], "removeRules": [] }
+```
+
+| Field | Rule |
+|---|---|
+| `screenKeys` | Required, may be empty. Duplicates are collapsed. A key that is not in the [catalog](#screens) is `404 SCREEN_NOT_FOUND` |
+| `removeRules` | Optional list of `{ httpMethod, uriPattern }` pairs taken from `otherRules`: those rows are deleted. Any other rule is kept |
+
+Rules, checked in this order before anything is written:
+
+- The role exists and is **not a system role** (`409 SYSTEM_ROLE_IMMUTABLE`: `SUPER_ADMIN` holds every screen and cannot be edited).
+- An **action** (`admin-protocols:upload`, `:retire`, `:reindex`) needs its screen `admin-protocols` (`400 VALIDATION_ERROR`). `admin-protocols:view` is added by the service whenever `admin-protocols` is ticked.
+- `admin-users` and `admin-roles` can only be held by `SUPER_ADMIN` (`409 ADMIN_MENU_SUPER_ADMIN_ONLY`).
+- The role is not left with **no rule at all** while users still hold it (`409 ROLE_IN_USE`), as for `PUT /roles/:id/permissions`.
+
+**On save**, in this order, inside one database transaction:
+
+1. write the `ROLE_ACCESS_UPDATED` audit row (before and after screens, and the rows added and removed);
+2. rewrite the role's generated rows: add the rows the screens need, delete the generated rows no screen needs, and leave the other rules alone. A typed row that equals a needed row is adopted as generated (its category is set);
+3. write the group's three attributes in one Keycloak call.
+
+If Keycloak fails, the transaction rolls back (rows and audit row) and the answer is `502 KEYCLOAK_ERROR`: nothing changed. If the database commit itself fails after Keycloak succeeded (rare), the menus are new and the rows old: the role shows `outOfStep`, and **saving it again** (the console's Repair button) or the next start repairs it. There is no distributed transaction across Keycloak and the database; this is an undo plus a repair
+([architecture-overview.md §6](architecture-overview.md#6-when-a-change-fails-half-way)).
+
+`200` with the same body as `GET`. A save is idempotent: the same screens again change nothing and still write the audit row.
+
+| Status | Cause |
+|---|---|
+| `400` | `VALIDATION_ERROR`: `screenKeys` missing, or an action without its screen |
+| `404` | `ROLE_NOT_FOUND` / `SCREEN_NOT_FOUND` |
+| `409` | `SYSTEM_ROLE_IMMUTABLE` / `ADMIN_MENU_SUPER_ADMIN_ONLY` / `ROLE_IN_USE` |
+| `502` | `KEYCLOAK_ERROR`: Keycloak could not be read or written; nothing changed |
+
+`GET /roles` and `GET /roles/:id` also return `outOfStep` for each role. `PUT /roles/:id/menus` and `PUT /roles/:id/permissions` still
+work as before, for scripts such as `scripts/onboard-existing-users.py`; the console uses `access`. Replacing the permissions by hand can
+remove generated rows, which then shows as `outOfStep`.
+
+---
+
+## Screens
+
+[Back to contents](#contents)
+
+A **screen** is what an admin ticks on a role's Access tab. Each screen has a key, the menu it shows (if any), and the exact API
+calls the screen makes. The list is fixed in code (`ScreenCatalog`) and was traced from what the consoles call, so a role gets only
+what its screens need. A new API call on a screen changes the catalog in the same release; the next start repairs the roles that
+already have generated rows. All rows are `GET` unless a method is shown; `*` stands for one path segment (an id).
+
+**Every Insights screen** also needs the two filters in the page header, which are written once per role:
+`GET /v1/insights/lookups/districts` and `GET /v1/insights/lookups/facilities`. Paths below start with `/v1/insights/`.
+
+| Screen key | Menu | Rows |
+|---|---|---|
+| `dashboard` | Dashboard | `dashboard/overview`, `dashboard/referrals`, `deviations/kpis`, `facilities/activity-summary`, `facilities/adoption`, `facilities/ranking` |
+| `facilities` | Facilities | `dashboard/referrals`, `facilities/activity-summary`, `facilities/activity-detail`, `facilities/adoption`, `facilities/ranking` |
+| `compliance` | Compliance (with the protocol detail page) | `lookups/protocols`, `protocols/compliance-summary`, `protocols/*/compliance-summary`, `protocols/*/action-order`, `protocols/*/step-analytics`, `protocols/*/completion-funnel`, `protocols/*/enrollment-trends`, `protocols/*/outcome-distribution` |
+| `deviations` | Deviations | `deviations`, `deviations/kpis`, `deviations/trends`, `deviations/by-action`, `deviations/by-facility`, `lookups/protocols`, `protocols/*/action-order` |
+| `patients` | Patients (list and detail) | `lookups/protocols`, `protocols/*/patients`, `protocols/*/action-order`, `patients/*/compliance-timeline`, `patients/*/deviations`, `patients/*/intelligence-deliveries`, `patients/*/protocol-tracking`, `patients/*/protocol-tracking/*` |
+| `events` | Events | `events/summary`, `events/trends`, `events/by-resource-type`, `events/by-facility`, `events/zero-match` |
+| `ingestion` | Ingestion | `ingestion/funnel`, `ingestion/last-event`, `ingestion/rejections`, `ingestion/source-quality`, `ingestion/pipeline-loss` |
+| `practitioners` | none (data only) | `dashboard/compliance-summary`, `lookups/protocols`, `practitioners/ranking` |
+| `intelligence` | none (data only) | `intelligence/summary`, `lookups/protocols`, `protocols/*/action-order` |
+| `exports` | none (data only) | `exports/compliance-report` |
+
+The data-only screens open in the Insights console without a sidebar link; ticking one allows their data only. The Exports
+download opens in a new browser tab without a token, so the gateway refuses it whatever the role holds: that is a separate fix in
+the Insights UI.
+
+**The admin console's Protocols tab** is one screen with actions, so a role can view protocols without changing them. Paths are
+`/v1/protocol/protocol-definitions`:
+
+| Screen or action key | Shows | Rows |
+|---|---|---|
+| `admin-protocols` (with `admin-protocols:view`) | the Protocols tab: list and detail | `GET /v1/protocol/protocol-definitions`, `GET /v1/protocol/protocol-definitions/*` |
+| `admin-protocols:upload` | the Upload button | `POST /v1/protocol/protocol-definitions` |
+| `admin-protocols:retire` | the Retire button | `POST /v1/protocol/protocol-definitions/*/retire` |
+| `admin-protocols:reindex` | the Reindex button | `POST /v1/protocol/protocol-definitions/*/rebuild-index` |
+
+There is no Delete action: a protocol is retired, not deleted. The action keys travel in the admin console's token claim
+`cce_admin_menus` next to the tab keys, so the console shows a button only to a role that holds it. A token that carries
+`admin-protocols` but no `admin-protocols:view` comes from a role saved before actions existed, and the console then shows all
+three buttons (the gateway still refuses what the role has no rule for).
+
+**`admin-users` and `admin-roles`** (the Users and Roles tabs) are listed on the Access tab but locked: only `SUPER_ADMIN` holds them,
+through its seeded rule `* /admin/v1/**`, and the service enforces that itself.
+
+Where the ticks are stored: the role's group attributes `cce_insights_menus` (Insights menu screens), `cce_admin_menus` (admin tabs and
+actions) and `cce_data_screens` (data-only screens); the third is not put in any token
+([data-dictionary.md §7.3](data-dictionary.md#73-on-groups)).
+
 
 ---
 

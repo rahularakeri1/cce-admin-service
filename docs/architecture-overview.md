@@ -5,8 +5,8 @@ menus each user sees, and which API calls each role may make. This document desc
 Read it from top to bottom: what the service does, how it fits with the other services, where its data lives, how a
 request is handled, and then the details.
 
-**At a glance:** Spring Boot 4.2.0 (Jackson 3), Java 21, built with Gradle, port 8085, base path `/admin/v1`, 18 operations over 11 paths (users 7,
-roles 9, `/dashboard` and `/health`).
+**At a glance:** Spring Boot 4.2.0 (Jackson 3), Java 21, built with Gradle, port 8085, base path `/admin/v1`, 20 operations over 12 paths (users 7,
+roles 11, `/dashboard` and `/health`).
 
 Related: [api-reference.md](api-reference.md) (every endpoint), [data-dictionary.md](data-dictionary.md) (the two
 database tables), [flow-diagrams.md](flow-diagrams.md) (step-by-step flows), [deployment-guide.md](deployment-guide.md).
@@ -128,8 +128,9 @@ tab) and Insights its 7. Adding or renaming a menu changes `MenuCatalog` and the
 - **Each console role has a group.** The group has the same name as the role and is made with it. It holds three things:
   - the **role mapping**: the role itself, so every member holds the role in their token (the gateway and
     `api_permissions` still work on the role name);
-  - the **menus**, as the group attributes `cce_insights_menus` and `cce_admin_menus`, the role's menu keys split by
-    console;
+  - the role's **screens**, as the group attributes `cce_insights_menus` and `cce_admin_menus` (the menus, and for the admin console
+    also the Protocols actions, split by console) and `cce_data_screens` (the screens that have no menu), see
+    [§3.6](#36-screens-one-tick-for-the-menu-and-its-data);
   - the **members**: the users who hold the role.
 - **A user holds a console role by being in its group.** Giving a user a role adds them to the group, taking it away
   removes them. A user in several groups holds all their roles and gets the merged menus.
@@ -153,21 +154,47 @@ tab) and Insights its 7. Adding or renaming a menu changes `MenuCatalog` and the
 - **Edit roles and menus only in the console.** A change made to a group in Keycloak's own screens takes effect at the
   next token but is not audited; the startup repair puts back a missing group or membership, not edited attributes.
 
-Menus are the *soft* control: they decide what a console shows. The API permissions below are the *hard* control
-([§10.1](#101-menus-and-permissions-are-set-separately)).
+A menu decides what a console shows; the gateway's rules below decide what it lets through. Both are set by ticking a screen
+([§3.6](#36-screens-one-tick-for-the-menu-and-its-data), [§10.1](#101-one-tick-sets-the-menu-and-its-data)).
 
 ### 3.4 API permissions
 
 The table `api_permissions` belongs to `gateway-service`, which creates it and enforces it. This service only reads and
 writes its rows: one row per rule, "this role may call this method on this URL pattern". A role's rules are saved
 together in one database transaction with their audit row; Keycloak is not changed. Columns and keys:
-[data-dictionary.md](data-dictionary.md).
+[data-dictionary.md](data-dictionary.md). A role's rows are of two kinds: **generated rows**, written from the screens the role
+holds (their category starts with `screen:`), and **other rules**, typed by hand or made before screens existed
+([§3.6](#36-screens-one-tick-for-the-menu-and-its-data)).
 
 ### 3.5 Audit log
 
 The table `admin_audit_log` belongs to this service. Every change writes exactly one row: who did it (Keycloak id and
 username at that moment), what changed (before and after), when, and from which IP address. The log is read with SQL;
 the console has no screen for it. Columns and actions: [data-dictionary.md](data-dictionary.md).
+
+### 3.6 Screens: one tick for the menu and its data
+
+An admin ticks **screens** on a role's Access tab, not menus and API paths. A screen is something a user can open in a console
+(Dashboard, Facilities, Protocols, ...). Ticking one grants **both halves of it**: the menu (what the console shows) and the exact
+API calls the screen makes (what the gateway lets through). The list of screens and the rows of each is fixed in code
+(`ScreenCatalog`; [api-reference.md, Screens](api-reference.md#screens)).
+
+- **The screens are the source.** A role's ticked screens are stored on its group: `cce_insights_menus` and `cce_admin_menus` (the
+  menus, which go into the tokens as before, plus the admin console's action keys such as `admin-protocols:upload`) and
+  `cce_data_screens` (the screens with no menu, which go into no token).
+- **The gateway rows are generated from them.** The service writes the rows the ticked screens need to `api_permissions`, marked with
+  the category `screen:<key>`. Only marked rows are ever rewritten. A role's other rules (typed by hand, or older than screens) are
+  shown on the Access tab under "Other API rules" and kept until an admin removes them.
+- **One save writes both**, rows first and then Keycloak, in one database transaction
+  ([§6](#6-when-a-change-fails-half-way)). A menu can therefore never show without its data, and the admin never types a path.
+- **Actions travel in the token.** The Protocols tab has View, Upload, Retire and Reindex; the last three are keys in the admin
+  console's claim `cce_admin_menus`, so the console shows a button only to a role that holds it. The gateway still refuses a call the
+  role has no rule for.
+- **A release fixes every role.** When a screen starts calling a new API, the catalog gains the row; at the next start the service
+  rewrites the generated rows of every role that has any, so no role is left with a screen whose data is refused. A role made before
+  screens existed has no generated rows yet; its Access tab says "Save will complete data access" and its first save writes them.
+- **Out of step.** A role is *out of step* when it has generated rows that do not match its screens. The Roles list shows a badge, the
+  Access tab a banner with a Repair button (which saves again), and the start-up repair fixes it.
 
 ---
 
@@ -273,6 +300,7 @@ writes no success audit row. It does not retry by itself. Step-by-step diagrams:
 | **Edit a user, change status or roles** | Each Keycloak change (a group membership counts as one) is paired with the call that undoes it. A failing step reverses the earlier ones. The audit row is written only after every step succeeded. If an undo also fails, a `USER_SYNC_FAILED` audit row marks the user for a check in Keycloak |
 | **Save a role's permissions** | One database transaction writes the rules and the audit row. Keycloak is only read, so there is no second step to fail |
 | **Save a role's menus** | The audit row is written first inside a transaction, then the group's menu attributes, one Keycloak write. If that write fails, the audit row rolls back and the answer is `502`. Nothing else is written: no user is touched |
+| **Save a role's access** | One database transaction: the audit row, the role's generated rows, and then the group's three attributes in one Keycloak call. If Keycloak fails, the transaction rolls back, so rows and audit row are gone and the answer is `502`: nothing changed. If the database commit fails after Keycloak succeeded (rare), the menus are new and the rows old: the role is *out of step* (a badge, and a Repair button that saves again) and the next start repairs it. There is no distributed transaction across Keycloak and the database |
 | **Create, edit, delete a role** | Keycloak is the first or last step. Create: the role, then its group and the role mapping, then the audit row; if a step fails, the steps before it are undone (the role and group are removed again). Delete: the role's `api_permissions` rows and the audit row, then the group and the Keycloak role last, in one transaction, so a Keycloak failure rolls everything back |
 
 Why this matters: CCE is a compliance platform, so "who gave this user access, and when" must be answerable from the
@@ -288,19 +316,18 @@ Loading or retiring a protocol definition changes clinical matching, so only cho
 - **This service does not handle protocols.** The admin console calls `cce-protocol-service`
   (`/v1/protocol/protocol-definitions`) through the gateway, with the user's own token. The gateway route and its
   permission rules are the only gate.
-- **What a user can do:** list, view, upload and retire protocol definitions.
+- **What a user can do:** list and view protocol definitions, and, if the role holds the action, upload, retire or reindex one.
 - **`SUPER_ADMIN`** gets the Protocols tab and the protocol rules from the migrations and from startup.
 - **Any other role** can be made a protocol manager by a `SUPER_ADMIN`:
   1. Create the role.
-  2. On its **Menus** tab, tick **Protocols**.
-  3. On its **Permissions** tab, add `GET` and `POST /v1/protocol/protocol-definitions/**` (retire is a `POST`).
-  4. Give the role to users.
+  2. On its **Access** tab, tick **Protocols**, and the actions the role needs (**Upload**, **Retire**, **Reindex**). That one
+     tick gives the tab and the exact protocol rules ([api-reference.md, Screens](api-reference.md#screens)).
+  3. Give the role to users.
 
-A role with the tab but without the rules sees the tab and gets "your role isn't allowed"; a role with the rules but
-without the tab is allowed but never sees the screen. The two are set separately on purpose
-([§10.1](#101-menus-and-permissions-are-set-separately)).
+A role can hold the tab without an action: it then sees the list and the details, and has no Upload, Retire or Reindex button. The
+console shows a button only to a role that holds the action; the gateway still refuses a call the role has no rule for.
 
-**Menu rules** enforced by `PUT /roles/:id/menus`:
+**Menu rules** enforced by `PUT /roles/:id/menus` and `PUT /roles/:id/access`:
 
 - `SUPER_ADMIN` must keep all three admin tabs (`409 ADMIN_MENU_REQUIRED`) and every other menu
   (`409 SUPER_ADMIN_MENU_REQUIRED`), so no one can lock every admin out.
@@ -378,17 +405,23 @@ their own, because Flyway migrates whatever database the tests use ([developer-s
 
 ## 10. Design decisions
 
-### 10.1 Menus and permissions are set separately
+### 10.1 One tick sets the menu and its data
 
-A role's menus and its permissions are never derived from each other.
+A role's menus and its API rules are set together, per screen ([§3.6](#36-screens-one-tick-for-the-menu-and-its-data)).
 
-- **Menus** are a soft control: they decide what a console shows. A mistake shows a link whose calls still fail.
-- **Permissions** are a hard control: they decide what the gateway lets through. A mistake blocks a user's work or
-  opens an API no admin meant to open.
-
-Deriving one from the other ("the Compliance menu implies the Compliance APIs") would make a display mistake and a
-security mistake the same edit. Both are set on the same Role detail screen (Menus tab, Permissions tab) so neither is
-forgotten, but saving one never writes the other.
+- **What this gives:** a menu can never show a screen whose data the gateway refuses, which was the usual mistake when the two were set
+  separately; an admin thinks in screens (Dashboard, Protocols) and never types an API path; a release that changes a screen's APIs
+  fixes every role.
+- **What it costs:** menus and rules are no longer independent. A role cannot show a menu without its data, or hold a screen's data
+  without its menu (the three data-only screens are the exception). The screen list in code has to be right: a wrong row reaches every
+  role at once, which the tests on the list and the "Other API rules" section (an admin can add the missing rule to one role at once)
+  are there to catch. Keycloak and the database cannot be written in one transaction, so a rare double failure leaves a role *out of
+  step* until it is saved again or the service restarts.
+- **Earlier design:** the menus and the permissions were never derived from each other: menus a soft control, permissions a hard one,
+  with a Menus tab and a Permissions tab, so that a display mistake and a security mistake were never one edit. That separation
+  protected against a derived mistake but let "menu on, data refused" happen, so it was replaced.
+- **What stays separate:** the gateway still enforces `api_permissions`, and this service still checks `SUPER_ADMIN` itself, so hiding a
+  menu is convenience and the rows are what protect an API.
 
 ### 10.2 The role name is permanent
 
