@@ -2,15 +2,17 @@
 """
 Sets up the Keycloak realm for improve/keycloak-users (docs/deployment-guide.md, Keycloak realm setup). Idempotent: safe to re-run.
 
-  1. User profile: declares the admin-only attributes  facility_scope, cce_system, cce_invite_sent_at, cce_reset_sent_at, and the
-     multi-valued menu copies  cce_insights_menus, cce_admin_menus  (Keycloak 24+ refuses attributes that are not declared).
-     cce_system only accepts the values true and false.
+  1. User profile: declares the admin-only attributes  facility_scope, cce_system, cce_invite_sent_at, cce_reset_sent_at
+     (Keycloak 24+ refuses attributes that are not declared). cce_system only accepts the values true and false. The menus need no
+     user attribute: they are attributes of each console role's group, which need no declaration.
   2. Client scope  cce-profile  with the User Attribute mapper  facility_scope  (multivalued, into the access-token claim of the
      same name).
   3. Adds that scope as a DEFAULT scope of both console clients, so every access token they get carries facility_scope.
   4. Each console's menus mapper, on that console's client only (its dedicated scope):  cce_insights_menus  on the Insights client,
-     cce_admin_menus  on the admin client. Each console's token carries only its own menus. A realm set up by an earlier version
-     had both menus mappers in cce-profile: they are removed from it, after the client mappers exist.
+     cce_admin_menus  on the admin client. Each is a User Attribute mapper with "Aggregate attribute values" ON, so it collects the
+     menus from all the user's groups. Each console's token carries only its own menus. A mapper made by an earlier version without
+     aggregation is switched to it. A realm set up by an even earlier version had both menus mappers in cce-profile: they are
+     removed from it, after the client mappers exist.
 
 Usage:   python3 -I scripts/setup-realm-attributes.py
 Env:     KC (default http://localhost:8081)  REALM (cce)  KC_ADMIN (admin)  KC_ADMIN_PASSWORD (admin)  [master realm login]
@@ -21,8 +23,7 @@ import json, os, sys, urllib.error, urllib.parse, urllib.request
 
 KC = os.environ.get("KC", "http://localhost:8081").rstrip("/")
 REALM = os.environ.get("REALM", "cce")
-ATTRIBUTES = ["facility_scope", "cce_system", "cce_invite_sent_at", "cce_reset_sent_at", "cce_insights_menus", "cce_admin_menus"]
-MULTIVALUED = {"cce_insights_menus", "cce_admin_menus"}
+ATTRIBUTES = ["facility_scope", "cce_system", "cce_invite_sent_at", "cce_reset_sent_at"]
 SYSTEM_VALUES = {"options": {"options": ["true", "false"]}}
 SCOPE = "cce-profile"
 SCOPE_MAPPED = ["facility_scope"]   # in cce-profile, so in both consoles' tokens
@@ -85,9 +86,6 @@ def main():
             if name == "cce_system" and existing.get("validations") != validations:
                 existing["validations"] = validations     # declared by an earlier run without the allowed values
                 tightened.append(name)
-            if name in MULTIVALUED and not existing.get("multivalued"):
-                existing["multivalued"] = True            # a menu copy holds one value per menu key
-                tightened.append(name)
             continue
         profile["attributes"].append({
             "name": name,
@@ -95,7 +93,7 @@ def main():
             "validations": validations,
             "annotations": {},
             "permissions": {"view": ["admin"], "edit": ["admin"]},   # admin-only: a user can neither see nor change it
-            "multivalued": name in MULTIVALUED,
+            "multivalued": False,
         })
         added.append(name)
     if added or tightened:
@@ -145,8 +143,15 @@ def main():
         claim = CLIENT_MAPPED[client_id]
         s, own = call("GET", f"/clients/{cid}/protocol-mappers/models", token=t)
         assert s == 200, own
-        if any(m["name"] == claim for m in own):
-            print(f"client {client_id}: mapper {claim} already exists")
+        existing = next((m for m in own if m["name"] == claim), None)
+        if existing is not None:
+            if existing.get("config", {}).get("aggregate.attrs") == "true":
+                print(f"client {client_id}: mapper {claim} already exists (aggregating the user's groups)")
+            else:
+                existing["config"]["aggregate.attrs"] = "true"     # made by an earlier version: read the user's groups too
+                s, b = call("PUT", f"/clients/{cid}/protocol-mappers/models/{existing['id']}", token=t, body=existing)
+                assert s == 204, b
+                print(f"client {client_id}: mapper {claim} now aggregates the user's groups")
         else:
             s, b = call("POST", f"/clients/{cid}/protocol-mappers/models", token=t, body=attribute_mapper(claim))
             assert s == 201, b

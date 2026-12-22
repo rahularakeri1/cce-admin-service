@@ -367,15 +367,15 @@ class UserManagementIntegrationTest {
   }
 
   @Test
-  void changingRolesRewritesTheUsersMenuCopy() throws Exception {
-    realm.role(roles.get(0).getName()).values.put("cce_menus", List.of("dashboard"));
-    realm.role(roles.get(1).getName()).values.put("cce_menus", List.of("events"));
+  void changingRolesMovesTheUserBetweenGroups_andWritesNoMenuCopy() throws Exception {
     give(target, roles.get(0));
-    target.values.put(UserMenuSync.ATTR_INSIGHTS_MENUS, List.of("dashboard"));
+    realm.group(roles.get(0).getName()).members.add(target.keycloakId);
 
     callPut(path(target) + "/roles", roleIds(roles.get(1))).andExpect(status().isOk());
 
-    assertThat(target.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("events");
+    assertThat(realm.group(roles.get(1).getName()).members).contains(target.keycloakId);
+    assertThat(realm.group(roles.get(0).getName()).members).doesNotContain(target.keycloakId);
+    assertThat(target.values).isEmpty();
   }
 
   @Test

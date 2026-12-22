@@ -46,7 +46,6 @@ public class UserManagementService {
   private final KeycloakProperties keycloakProperties;
   private final AdminLockoutGuard lockoutGuard;
   private final UserQueryService queryService;
-  private final UserMenuSync userMenuSync;
 
   public UserManagementService(
       RoleDirectory roleDirectory,
@@ -54,15 +53,13 @@ public class UserManagementService {
       KeycloakGateway keycloak,
       KeycloakProperties keycloakProperties,
       AdminLockoutGuard lockoutGuard,
-      UserQueryService queryService,
-      UserMenuSync userMenuSync) {
+      UserQueryService queryService) {
     this.roleDirectory = roleDirectory;
     this.auditLogWriter = auditLogWriter;
     this.keycloak = keycloak;
     this.keycloakProperties = keycloakProperties;
     this.lockoutGuard = lockoutGuard;
     this.queryService = queryService;
-    this.userMenuSync = userMenuSync;
   }
 
   public record Result(UserResponse user, List<String> warnings) {}
@@ -196,8 +193,6 @@ public class UserManagementService {
 
     auditLogWriter.write(
         actorId, AuditAction.USER_ROLES_UPDATED, "USER", current.id(), Map.of("roles", beforeNames), Map.of("roles", afterNames), ip);
-    // The menu copy is derived from the roles: a failure is only logged, and the next re-sync writes it.
-    userMenuSync.syncUser(current.id());
     return queryService.get(id);
   }
 

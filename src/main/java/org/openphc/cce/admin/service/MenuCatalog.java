@@ -5,8 +5,8 @@ import java.util.Optional;
 
 /**
  * The menus a role can be given, fixed in code (docs/architecture-overview.md §3.3). Which menus a role holds lives in Keycloak,
- * as the role's attribute {@code cce_menus} ({@link RoleMenus}); {@link UserMenuSync} copies them onto each holder, split by
- * console, so the token carries them. Label, path, icon and order here are what the admin console shows when an admin ticks a
+ * as attributes of the role's group, split by console ({@link RoleMenus}); Keycloak's mapper reads the user's groups into the
+ * token. Label, path, icon and order here are what the admin console shows when an admin ticks a
  * role's menus; each console draws its own sidebar from its own copy of this list.
  */
 public final class MenuCatalog {

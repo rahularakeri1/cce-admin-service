@@ -117,26 +117,15 @@ class UserCreationIntegrationTest {
   }
 
   @Test
-  void theNewUsersMenuCopyIsWrittenFromTheirRoles() throws Exception {
-    realm.role(role.getName()).values.put("cce_menus", List.of("events", "admin-protocols"));
+  void theNewUserJoinsTheGroupOfEachRole_andNoMenuCopyIsWritten() throws Exception {
     String email = freshEmail();
 
     postUser(body("menu.user", email, role.getId())).andExpect(status().isCreated());
 
     FakeRealm.Person saved = personWithEmail(email);
-    assertThat(saved.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("events");
-    assertThat(saved.values.get(UserMenuSync.ATTR_ADMIN_MENUS)).containsExactly("admin-protocols");
-  }
-
-  @Test
-  void aFailedMenuCopyWriteStillCreatesTheUser() throws Exception {
-    realm.role(role.getName()).values.put("cce_menus", List.of("events"));
-    keycloak.failOn("setAttributeValues", new org.openphc.cce.admin.exception.KeycloakErrorException("keycloak down"));
-    String email = freshEmail();
-
-    postUser(body("menu.fails", email, role.getId())).andExpect(status().isCreated());
-
-    assertThat(personWithEmail(email).values).isEmpty(); // the next re-sync writes it
+    assertThat(realm.group(role.getName()).members).contains(saved.keycloakId); // the group gives the role and its menus
+    assertThat(saved.roles).containsExactly(role.getName());
+    assertThat(saved.values).isEmpty(); // nothing is copied onto the user
   }
 
   @Test

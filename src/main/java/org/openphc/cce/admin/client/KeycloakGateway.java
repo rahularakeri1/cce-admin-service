@@ -24,7 +24,10 @@ public interface KeycloakGateway {
    */
   String createUser(KeycloakUserSpec spec);
 
-  /** Assigns these roles, in the configured pocket. */
+  /**
+   * Gives the user these roles by adding them to each role's group (the group maps the role in the configured pocket). A missing
+   * group is made first. Adding a user who is already in the group changes nothing.
+   */
   void assignRoles(String keycloakUserId, Collection<String> roleNames);
 
   /**
@@ -43,17 +46,17 @@ public interface KeycloakGateway {
   /** Enables or disables the account (a disabled account cannot log in or refresh). */
   void setEnabled(String keycloakUserId, boolean enabled);
 
-  /** Removes exactly these roles, in the configured pocket (a name the user doesn't hold is ignored). */
+  /**
+   * Takes these roles away: removes the user from each role's group, and removes a role they hold directly in the configured
+   * pocket (a name the user doesn't hold is ignored).
+   */
   void removeRoles(String keycloakUserId, Collection<String> roleNames);
+
+  /** Removes only a role mapped straight onto the user (not through a group): used when a direct holder is moved into the group. */
+  void removeDirectRoles(String keycloakUserId, Collection<String> roleNames);
 
   /** Merges these attributes into the user (a null value removes that attribute); every other attribute is kept. */
   void setAttributes(String keycloakUserId, java.util.Map<String, String> attributes);
-
-  /**
-   * Sets multi-valued user attributes (the menu copies): each one gets exactly the given values, and an empty list removes it.
-   * Every other attribute is kept.
-   */
-  void setAttributeValues(String keycloakUserId, Map<String, List<String>> attributes);
 
   /** One person by Keycloak id, or empty. */
   java.util.Optional<KeycloakUser> getUser(String keycloakUserId);
@@ -61,11 +64,14 @@ public interface KeycloakGateway {
   /** Everyone in the realm (up to 1000), in one call. */
   List<KeycloakUser> listUsers();
 
-  /** The roles this person holds in the configured pocket. */
+  /** The roles this person holds in the configured pocket, including those their groups give. */
   List<String> rolesOf(String keycloakUserId);
 
-  /** The Keycloak ids of everyone holding this role in the configured pocket (empty if the role does not exist). */
+  /** The Keycloak ids of everyone holding this role: the members of its group and anyone who holds it directly (empty if the role does not exist). */
   List<String> usersInRole(String roleName);
+
+  /** The Keycloak ids of the users who hold this role directly, not through its group. */
+  List<String> directHoldersOf(String roleName);
 
   /** Deletes the account — used to undo a half-created user. */
   void deleteUser(String keycloakUserId);
@@ -79,13 +85,16 @@ public interface KeycloakGateway {
   /** Sends ONE email carrying all the given required actions, valid for {@code lifespanSeconds}. */
   void sendActionsEmail(String keycloakUserId, List<String> actions, long lifespanSeconds);
 
-  // Roles of the configured pocket. A console role's menus are its multi-valued attribute cce_menus (docs/architecture-overview.md
-  // §3.3).
+  // Roles of the configured pocket. Each console role has a group of the same name that maps the role, holds its members and carries
+  // its menus as the attributes cce_insights_menus / cce_admin_menus (docs/architecture-overview.md §3.3).
 
-  /** Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). */
+  /**
+   * Every role of the configured pocket, with its description and attributes (the console roles are the flagged ones). The
+   * attributes of the role's group are added to {@link KeycloakRole#values}, so a role's menus come with it.
+   */
   List<KeycloakRole> listRoles();
 
-  /** One role of the pocket with its description and attributes, or empty if there is none by that name. */
+  /** One role of the pocket with its description, attributes and group attributes, or empty if there is none by that name. */
   java.util.Optional<KeycloakRole> findRole(String roleName);
 
   /**
@@ -94,9 +103,12 @@ public interface KeycloakGateway {
    */
   KeycloakRole saveRole(String roleName, String description, Map<String, String> attributes);
 
+  /** Makes sure the role has its group: creates a group of the same name if missing and maps the role onto it. Safe to repeat. */
+  void ensureRoleGroup(String roleName);
+
   /**
-   * Gives the existing role's multi-valued attribute exactly these values (an empty list removes it). The description and every
-   * other attribute are kept.
+   * Gives the role's group exactly these multi-valued attributes (an empty list removes one). The group is made first if
+   * missing. Every other attribute of the group is kept.
    */
-  void setRoleAttributeValues(String roleName, String attribute, List<String> values);
+  void setGroupAttributeValues(String roleName, Map<String, List<String>> attributes);
 }

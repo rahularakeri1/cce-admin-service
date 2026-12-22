@@ -36,7 +36,6 @@ import org.openphc.cce.admin.service.RoleDirectory;
 import org.openphc.cce.admin.service.MenuCatalog;
 import org.openphc.cce.admin.service.RoleBootstrap;
 import org.openphc.cce.admin.service.RoleMenus;
-import org.openphc.cce.admin.service.UserMenuSync;
 import org.openphc.cce.admin.testsupport.FakeRealm;
 import org.openphc.cce.admin.testsupport.TestAccounts;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,7 +61,6 @@ class RoleEndpointIntegrationTest {
   @Autowired private AdminAuditLogRepository auditLogRepository;
   @Autowired private RoleMenus roleMenus;
   @Autowired private RoleBootstrap roleBootstrap;
-  @Autowired private UserMenuSync userMenuSync;
   // The in-memory Keycloak, wrapped so a test can check a call or make one fail; never a real Keycloak.
   @MockitoSpyBean private KeycloakGateway keycloak;
   @MockitoSpyBean private AuditLogWriter auditLogWriter;
@@ -301,7 +299,7 @@ class RoleEndpointIntegrationTest {
         .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
   }
 
-  // ---- role → menus (the role attribute cce_menus, copied onto holders) -----------------------------
+  // ---- role → menus (the attributes of the role's group) -------------------------------------------
 
   @Test
   void aSavedMenuSetRoundTripsThroughKeycloakAndASecondIdenticalSaveStillSucceedsAndAudits() throws Exception {
@@ -317,7 +315,7 @@ class RoleEndpointIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.menuKeys[0]").value("dashboard"))
         .andExpect(jsonPath("$.data.menuKeys[1]").value("facilities"));
-    // In Keycloak: the role's cce_menus attribute holds the two keys.
+    // In Keycloak: the role's group holds the two keys.
     assertThat(realm.menusOf(nameOf(id))).containsExactly("dashboard", "facilities");
     assertThat(auditActions()).filteredOn("ROLE_MENUS_UPDATED"::equals).hasSize(2);
   }
@@ -333,54 +331,50 @@ class RoleEndpointIntegrationTest {
 
     assertThat(roleMenus.keysOf(nameOf(id))).containsExactly(menus.get(1), menus.get(2), menus.get(3));
     String roleName = nameOf(id); // not inside verify(): nameOf itself calls Keycloak
-    verify(keycloak).setRoleAttributeValues(roleName, "cce_menus", List.of(menus.get(1), menus.get(2), menus.get(3)));
+    verify(keycloak).setGroupAttributeValues(roleName, java.util.Map.of("cce_insights_menus", List.of(menus.get(1), menus.get(2), menus.get(3)), "cce_admin_menus", List.of()));
   }
 
   @Test
-  void savingMenusRewritesTheCopyOfEveryHolder_splitByConsole_andLeavesOthersAlone() throws Exception {
+  void savingMenusWritesTheGroupSplitByConsole_andTouchesNoUser() throws Exception {
     UUID id = createRole(uniqueName());
     String name = nameOf(id);
     FakeRealm.Person holder = accounts().activeUser("menu-holder");
     accounts().grant(holder, name);
-    FakeRealm.Person other = accounts().activeUser("menu-other");
+    reset(keycloak);
 
     saveMenus(id, List.of("admin-protocols", "dashboard"));
 
-    assertThat(holder.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("dashboard");
-    assertThat(holder.values.get(UserMenuSync.ATTR_ADMIN_MENUS)).containsExactly("admin-protocols");
-    assertThat(other.values).isEmpty();
+    assertThat(realm.group(name).values.get("cce_insights_menus")).containsExactly("dashboard");
+    assertThat(realm.group(name).values.get("cce_admin_menus")).containsExactly("admin-protocols");
+    assertThat(holder.values).isEmpty(); // no copy on the user
+    verify(keycloak, never()).setAttributes(anyString(), any());
+    verify(keycloak, never()).usersInRole(anyString()); // nobody is listed or rewritten
   }
 
   @Test
-  void aHolderWithTwoRolesGetsTheMenusOfBoth() throws Exception {
-    UUID first = createRole(uniqueName());
-    UUID second = createRole(uniqueName());
-    FakeRealm.Person holder = accounts().activeUser("two-roles");
-    accounts().grant(holder, nameOf(first));
-    accounts().grant(holder, nameOf(second));
-    saveMenus(first, List.of("events"));
-
-    saveMenus(second, List.of("dashboard"));
-
-    assertThat(holder.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("dashboard", "events");
-  }
-
-  @Test
-  void aFailedCopyWriteDoesNotFailTheSave_andTheNextResyncWritesIt() throws Exception {
+  void aRoleAndItsGroupAreMadeTogetherAndDeletedTogether() throws Exception {
     UUID id = createRole(uniqueName());
-    FakeRealm.Person holder = accounts().activeUser("copy-fails");
-    accounts().grant(holder, nameOf(id));
-    doThrow(new org.openphc.cce.admin.exception.KeycloakErrorException("keycloak down"))
-        .when(keycloak)
-        .setAttributeValues(anyString(), any());
+    String name = nameOf(id);
+    assertThat(realm.groupExists(name)).isTrue();
 
-    putMenus(id, List.of("dashboard")).andExpect(status().isOk());
-    assertThat(realm.menusOf(nameOf(id))).containsExactly("dashboard");
-    assertThat(holder.values).isEmpty();
+    mockMvc.perform(delete("/admin/v1/roles/" + id).with(token())).andExpect(status().isNoContent());
+
+    assertThat(realm.roleExists(name)).isFalse();
+    assertThat(realm.groupExists(name)).isFalse();
+  }
+
+  @Test
+  void ifTheGroupCannotBeMadeTheNewRoleIsRemovedAgain() throws Exception {
+    String name = uniqueName();
+    doThrow(new org.openphc.cce.admin.exception.KeycloakErrorException("keycloak down")).when(keycloak).ensureRoleGroup(name);
+
+    mockMvc
+        .perform(post("/admin/v1/roles").with(token()).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + name + "\",\"displayName\":\"x\"}"))
+        .andExpect(status().isBadGateway());
 
     reset(keycloak);
-    userMenuSync.syncAll();
-    assertThat(holder.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("dashboard");
+    assertThat(realm.roleExists(name)).isFalse();
+    assertThat(realm.groupExists(name)).isFalse();
   }
 
   @Test
@@ -431,10 +425,10 @@ class RoleEndpointIntegrationTest {
   void aKeycloakFailureSavingTheRoleChangesNothingAndRecordsNothing() throws Exception {
     UUID id = createRole(uniqueName());
     saveMenus(id, List.of("dashboard"));
-    // Writing the role's attribute fails: the audit row rolls back with the transaction.
+    // Writing the group's attributes fails: the audit row rolls back with the transaction.
     doThrow(new org.openphc.cce.admin.exception.KeycloakErrorException("keycloak down"))
         .when(keycloak)
-        .setRoleAttributeValues(anyString(), anyString(), any());
+        .setGroupAttributeValues(anyString(), any());
     long auditsBefore = auditActions().stream().filter("ROLE_MENUS_UPDATED"::equals).count();
 
     putMenus(id, List.of("admin-protocols")).andExpect(status().isBadGateway());
@@ -742,18 +736,6 @@ class RoleEndpointIntegrationTest {
     String one =
         mockMvc.perform(get("/admin/v1/roles/" + id).with(token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     assertThat(JsonPath.<List<String>>read(one, "$.data.menuKeys")).containsExactly("events");
-  }
-
-  @Test
-  void aMenusSaveIsSeenByTheMenuCopyWrittenInTheSameRequest() throws Exception {
-    // The role list kept for the request is dropped when the role's menus change, so the holders' copies use the new menus.
-    UUID id = createRole(uniqueName());
-    FakeRealm.Person holder = accounts().activeUser("same-request-holder");
-    accounts().grant(holder, nameOf(id));
-
-    saveMenus(id, List.of("dashboard"));
-
-    assertThat(holder.values.get(UserMenuSync.ATTR_INSIGHTS_MENUS)).containsExactly("dashboard");
   }
 
   @Test
