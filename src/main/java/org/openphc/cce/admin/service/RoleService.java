@@ -25,8 +25,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * Roles CRUD (B-40) and the menus a role holds (B-41). Every mutation writes exactly one audit row in the same transaction —
- * including a menu save that changes nothing. A role's menus are its Keycloak attribute {@code cce_menus}, copied onto every
- * holder so the login token carries them (docs/architecture-overview.md §3.3).
+ * including a menu save that changes nothing. A role's menus are attributes of its Keycloak group, which the login token
+ * carries through a standard mapper (docs/architecture-overview.md §3.3).
  */
 @Service
 public class RoleService {
@@ -43,7 +43,6 @@ public class RoleService {
   private final RoleDirectory roleDirectory;
   private final KeycloakGateway keycloak;
   private final RoleMenus roleMenus;
-  private final UserMenuSync userMenuSync;
   private final ApiPermissionRepository permissionRepository;
   private final AuditLogWriter auditLogWriter;
 
@@ -51,13 +50,11 @@ public class RoleService {
       RoleDirectory roleDirectory,
       KeycloakGateway keycloak,
       RoleMenus roleMenus,
-      UserMenuSync userMenuSync,
       ApiPermissionRepository permissionRepository,
       AuditLogWriter auditLogWriter) {
     this.roleDirectory = roleDirectory;
     this.keycloak = keycloak;
     this.roleMenus = roleMenus;
-    this.userMenuSync = userMenuSync;
     this.permissionRepository = permissionRepository;
     this.auditLogWriter = auditLogWriter;
   }
@@ -153,9 +150,9 @@ public class RoleService {
 
   /**
    * Makes the role hold exactly {@code requested} (menu keys from MenuCatalog). The audit row is written first, inside the
-   * transaction, and the role's attribute last: if Keycloak fails, the audit row rolls back with the transaction, so nothing is
+   * transaction, and the group's attributes last: if Keycloak fails, the audit row rolls back with the transaction, so nothing is
    * recorded that did not happen. (As for user changes, a failure of the database commit itself, after Keycloak succeeded, would
-   * keep the Keycloak change without its audit row.) After the commit, the holders' menu copies are rewritten, best effort.
+   * keep the Keycloak change without its audit row.) No user is touched: every member's token carries the new menus from their next token on.
    */
   @Transactional
   public RoleMenusResponse replaceMenus(UUID roleId, Collection<String> requested, UUID actorId, String ip) {
@@ -178,7 +175,6 @@ public class RoleService {
         actorId, AuditAction.ROLE_MENUS_UPDATED, ENTITY_TYPE, roleId.toString(), beforePayload, afterPayload, ip);
 
     roleMenus.replace(role.getName(), after);
-    afterCommit(() -> userMenuSync.syncHoldersOf(role.getName()));
     return new RoleMenusResponse(after);
   }
 
@@ -224,18 +220,4 @@ public class RoleService {
     return value == null || value.isBlank() ? null : value.trim();
   }
 
-  /** Runs {@code action} once the current transaction has committed (at once if there is none). */
-  private static void afterCommit(Runnable action) {
-    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-      action.run();
-      return;
-    }
-    TransactionSynchronizationManager.registerSynchronization(
-        new TransactionSynchronization() {
-          @Override
-          public void afterCommit() {
-            action.run();
-          }
-        });
-  }
 }

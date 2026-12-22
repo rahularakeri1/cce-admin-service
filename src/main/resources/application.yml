@@ -51,11 +51,6 @@ keycloak:
   invite-client-id: ${KEYCLOAK_INVITE_CLIENT_ID:cce-admin-ui}
   invite-redirect-uri: ${KEYCLOAK_INVITE_REDIRECT_URI:http://localhost:3002/}
 
-# How often every user's menu copy is re-synced with their roles' menus, besides once at startup
-# (docs/architecture-overview.md §3.3).
-menus:
-  sync-interval: ${MENU_SYNC_INTERVAL:5m}
-
 # Monitoring, the same as cce-protocol-service and cce-matcher-service (docs/deployment-guide.md, Monitoring).
 management:
   endpoints:

@@ -6,7 +6,9 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.jboss.resteasy.client.jaxrs.internal.ResteasyClientBuilderImpl;
 import org.keycloak.OAuth2Constants;
@@ -18,6 +20,7 @@ import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.admin.client.resource.RoleScopeResource;
 import org.keycloak.admin.client.resource.RolesResource;
 import org.keycloak.representations.idm.ClientRepresentation;
+import org.keycloak.representations.idm.GroupRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.openphc.cce.admin.config.KeycloakProperties;
@@ -109,7 +112,12 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public List<KeycloakRole> listRoles() {
     try {
-      return rolesResource(realm()).list(0, 1000, false).stream().map(AdminClientKeycloakGateway::toRole).toList();
+      RealmResource realm = realm();
+      java.util.Map<String, GroupRepresentation> groups = new java.util.HashMap<>();
+      for (GroupRepresentation g : realm.groups().groups(null, null, 0, READ_LIMIT, false)) {
+        groups.put(g.getName(), g);
+      }
+      return rolesResource(realm).list(0, 1000, false).stream().map(r -> toRole(r, groups.get(r.getName()))).toList();
     } catch (RuntimeException e) {
       throw failure("listing roles (" + pocket + ")", e);
     }
@@ -118,7 +126,9 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public java.util.Optional<KeycloakRole> findRole(String roleName) {
     try {
-      return java.util.Optional.of(toRole(rolesResource(realm()).get(roleName).toRepresentation()));
+      RealmResource realm = realm();
+      RoleRepresentation role = rolesResource(realm).get(roleName).toRepresentation();
+      return java.util.Optional.of(toRole(role, findGroup(realm, roleName)));
     } catch (NotFoundException e) {
       return java.util.Optional.empty();
     } catch (RuntimeException e) {
@@ -158,13 +168,14 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
       } else {
         roles.create(role);
       }
-      return toRole(roles.get(roleName).toRepresentation());
+      return toRole(roles.get(roleName).toRepresentation(), findGroup(realm(), roleName));
     } catch (RuntimeException e) {
       throw failure("saving role " + roleName + " (" + pocket + ")", e);
     }
   }
 
-  private static KeycloakRole toRole(RoleRepresentation r) {
+  /** The role with the attributes of its group (the menus) added to its multi-valued attributes. */
+  private static KeycloakRole toRole(RoleRepresentation r, GroupRepresentation group) {
     java.util.Map<String, String> attrs = new java.util.HashMap<>();
     if (r.getAttributes() != null) {
       r.getAttributes().forEach((k, v) -> {
@@ -173,13 +184,94 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
         }
       });
     }
-    return new KeycloakRole(r.getId(), r.getName(), r.getDescription(), attrs, allValues(r.getAttributes()));
+    java.util.Map<String, List<String>> values = allValues(r.getAttributes());
+    if (group != null && group.getAttributes() != null) {
+      group.getAttributes().forEach((k, v) -> values.put(k, v == null ? List.of() : List.copyOf(v)));
+    }
+    return new KeycloakRole(r.getId(), r.getName(), r.getDescription(), attrs, values);
+  }
+
+  private GroupRepresentation findGroup(RealmResource realm, String name) {
+    return realm.groups().groups(name, true, 0, 5, false).stream().filter(g -> name.equals(g.getName())).findFirst().orElse(null);
+  }
+
+  /** The role mappings of a group, in the configured pocket. */
+  private RoleScopeResource groupScope(RealmResource realm, String groupId) {
+    var mappings = realm.groups().group(groupId).roles();
+    return pocket.kind() == RolePocket.Kind.REALM ? mappings.realmLevel() : mappings.clientLevel(roleClientUuid(realm));
+  }
+
+  /** The id of the role's group, made (with the role mapped onto it) if it does not exist yet. */
+  private String ensureGroup(RealmResource realm, String roleName) {
+    GroupRepresentation group = findGroup(realm, roleName);
+    String id;
+    if (group != null) {
+      id = group.getId();
+    } else {
+      GroupRepresentation created = new GroupRepresentation();
+      created.setName(roleName);
+      try (Response response = realm.groups().add(created)) {
+        if (response.getStatus() == Response.Status.CONFLICT.getStatusCode()) {
+          GroupRepresentation now = findGroup(realm, roleName);
+          if (now == null) {
+            throw new KeycloakErrorException("Keycloak refused to create the group " + roleName + " (HTTP 409)");
+          }
+          id = now.getId();
+        } else {
+          id = CreatedResponseUtil.getCreatedId(response);
+        }
+      }
+    }
+    RoleScopeResource scope = groupScope(realm, id);
+    boolean mapped = scope.listAll().stream().anyMatch(r -> roleName.equals(r.getName()));
+    if (!mapped) {
+      scope.add(List.of(rolesResource(realm).get(roleName).toRepresentation()));
+    }
+    return id;
+  }
+
+  @Override
+  public void ensureRoleGroup(String roleName) {
+    try {
+      ensureGroup(realm(), roleName);
+    } catch (RuntimeException e) {
+      throw failure("making the group of role " + roleName, e);
+    }
+  }
+
+  @Override
+  public void setGroupAttributeValues(String roleName, java.util.Map<String, List<String>> attributes) {
+    try {
+      RealmResource realm = realm();
+      String id = ensureGroup(realm, roleName);
+      var resource = realm.groups().group(id);
+      GroupRepresentation group = resource.toRepresentation();
+      java.util.Map<String, List<String>> merged =
+          group.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(group.getAttributes());
+      attributes.forEach(
+          (name, values) -> {
+            if (values.isEmpty()) {
+              merged.remove(name);
+            } else {
+              merged.put(name, List.copyOf(values));
+            }
+          });
+      group.setAttributes(merged);
+      resource.update(group);
+    } catch (RuntimeException e) {
+      throw failure("setting the menus of role " + roleName, e);
+    }
   }
 
   @Override
   public void deleteRole(String roleName) {
     try {
-      rolesResource(realm()).deleteRole(roleName);
+      RealmResource realm = realm();
+      GroupRepresentation group = findGroup(realm, roleName);
+      if (group != null) {
+        realm.groups().group(group.getId()).remove();
+      }
+      rolesResource(realm).deleteRole(roleName);
     } catch (NotFoundException e) {
       // already gone
     } catch (RuntimeException e) {
@@ -194,19 +286,35 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
     }
     try {
       RealmResource realm = realm();
-      RolesResource roles = rolesResource(realm);
-      List<RoleRepresentation> reps = new ArrayList<>();
       for (String name : roleNames) {
-        reps.add(roles.get(name).toRepresentation());
+        realm.users().get(keycloakUserId).joinGroup(ensureGroup(realm, name));
       }
-      userScope(realm, keycloakUserId).add(reps);
     } catch (RuntimeException e) {
-      throw failure("assigning roles (" + pocket + ")", e);
+      throw failure("giving roles through their groups (" + pocket + ")", e);
     }
   }
 
   @Override
   public void removeRoles(String keycloakUserId, Collection<String> roleNames) {
+    if (roleNames.isEmpty()) {
+      return;
+    }
+    try {
+      RealmResource realm = realm();
+      for (String name : roleNames) {
+        GroupRepresentation group = findGroup(realm, name);
+        if (group != null) {
+          realm.users().get(keycloakUserId).leaveGroup(group.getId());
+        }
+      }
+    } catch (RuntimeException e) {
+      throw failure("removing the user from role groups (" + pocket + ")", e);
+    }
+    removeDirectRoles(keycloakUserId, roleNames);
+  }
+
+  @Override
+  public void removeDirectRoles(String keycloakUserId, Collection<String> roleNames) {
     if (roleNames.isEmpty()) {
       return;
     }
@@ -327,28 +435,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   }
 
   @Override
-  public void setAttributeValues(String keycloakUserId, java.util.Map<String, List<String>> attributes) {
-    try {
-      var resource = realm().users().get(keycloakUserId);
-      UserRepresentation user = resource.toRepresentation();
-      java.util.Map<String, List<String>> merged =
-          user.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(user.getAttributes());
-      attributes.forEach(
-          (name, values) -> {
-            if (values.isEmpty()) {
-              merged.remove(name);
-            } else {
-              merged.put(name, List.copyOf(values));
-            }
-          });
-      user.setAttributes(merged);
-      resource.update(user);
-    } catch (RuntimeException e) {
-      throw failure("setting the user's menus", e);
-    }
-  }
-
-  @Override
   public java.util.Optional<KeycloakUser> getUser(String keycloakUserId) {
     try {
       return java.util.Optional.of(toUser(realm().users().get(keycloakUserId).toRepresentation()));
@@ -372,7 +458,7 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   public List<String> rolesOf(String keycloakUserId) {
     try {
       RealmResource realm = realm();
-      return userScope(realm, keycloakUserId).listAll().stream().map(RoleRepresentation::getName).sorted().toList();
+      return userScope(realm, keycloakUserId).listEffective().stream().map(RoleRepresentation::getName).sorted().toList();
     } catch (RuntimeException e) {
       throw failure("reading the user's roles (" + pocket + ")", e);
     }
@@ -381,11 +467,26 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
   @Override
   public List<String> usersInRole(String roleName) {
     try {
+      RealmResource realm = realm();
+      Set<String> ids = new LinkedHashSet<>(directHoldersOf(roleName));
+      GroupRepresentation group = findGroup(realm, roleName);
+      if (group != null) {
+        realm.groups().group(group.getId()).members(0, READ_LIMIT).forEach(u -> ids.add(u.getId()));
+      }
+      return List.copyOf(ids);
+    } catch (RuntimeException e) {
+      throw failure("listing the holders of role " + roleName + " (" + pocket + ")", e);
+    }
+  }
+
+  @Override
+  public List<String> directHoldersOf(String roleName) {
+    try {
       return rolesResource(realm()).get(roleName).getUserMembers(0, READ_LIMIT).stream().map(UserRepresentation::getId).toList();
     } catch (NotFoundException e) {
       return List.of();
     } catch (RuntimeException e) {
-      throw failure("listing the holders of role " + roleName + " (" + pocket + ")", e);
+      throw failure("listing the direct holders of role " + roleName + " (" + pocket + ")", e);
     }
   }
 
@@ -465,25 +566,6 @@ public class AdminClientKeycloakGateway implements KeycloakGateway {
       }
     } catch (RuntimeException e) {
       throw failure("sending the invitation email", e);
-    }
-  }
-
-  @Override
-  public void setRoleAttributeValues(String roleName, String attribute, List<String> values) {
-    try {
-      RolesResource roles = rolesResource(realm());
-      RoleRepresentation role = roles.get(roleName).toRepresentation();
-      java.util.Map<String, List<String>> merged =
-          role.getAttributes() == null ? new java.util.HashMap<>() : new java.util.HashMap<>(role.getAttributes());
-      if (values.isEmpty()) {
-        merged.remove(attribute);
-      } else {
-        merged.put(attribute, List.copyOf(values));
-      }
-      role.setAttributes(merged);
-      roles.get(roleName).update(role);
-    } catch (RuntimeException e) {
-      throw failure("setting " + attribute + " on role " + roleName + " (" + pocket + ")", e);
     }
   }
 

@@ -67,6 +67,46 @@ class RoleBootstrapIntegrationTest {
   }
 
   @Test
+  void everyConsoleRoleGetsItsGroup() {
+    realm.addConsoleRole("FACILITY_ADMIN", "Facility admin", null, false);
+    realm.removeGroupForTest("FACILITY_ADMIN");
+
+    bootstrap.run();
+
+    assertThat(realm.groupExists("FACILITY_ADMIN")).isTrue();
+    assertThat(realm.groupExists("SUPER_ADMIN")).isTrue();
+  }
+
+  @Test
+  void aUserWhoHoldsAConsoleRoleDirectlyIsMovedIntoItsGroup() {
+    realm.addConsoleRole("FACILITY_ADMIN", "Facility admin", null, false);
+    FakeRealm.Person holder = realm.add(new FakeRealm.Person());
+    holder.roles.add("FACILITY_ADMIN");
+    holder.directRoles.add("FACILITY_ADMIN"); // given in Keycloak's own screens
+
+    bootstrap.run();
+
+    assertThat(realm.group("FACILITY_ADMIN").members).contains(holder.keycloakId);
+    assertThat(holder.directRoles).isEmpty();
+    assertThat(holder.roles).containsExactly("FACILITY_ADMIN"); // still holds it, now through the group
+  }
+
+  @Test
+  void aSecondRunMovesNobodyAndMakesNoGroup() {
+    realm.addConsoleRole("FACILITY_ADMIN", "Facility admin", null, false);
+    FakeRealm.Person holder = realm.add(new FakeRealm.Person());
+    holder.roles.add("FACILITY_ADMIN");
+    holder.directRoles.add("FACILITY_ADMIN");
+    bootstrap.run();
+    keycloak.reset();
+
+    bootstrap.run();
+
+    assertThat(keycloak.count("assignRoles")).isZero();
+    assertThat(keycloak.count("removeDirectRoles")).isZero();
+  }
+
+  @Test
   void aSecondRunWritesNothing() {
     realm.removeRole("SUPER_ADMIN");
     bootstrap.run();

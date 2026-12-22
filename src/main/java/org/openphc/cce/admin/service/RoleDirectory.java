@@ -96,7 +96,18 @@ public class RoleDirectory {
     attrs.put(ATTR_CREATED_AT, now);
     attrs.put(ATTR_UPDATED_AT, now);
     try {
-      return toRole(keycloak.saveRole(name, displayName, attrs));
+      KeycloakRole saved = keycloak.saveRole(name, displayName, attrs);
+      try {
+        keycloak.ensureRoleGroup(name); // the role's group carries its menus and its members
+      } catch (RuntimeException e) {
+        try {
+          keycloak.deleteRole(name); // no role without its group
+        } catch (RuntimeException ignored) {
+          // best effort: a retry reports the name as taken, and the startup repair makes the missing group
+        }
+        throw e;
+      }
+      return toRole(saved);
     } finally {
       roleList.invalidate();
     }

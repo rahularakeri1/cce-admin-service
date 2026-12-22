@@ -49,8 +49,8 @@ public class KeycloakIdentityDirectory implements IdentityDirectory {
       UserRepresentation user = resource.toRepresentation();
       List<RoleRepresentation> mapped =
           pocket.kind() == RolePocket.Kind.REALM
-              ? resource.roles().realmLevel().listAll()
-              : resource.roles().clientLevel(roleClientUuid()).listAll();
+              ? resource.roles().realmLevel().listEffective() // effective: includes the roles the user's groups give
+              : resource.roles().clientLevel(roleClientUuid()).listEffective();
       List<String> roles = mapped.stream().map(RoleRepresentation::getName).sorted().toList();
       return Optional.of(
           new DirectoryUser(
