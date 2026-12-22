@@ -19,6 +19,7 @@ public class Role {
   private final OffsetDateTime createdAt;
   private final OffsetDateTime updatedAt;
   private final List<String> menuKeys;
+  private final List<String> screenKeys;
 
   public Role(
       UUID id,
@@ -40,6 +41,19 @@ public class Role {
       OffsetDateTime createdAt,
       OffsetDateTime updatedAt,
       List<String> menuKeys) {
+    this(id, name, displayName, description, system, createdAt, updatedAt, menuKeys, menuKeys);
+  }
+
+  public Role(
+      UUID id,
+      String name,
+      String displayName,
+      String description,
+      boolean system,
+      OffsetDateTime createdAt,
+      OffsetDateTime updatedAt,
+      List<String> menuKeys,
+      List<String> screenKeys) {
     this.id = id;
     this.name = name;
     this.displayName = displayName;
@@ -48,6 +62,7 @@ public class Role {
     this.createdAt = createdAt;
     this.updatedAt = updatedAt;
     this.menuKeys = menuKeys == null ? List.of() : List.copyOf(menuKeys);
+    this.screenKeys = screenKeys == null ? List.of() : List.copyOf(screenKeys);
   }
 
   public UUID getId() {
@@ -81,5 +96,10 @@ public class Role {
   /** The menu keys the role holds (its Keycloak attribute cce_menus), in catalog order. */
   public List<String> getMenuKeys() {
     return menuKeys;
+  }
+
+  /** Every screen the role holds (menus, actions and data-only screens, from its group), in catalog order. */
+  public List<String> getScreenKeys() {
+    return screenKeys;
   }
 }

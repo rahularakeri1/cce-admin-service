@@ -193,7 +193,8 @@ public class RoleDirectory {
         "true".equals(r.attribute(ATTR_SYSTEM)),
         time(r.attribute(ATTR_CREATED_AT)),
         time(r.attribute(ATTR_UPDATED_AT)),
-        RoleMenus.keysOf(r));
+        RoleMenus.keysOf(r),
+        RoleScreens.keysOf(r));
   }
 
   /** The console's own display name; a role flagged by hand without one falls back to its Keycloak description, then its name. */

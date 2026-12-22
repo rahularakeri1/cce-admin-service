@@ -1,5 +1,6 @@
 package org.openphc.cce.admin.service;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -42,17 +43,30 @@ public class RoleMenus {
     return inCatalogOrder(keys);
   }
 
-  /** Makes the role hold exactly {@code keys} (known keys), written on its group. One Keycloak write. */
+  /**
+   * Makes the role hold exactly {@code keys} (known menu keys), written on its group. One Keycloak write. The admin console's
+   * action keys in {@code cce_admin_menus} (such as {@code admin-protocols:upload}) are kept while the role still holds
+   * {@code admin-protocols}, and the role's data-only screens ({@code cce_data_screens}) are never touched.
+   */
   public void replace(String roleName, Collection<String> keys) {
     List<String> known = inCatalogOrder(keys);
+    List<String> adminKeys = new ArrayList<>(ofConsole(known, MenuCatalog.CONSOLE_ADMIN));
+    if (adminKeys.contains(ScreenCatalog.PROTOCOLS)) {
+      Set<String> held = new LinkedHashSet<>(keycloak.findRole(roleName).map(r -> r.values(ATTR_ADMIN_MENUS)).orElse(List.of()));
+      adminKeys.addAll(ScreenCatalog.inCatalogOrder(held).stream().filter(RoleMenus::isAction).toList());
+    }
     Map<String, List<String>> byConsole = new LinkedHashMap<>();
     byConsole.put(ATTR_INSIGHTS_MENUS, ofConsole(known, MenuCatalog.CONSOLE_INSIGHTS));
-    byConsole.put(ATTR_ADMIN_MENUS, ofConsole(known, MenuCatalog.CONSOLE_ADMIN));
+    byConsole.put(ATTR_ADMIN_MENUS, adminKeys);
     try {
       keycloak.setGroupAttributeValues(roleName, byConsole);
     } finally {
       roleList.invalidate();
     }
+  }
+
+  private static boolean isAction(String key) {
+    return key.indexOf(':') >= 0;
   }
 
   /** Adds these keys to what the role already holds (never removes anything). */

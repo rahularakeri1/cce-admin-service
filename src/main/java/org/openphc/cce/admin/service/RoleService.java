@@ -1,6 +1,8 @@
 package org.openphc.cce.admin.service;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +15,7 @@ import org.openphc.cce.admin.dto.CreateRoleRequest;
 import org.openphc.cce.admin.dto.RoleMenusResponse;
 import org.openphc.cce.admin.dto.RoleResponse;
 import org.openphc.cce.admin.dto.UpdateRoleRequest;
+import org.openphc.cce.admin.entity.ApiPermission;
 import org.openphc.cce.admin.entity.Role;
 import org.openphc.cce.admin.exception.ConflictException;
 import org.openphc.cce.admin.exception.NotFoundException;
@@ -61,12 +64,25 @@ public class RoleService {
 
   @Transactional(readOnly = true)
   public List<RoleResponse> list() {
-    return roleDirectory.findAll().stream().map(RoleResponse::withMenus).toList();
+    List<Role> roles = roleDirectory.findAll();
+    Map<String, List<ApiPermission>> rows = new HashMap<>();
+    if (!roles.isEmpty()) { // one query for every role's rows
+      permissionRepository
+          .findAllByPermissionNameIn(roles.stream().map(Role::getName).toList())
+          .forEach(p -> rows.computeIfAbsent(p.getPermissionName(), k -> new ArrayList<>()).add(p));
+    }
+    return roles.stream().map(r -> RoleResponse.withMenus(r, outOfStep(r, rows.getOrDefault(r.getName(), List.of())))).toList();
+  }
+
+  /** A system role has no generated rows (its rules are seeded), so it is never out of step. */
+  private static boolean outOfStep(Role role, List<ApiPermission> rows) {
+    return !role.isSystem() && GeneratedRows.outOfStep(role.getScreenKeys(), rows);
   }
 
   @Transactional(readOnly = true)
   public RoleResponse get(UUID id) {
-    return RoleResponse.withMenus(find(id));
+    Role role = find(id);
+    return RoleResponse.withMenus(role, outOfStep(role, permissionRepository.findAllByPermissionName(role.getName())));
   }
 
   /**
