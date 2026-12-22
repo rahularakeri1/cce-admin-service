@@ -10,6 +10,9 @@ public interface ApiPermissionRepository extends JpaRepository<ApiPermission, Lo
 
   List<ApiPermission> findAllByPermissionName(String permissionName);
 
+  /** The rows of several roles in one query (the Roles list checks every role for being out of step). */
+  List<ApiPermission> findAllByPermissionNameIn(java.util.Collection<String> permissionNames);
+
   boolean existsByPermissionName(String permissionName);
 
   @Transactional

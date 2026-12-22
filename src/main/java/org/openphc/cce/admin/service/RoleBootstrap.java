@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * At startup, makes sure {@code SUPER_ADMIN} exists in Keycloak, is flagged as a console role and a system role, and holds every
- * menu (docs/architecture-overview.md §8); makes sure every console role has its group, and moves a user who holds a console role
+ * screen: every menu, the Protocols actions and the data-only screens (docs/architecture-overview.md §8); makes sure every console role has its group, and moves a user who holds a console role
  * directly (given in Keycloak's own screens) into that group (§3.3), best effort — a failure is logged and the next start tries again. A {@code SUPER_ADMIN}
  * made by an older bootstrap script has no flags; a new environment has none at all. Nothing already set on the role is
  * overwritten; a menu added to the catalog in a release is added to it.
@@ -30,12 +30,12 @@ public class RoleBootstrap {
       "Full access to the admin console and every menu. System role: cannot be renamed or deleted.";
 
   private final RoleDirectory roles;
-  private final RoleMenus roleMenus;
+  private final RoleScreens roleScreens;
   private final KeycloakGateway keycloak;
 
-  public RoleBootstrap(RoleDirectory roles, RoleMenus roleMenus, KeycloakGateway keycloak) {
+  public RoleBootstrap(RoleDirectory roles, RoleScreens roleScreens, KeycloakGateway keycloak) {
     this.roles = roles;
-    this.roleMenus = roleMenus;
+    this.roleScreens = roleScreens;
     this.keycloak = keycloak;
   }
 
@@ -56,11 +56,11 @@ public class RoleBootstrap {
       log.info("Role {} is set up in Keycloak as the system console role", SUPER_ADMIN);
     }
     repairGroups();
-    List<String> held = roleMenus.keysOf(SUPER_ADMIN);
-    List<String> missing = MenuCatalog.all().stream().map(MenuCatalog.Entry::key).filter(k -> !held.contains(k)).toList();
+    List<String> held = roleScreens.keysOf(SUPER_ADMIN);
+    List<String> missing = ScreenCatalog.allKeys().stream().filter(k -> !held.contains(k)).toList();
     if (!missing.isEmpty()) {
-      roleMenus.add(SUPER_ADMIN, missing);
-      log.info("{} now holds menus {}", SUPER_ADMIN, missing);
+      roleScreens.add(SUPER_ADMIN, missing);
+      log.info("{} now holds screens {}", SUPER_ADMIN, missing);
     }
   }
 

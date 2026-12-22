@@ -16,6 +16,10 @@ public class NotFoundException extends ApiException {
     return new NotFoundException("ROLE_NOT_FOUND", "No role with id " + id);
   }
 
+  public static NotFoundException screen(Object key) {
+    return new NotFoundException("SCREEN_NOT_FOUND", "No screen " + key);
+  }
+
   public static NotFoundException menu(Object id) {
     return new NotFoundException("MENU_NOT_FOUND", "No menu " + id);
   }

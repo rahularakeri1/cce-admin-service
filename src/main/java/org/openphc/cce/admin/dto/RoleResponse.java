@@ -9,6 +9,7 @@ import org.openphc.cce.admin.entity.Role;
 /**
  * A role. {@code menuKeys} is filled only by {@code GET /roles} and {@code GET /roles/{id}}, which already hold it from the one
  * Keycloak read; it is left out (null) in the create and update responses and in the audit rows, which stay as they were.
+ * {@code outOfStep} (the role has generated gateway rows that do not match its screens) is filled the same way.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record RoleResponse(
@@ -19,7 +20,8 @@ public record RoleResponse(
     boolean isSystem,
     OffsetDateTime createdAt,
     OffsetDateTime updatedAt,
-    List<String> menuKeys) {
+    List<String> menuKeys,
+    Boolean outOfStep) {
 
   /** Without menuKeys: used for create, update and the audit rows. */
   public static RoleResponse from(Role role) {
@@ -27,11 +29,15 @@ public record RoleResponse(
   }
 
   /** With menuKeys: used for the role list and one role. */
-  public static RoleResponse withMenus(Role role) {
-    return build(role, role.getMenuKeys());
+  public static RoleResponse withMenus(Role role, boolean outOfStep) {
+    return build(role, role.getMenuKeys(), outOfStep);
   }
 
   private static RoleResponse build(Role role, List<String> menuKeys) {
+    return build(role, menuKeys, null);
+  }
+
+  private static RoleResponse build(Role role, List<String> menuKeys, Boolean outOfStep) {
     return new RoleResponse(
         role.getId(),
         role.getName(),
@@ -40,6 +46,7 @@ public record RoleResponse(
         role.isSystem(),
         role.getCreatedAt(),
         role.getUpdatedAt(),
-        menuKeys);
+        menuKeys,
+        outOfStep);
   }
 }
