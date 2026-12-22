@@ -677,7 +677,7 @@ screen together**: the menu goes to the role's group in Keycloak, and the API ru
 |---|---|
 | `screenKeys` | The screens the role holds, read from its group: the Insights menus (`cce_insights_menus`), the admin menus and actions (`cce_admin_menus`) and the data-only screens (`cce_data_screens`) |
 | `otherRules` | The role's `api_permissions` rows that no screen generated (typed by hand, or made before screens existed). They are shown and **kept**; only an explicit request removes one |
-| `incomplete` | Ticked screens whose generated rows are not all in the table. A role made before screens existed has its menus but few or none of the rows, so every menu screen is listed here |
+| `incomplete` | Ticked screens whose rows the role does not fully have. A needed row counts as present when the role has it as a generated row, or when any of its rules for the same method covers it (a typed `GET /v1/protocol/protocol-definitions/**` covers the Protocols view rows). A role made before screens existed has its menus but often not the rows, so its screens are listed here until it is saved |
 | `outOfStep` | `true` when the role has generated rows and they do not match its screens: a row is missing, or a generated row no ticked screen needs. `false` for a role with no generated rows yet. The Roles list shows it as a badge |
 
 `PUT` replaces the **complete** set of screens:

@@ -191,6 +191,29 @@ class RoleAccessIntegrationTest {
   }
 
   @Test
+  void aTypedRuleThatCoversAScreenIsNotReportedAsIncomplete() throws Exception {
+    UUID id = createRole();
+    mockMvc.perform(put("/admin/v1/roles/" + id + "/menus").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"menuKeys\":[\"admin-protocols\"]}")).andExpect(status().isOk());
+    addRow(id, "GET", "/v1/protocol/protocol-definitions/**", null); // covers the list and the detail rows
+
+    getAccess(id)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.screenKeys").value(contains("admin-protocols")))
+        .andExpect(jsonPath("$.data.incomplete.length()").value(0));
+  }
+
+  @Test
+  void aTypedRuleThatCoversOnlyPartOfAScreenIsStillIncomplete() throws Exception {
+    UUID id = createRole();
+    mockMvc.perform(put("/admin/v1/roles/" + id + "/menus").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"menuKeys\":[\"events\"]}")).andExpect(status().isOk());
+    addRow(id, "GET", "/v1/insights/events/**", null); // the events data, but not the header filters (districts, facilities)
+
+    getAccess(id).andExpect(jsonPath("$.data.incomplete").value(contains("events")));
+  }
+
+  @Test
   void aLegacyRoleWithMenusButNoRowsListsThemAsIncompleteAndIsNotOutOfStep() throws Exception {
     UUID id = createRole();
     mockMvc.perform(put("/admin/v1/roles/" + id + "/menus").with(token()).contentType(MediaType.APPLICATION_JSON)

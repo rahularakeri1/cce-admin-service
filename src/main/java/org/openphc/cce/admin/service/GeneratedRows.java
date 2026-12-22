@@ -10,6 +10,7 @@ import java.util.Set;
 import org.openphc.cce.admin.entity.ApiPermission;
 import org.openphc.cce.admin.repository.ApiPermissionRepository;
 import org.springframework.stereotype.Component;
+import org.springframework.util.AntPathMatcher;
 
 /**
  * A role's <em>generated</em> gateway rows: the rows its ticked screens need (docs/architecture-overview.md §3.6), recognised by
@@ -24,6 +25,9 @@ public class GeneratedRows {
 
   /** What a save changes: rows to delete, rows to insert or re-mark, and the same as method/path pairs for the audit row. */
   public record Plan(List<ApiPermission> delete, List<ApiPermission> save, List<RowRef> added, List<RowRef> removed) {}
+
+  /** Matches a rule against a path as the gateway does. */
+  private static final AntPathMatcher PATHS = new AntPathMatcher();
 
   private final ApiPermissionRepository repository;
 
@@ -48,7 +52,12 @@ public class GeneratedRows {
     return !generated.equals(needed);
   }
 
-  /** The ticked screens whose rows are not all present as generated rows, in catalog order. */
+  /**
+   * The ticked screens whose rows the role does not fully have, in catalog order. A needed row counts as present when the role has it as a
+   * generated row, or when any of its rows for the same method covers it (matched as the gateway matches, so a typed
+   * {@code GET /v1/protocol/protocol-definitions/**} covers the Protocols view rows). A role made before screens existed that already
+   * holds covering rules therefore is not reported; a save still writes the exact rows.
+   */
   public static List<String> incomplete(Collection<String> screenKeys, Collection<ApiPermission> rows) {
     Set<String> generated = new LinkedHashSet<>();
     rows.stream().filter(GeneratedRows::isGenerated).forEach(r -> generated.add(ScreenCatalog.key(r.getHttpMethod(), r.getUriPattern())));
@@ -56,11 +65,20 @@ public class GeneratedRows {
     for (ScreenCatalog.Screen screen : ScreenCatalog.all()) {
       if (screenKeys.contains(screen.key())
           && !screen.rows().isEmpty()
-          && !ScreenCatalog.rowsOf(screen).stream().allMatch(r -> generated.contains(r.key()))) {
+          && !ScreenCatalog.rowsOf(screen).stream().allMatch(r -> generated.contains(r.key()) || covered(r, rows))) {
         result.add(screen.key());
       }
     }
     return result;
+  }
+
+  /** True when one of the role's rows, for the same HTTP method, matches the needed row's path. */
+  private static boolean covered(ScreenCatalog.Row needed, Collection<ApiPermission> rows) {
+    return rows.stream()
+        .anyMatch(
+            r -> r.getHttpMethod().equalsIgnoreCase(needed.method())
+                && r.getUriPattern() != null
+                && PATHS.match(r.getUriPattern(), needed.uriPattern()));
   }
 
   /**
