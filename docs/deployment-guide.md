@@ -286,6 +286,14 @@ by the next deploy.
 
 There is nothing to migrate: the first rollout starts on groups.
 
+### Access repair at start-up
+
+At every start the service checks each non-system console role that already has **generated rows** (category `screen:`) and rewrites
+them if they no longer match the role's screens, for example after a release changed what a screen calls. It logs each role it fixes.
+A role made before screens existed has none, so the start leaves it alone and its first save on the Access tab writes them. Only one
+replica runs the repair at a time (a database advisory lock), so a rolling restart does not repeat it. This is part of the start,
+not a timer.
+
 ### Onboarding existing Insights users
 
 An environment that already runs the gateway and the Insights console has users who hold gateway roles directly (for example

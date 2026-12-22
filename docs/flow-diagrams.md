@@ -13,6 +13,7 @@ endpoint's fields, rules and error codes, see [api-reference.md](api-reference.m
 - [Flow 6 — Users list (a read)](#flow-6--users-list-a-read)
 - [Flow 7 — Roles list (a read)](#flow-7--roles-list-a-read)
 - [Flow 8 — Home dashboard (a read)](#flow-8--home-dashboard-a-read)
+- [Flow 9 — Save a role's access](#flow-9--save-a-roles-access)
 
 ---
 
@@ -286,3 +287,37 @@ sequenceDiagram
 Any Keycloak failure is `502 KEYCLOAK_ERROR`, and the Home page shows that Keycloak cannot be reached. The protocols card is
 not part of this flow: the console reads `cce-protocol-service` through the gateway itself (see
 [api-reference.md § Protocols](api-reference.md#protocols)).
+
+---
+
+## Flow 9 — Save a role's access
+
+`PUT /admin/v1/roles/:id/access`, from the Access tab of a role (a `SUPER_ADMIN`). The screens are the source: the service works out the
+gateway rows from them, so one save writes the rows and the menus.
+
+```mermaid
+sequenceDiagram
+    participant UI as cce-admin-ui
+    participant AS as cce-admin-service
+    participant DB as ccedb
+    participant KC as Keycloak
+
+    UI->>AS: PUT /roles/:id/access { screenKeys, removeRules }
+    AS->>KC: read the caller and the role list (the identity check of Flow 6)
+    Note over AS: not a system role, keys in the catalog,<br/>an action only with its screen, admin tabs only SUPER_ADMIN
+    AS->>DB: BEGIN
+    AS->>DB: audit row ROLE_ACCESS_UPDATED (before / after screens, rows added and removed)
+    AS->>DB: rewrite the generated rows (category screen:...): add the needed, delete the stale, keep the other rules
+    AS->>KC: write the group's cce_insights_menus, cce_admin_menus and cce_data_screens (one call)
+    alt Keycloak fails
+        AS->>DB: ROLLBACK (rows and audit row gone)
+        AS-->>UI: 502 KEYCLOAK_ERROR, nothing changed
+    else Keycloak succeeds
+        AS->>DB: COMMIT
+        AS-->>UI: 200 { screenKeys, otherRules, incomplete, outOfStep }
+    end
+```
+
+A failed commit after Keycloak succeeded is the one case that leaves the two apart (menus new, rows old). The role then reads
+`outOfStep`; saving it again repairs it, and so does the next start. Members see a menu change at their next token and a rule change when
+the gateway reloads its rules (every 15 s locally, 5 minutes by default on gateway release-2.1.0).
